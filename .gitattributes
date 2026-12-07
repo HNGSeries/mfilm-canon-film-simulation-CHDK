@@ -1,0 +1,2 @@
+# Shell scripts run in bash (WSL on Windows): keep LF even with core.autocrlf=true
+*.sh text eol=lf

@@ -2,7 +2,20 @@
 #define MFILM_CONFIG_H
 
 #include <stddef.h>
+#if defined(MF_TARGET_CHDK)
+/* CHDK module build (-nostdinc, CHDK include/std): CHDK ships no stdint.h. These typedefs
+ * match CHDK modules/flt.h exactly, so both headers can be included in one unit. */
+typedef signed char         int8_t;
+typedef unsigned char       uint8_t;
+typedef short               int16_t;
+typedef unsigned short      uint16_t;
+typedef int                 int32_t;
+typedef unsigned int        uint32_t;
+typedef long long           int64_t;
+typedef unsigned long long  uint64_t;
+#else
 #include <stdint.h>
+#endif
 
 /* -------------------------------------------------------------------------
  * M-Film CHDK (Darkrooms Compact) v0 — Hardware & Memory Configuration

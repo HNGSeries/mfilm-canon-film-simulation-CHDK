@@ -1,5 +1,6 @@
 #include "mfilm_cr2.h"
 
+#include "mfilm_div.h"
 #include "mfilm_tables.h"
 
 #include <stdio.h>
@@ -488,8 +489,8 @@ static int src_black_q4(void *ctx) {
     const mf_cr2_info_t *in = &r->info;
     int def = in->black_default * 16;
     int b;
-    if (r->ob_n >= 256u)       b = (int)((r->ob_sum * 16u + r->ob_n / 2u) / r->ob_n);
-    else if (r->top_n >= 64u)  b = (int)((r->top_sum * 16u + r->top_n / 2u) / r->top_n);
+    if (r->ob_n >= 256u)       b = (int)mf_udiv64_32(r->ob_sum * 16u + r->ob_n / 2u, r->ob_n);
+    else if (r->top_n >= 64u)  b = (int)mf_udiv64_32(r->top_sum * 16u + r->top_n / 2u, r->top_n);
     else                       return def;
     /* not believable (light in the mask, a bias strip): the default, as Darkrooms falls back */
     int tol = (in->white / 256 > 8 ? in->white / 256 : 8) * 16;

@@ -1,9 +1,11 @@
 #include "mfilm_dev_s.h"
 
 #include "mfilm_cr2.h"
+#include "mfilm_div.h"
 #include "mfilm_tables.h"
 
 #include <stdio.h>
+#include <stdlib.h>     /* CHDK declares rename() and remove() here */
 #include <string.h>
 
 /* =========================================================================
@@ -114,9 +116,10 @@ mf_err_t mf_dev_load_lut(const char *lut_path, uint8_t *lut) {
     }
     FILE *f = fopen(lut_path, "rb");
     if (!f) return MF_ERR_DEV;
-    uint8_t hdr[8];
+    uint8_t hdr[8], extra;
+    /* The table must end exactly after 33^3 x 3 bytes (fread of one more byte gives 0; CHDK has no fgetc). */
     int ok = fread(hdr, 1, sizeof(hdr), f) == sizeof(hdr) && memcmp(hdr, "FOL1", 4) == 0 &&
-             fread(lut, 1, MF_LUT_BYTES, f) == (size_t)MF_LUT_BYTES && fgetc(f) == EOF;
+             fread(lut, 1, MF_LUT_BYTES, f) == (size_t)MF_LUT_BYTES && fread(&extra, 1, 1, f) == 0;
     fclose(f);
     return ok ? MF_ERR_NONE : MF_ERR_DEV;
 }
@@ -808,7 +811,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
             progress(req, 1, pct1 > 25 ? 25 : pct1);
         }
         if (!req->film_slide && log_n > 0) {
-            int64_t mean = log_sum / log_n;
+            int64_t mean = mf_sdiv64_32(log_sum, (uint32_t)log_n);
             int64_t e = (int64_t)LOG2_KEY_Q16 - mean;
             if (e < SCAN_EV_MIN) e = SCAN_EV_MIN;
             if (e > SCAN_EV_MAX) e = SCAN_EV_MAX;

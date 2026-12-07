@@ -2,7 +2,7 @@
 #ifndef MFILM_TABLES_H
 #define MFILM_TABLES_H
 
-#include <stdint.h>
+#include "mfilm_config.h"
 
 /* Linear light -> film table place (1/256 grid step). Index: lin < 4096 ? lin : 4096 + ((lin - 4096) >> 4),
  * lin in 1/4096 (4096 = 1.0) up to 65535 (16.0). */

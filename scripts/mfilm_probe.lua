@@ -215,7 +215,8 @@ local report = {
     "timestamp   = " .. now_iso(),
     "platform    = " .. tostring(bi.platform or "unknown"),
     "firmware    = " .. tostring(bi.platsub or "unknown"),
-    "chdk_ver    = " .. tostring(bi.version or "?") .. " r" .. tostring(bi.build_number or "?"),
+    -- get_buildinfo(): build_number is the release ("1.7.0"), build_revision the SVN revision ("6358")
+    "chdk_ver    = " .. tostring(bi.build_number or "?") .. " r" .. tostring(bi.build_revision or "?"),
     "os          = " .. tostring(bi.os or "unknown"),
     "propset     = " .. tostring(propset),
     "mode        = " .. (is_rec and "REC" or "PLAY"),

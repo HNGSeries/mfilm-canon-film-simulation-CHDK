@@ -8,12 +8,15 @@
 3. No floating point: every src/*.c compiles with -mgeneral-regs-only (x86 GCC rejects any float/double),
    and, when arm-none-eabi-gcc is installed, as Cortex-R4 Thumb soft-float objects whose undefined
    symbols must include no soft-float helper (__aeabi_f*, __aeabi_d*) and no libm function.
-4. Optional real CR2 files (CC0 samples, never committed): set MF_CR2_DIR to a folder with G7X.CR2,
+4. Optional CHDK module: with CHDK_SRC set to a CHDK 1.7.0 source tree, chdk/build_flt.sh builds the
+   real MFILM.FLT into build/chdk and fails on any symbol CHDK does not export, any 64-bit division
+   helper, soft-float or libm. Without CHDK_SRC this step prints SKIP.
+5. Optional real CR2 files (CC0 samples, never committed): set MF_CR2_DIR to a folder with G7X.CR2,
    G5X.CR2 and G15.CR2, and MF_LUT_PATH to a LOOKnn.LUT. Each is developed in Mode B and Mode C by
    tests/mf_dev_cli.c; results go to tests/out/real/results.json for the Python checks. With
    MF_DARKROOM_LAB (the Darkrooms lab/ folder with darkroom.py) set or found, the same files are also
    developed by Darkrooms for a colour comparison. Without MF_CR2_DIR this step prints SKIP.
-5. Python integration tests (Pillow, Darkrooms rolls.py, CHDK Lua probe).
+6. Python integration tests (Pillow, Darkrooms rolls.py, CHDK Lua probe).
 
 On Windows the C steps run in WSL.
 """
@@ -35,6 +38,7 @@ DARKROOMS_VENV_PY = Path(r"D:\Claude\darkrooms\app\.venv\Scripts\python.exe")
 DARKROOM_LAB_CANDIDATES = [Path(r"D:\Claude\_ken\wt-darkrooms-compact\lab"), Path(r"D:\Claude\darkrooms\lab")]
 
 SRC = [
+    "src/mfilm_fmt.c",
     "src/mfilm_menu.c",
     "src/mfilm_roll.c",
     "src/mfilm_mem.c",
@@ -128,6 +132,15 @@ def check_no_float():
     print(sh(f"arm-none-eabi-size {' '.join(objs)}", capture=True).stdout, end="")
 
 
+def chdk_module():
+    chdk_src = os.environ.get("CHDK_SRC")
+    if not chdk_src:
+        print("SKIP: CHDK .flt module build (set CHDK_SRC to a CHDK 1.7.0 source tree, as a WSL path on Windows)")
+        return
+    print("=== CHDK 1.7.0 module: chdk/build_flt.sh -> build/chdk/MFILM.FLT ===")
+    sh(f"CHDK_SRC='{chdk_src}' bash chdk/build_flt.sh build/chdk")
+
+
 def find_darkroom_lab():
     env = os.environ.get("MF_DARKROOM_LAB")
     cands = [Path(env)] if env else DARKROOM_LAB_CANDIDATES
@@ -209,6 +222,7 @@ def main():
         check_tables()
         compile_and_run_c()
         check_no_float()
+        chdk_module()
         real_cr2()
         print("=== Python PC integration tests (JPEG + real CR2 + Darkrooms ROLL_001.TXT + CHDK Lua check) ===")
         py = str(DARKROOMS_VENV_PY) if DARKROOMS_VENV_PY.is_file() else sys.executable

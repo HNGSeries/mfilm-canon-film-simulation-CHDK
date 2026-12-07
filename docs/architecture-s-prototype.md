@@ -80,9 +80,9 @@ The whole pipeline is **integer only**: no `float`, no `double`, no `libm` (chec
 - The JPEG encoder uses the IJG `jfdctint` "islow" integer DCT (13-bit constants) and 16-bit fixed-point YCbCr. Its work blocks live in `jpg_writer_t` on the tracked heap, not on the CHDK task stack.
 
 ### 3.4 Checks that there is no floating point
-`tests/run_pc_tests.py` (1) links the tests **without `-lm`**, (2) compiles every `src/*.c` with `gcc -mgeneral-regs-only` (any `float`/`double` is a compile error), and (3) compiles every `src/*.c` with `arm-none-eabi-gcc -mcpu=cortex-r4 -mthumb -mfloat-abi=soft -Os` and fails if `nm -u` lists a soft-float helper (`__aeabi_f*`, `__aeabi_d*`) or a `libm` function. The only runtime helpers left are the 64-bit integer divisions `__aeabi_ldivmod` / `__aeabi_uldivmod` from `libgcc` (once per develop, for the metering mean).
+`tests/run_pc_tests.py` (1) links the tests **without `-lm`**, (2) compiles every `src/*.c` with `gcc -mgeneral-regs-only` (any `float`/`double` is a compile error), and (3) compiles every `src/*.c` with `arm-none-eabi-gcc -mcpu=cortex-r4 -mthumb -mfloat-abi=soft -Os` and fails if `nm -u` lists a soft-float helper (`__aeabi_f*`, `__aeabi_d*`) or a `libm` function. No `libgcc` helper is left: CHDK links modules with `-nostdlib` and exports only a few 32-bit helpers (`modules/module_exportlist.inc`), not `__aeabi_ldivmod` / `__aeabi_uldivmod`, so the two 64-bit divisions (the metering mean and the black level mean) use `mf_udiv64_32` / `mf_sdiv64_32` from `src/mfilm_div.h` (shift-subtract, checked against native division on 20,000 random pairs). 32-bit divisions use the Cortex-R4 hardware divide (`-march=armv7-r`). With `CHDK_SRC` set, `chdk/build_flt.sh` checks the same on the real module: see [chdk-module.md](chdk-module.md).
 
-Camera object code size (`arm-none-eabi-size`, `-Os`, text): `mfilm_dev_s.o` **24,493 B** (of which ~17 KB are the generated tables), `mfilm_cr2.o` **4,549 B**, `mfilm_menu.o` 2,844 B, `mfilm_roll.o` 533 B, `mfilm_mem.o` 122 B.
+Camera object code size in the real module build (`arm-none-eabi-size`, CHDK module flags `-Os -fno-inline -mthumb -march=armv7-r -mlong-calls`, text incl. read-only data): `mfilm_dev_s.o` **24,675 B** (of which ~17 KB are the generated tables), `mfilm_menu.o` 8,964 B (+2,052 B bss), `mfilm_cr2.o` 4,609 B, `mfilm_roll.o` 1,026 B, `mfilm_fmt.o` 625 B, `mfilm_mem.o` 148 B, glue `chdk/mfilm_mod.o` 3,631 B (+5,096 B bss).
 
 ### 3.5 Not in v0 (documented differences from Darkrooms)
 - **Halation** (the glow round highlights), **grain** and **frame clip** are skipped.
@@ -125,6 +125,8 @@ The pixel counters (`band_cnts`, 67.5 KB) and the float halation grid (84.4 KB) 
 | **Mode C fallback (`540 × 360`, `BAND_H=8`, halation off)** | 300 KB *(measured: 251 KB)* | 400 KB (`sys_free`) | 68 KB | **`≥ 768 KB`** | **`≥ 888 KB`** (`+120 KB`) | **≥ 110 KB** |
 | Safe refusal (`E-MEM`) | 0 KB | `< 400 KB` or total not reached | — | `< 768 KB` | `< 888 KB` | `< 110 KB` |
 
+The `+120 KB` reserved for the module in the probe is kept. The built `MFILM.FLT` measures **50,988 B resident** once loaded (`malloc(reloc_start + bss)` in CHDK `module_load.c`: header 36 B + code 21,060 B + read-only data and data 22,744 B + bss 7,148 B), so about 69 KB of the reservation is left for the develop task stack (8 KB), CHDK's temporary relocation buffer and anything the camera measurement shows. Lowering the reservation should wait for real free-memory numbers from the camera (`CAM-02`).
+
 *(Note: single-pass Mode A for `720×480`, ~2.3 MB, has been removed from v0. If it is developed in a later build for the G5 X, it must require `max_block >= 2,048 KB` and `free_total >= 2,867 KB`.)*
 
 ---
@@ -153,8 +155,8 @@ The pixel counters (`band_cnts`, 67.5 KB) and the float halation grid (84.4 KB) 
 Everything in this repository has been tested on a PC only. **None of the following has been tested on a real camera yet:**
 1. **Real RAM values (`CAM-02`):** actual `free_size`, `free_block_max_size`, `ARAM`, `EXMEM` and `system` heap from `scripts/mfilm_probe.lua` in Playback and Record mode on the G7 X / G5 X.
 2. **I/O behavior on DryOS:** `io.open(..., "a")` in CHDK Lua, `O_APPEND` / `O_EXCL`, and `rename()` of 8.3 `.TMP` / `.OLD` files on a real SD card.
-3. **CR2 decoder and integer pipeline on the camera:** the decoder, integer pipeline and film table are done and checked on a PC with real CC0 `.CR2` files from raw.pixls.us (G7 X 12-bit, G5 X 14-bit, G15 sliced → `E-RAW`), but not yet run as a CHDK `.flt` module: speed on DIGIC 6 (two passes over the RAW), `fopen`/`fseek` behaviour on DryOS, and linking `libgcc`'s `__aeabi_ldivmod` in the module are still to be checked.
-4. **XIMR `360 × 240` display and buttons (`CAM-03`):** mapping the 7 color tokens into the 32-color palette (contrast ≥ 4.5:1), redraws no more often than every 0.5 seconds, screens `S2–S5` / `S10`, the `MENU` button not clashing with the CHDK menu, and the CHDK task stack size.
+3. **CR2 decoder and integer pipeline on the camera:** the decoder, integer pipeline and film table are done and checked on a PC with real CC0 `.CR2` files from raw.pixls.us (G7 X 12-bit, G5 X 14-bit, G15 sliced → `E-RAW`), and they now build into a real CHDK 1.7.0 module (`MFILM.FLT`, every import on the CHDK export list, no `libgcc` helper), but the module has never been loaded on a camera: speed on DIGIC 6 (two passes over the RAW) and `fopen`/`fseek` behaviour on DryOS are still to be checked.
+4. **XIMR `360 × 240` display and buttons (`CAM-03`):** all screens `S1–S11` are drawn to the `ux-spec.md` wireframes and checked cell by cell on the PC, and progress redraws are throttled to 0.5 s; still to be checked on the camera: the 7 colour tokens in the real palette (contrast ≥ 4.5:1, the mapping in [chdk-module.md](chdk-module.md) is provisional), the `MENU` button not clashing with the CHDK menu, `S10` (v0 shows the file info page), and the develop task's priority and stack size.
 5. **Gate C criteria (`CAM-04`–`CAM-07`):** develop 5 S frames in a row without hangs or RAM leaks, turn the camera off and on and keep shooting, original `.CR2` files unchanged, and the card imported into Darkrooms on the computer matching on every frame.
 
 ---

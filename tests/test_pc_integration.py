@@ -160,6 +160,9 @@ class ProbeScriptAndDarkroomsRollCompat(unittest.TestCase):
 
         for api in ("get_buildinfo", "get_meminfo", "get_image_dir", "get_free_disk_space", "get_vbatt"):
             self.assertIn(api, code)
+        # CHDK revision comes from build_revision (build_number is the release, e.g. "1.7.0")
+        self.assertIn("bi.build_revision", code)
+        self.assertIn("bi.build_number", code)
         for pool in ('"system"', '"aram"', '"exmem"'):
             self.assertIn(pool, code)
 
@@ -174,7 +177,7 @@ class ProbeScriptAndDarkroomsRollCompat(unittest.TestCase):
             harness = f"""
 math.floor = nil
 t = 1; f = 0
-function get_buildinfo() return {{platform="g7x", platsub="100d", version="1.7.0", build_number="6358", os="dryos"}} end
+function get_buildinfo() return {{platform="g7x", platsub="100d", version="CHDK", build_number="1.7.0", build_revision="6358", os="dryos"}} end
 function get_mode() return false end
 function get_propset() return 7 end
 function get_vbatt() return 3950 end
@@ -197,6 +200,7 @@ dofile({str(ROOT / "scripts" / "mfilm_probe.lua")!r})
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("MODE_B_STREAMING_720x480", r.stdout)
             self.assertIn("roll_test   = PASS", r.stdout)
+            self.assertIn("chdk_ver    = 1.7.0 r6358", r.stdout)
             # Second run must SKIP rather than overwrite existing ROLL_001.TXT
             r2 = subprocess.run([lua_bin, "-e", harness], capture_output=True, text=True)
             self.assertEqual(r2.returncode, 0, r2.stderr)

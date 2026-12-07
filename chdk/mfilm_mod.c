@@ -1,0 +1,478 @@
+/* M-Film CHDK module glue: a CHDK 1.7.0 tool module (MTYPE_TOOL) for DIGIC 6 (G7 X, G5 X).
+ *
+ * The portable core (src/) knows nothing about CHDK. This file connects it to the camera:
+ *   - gui_handler: keys -> mf_menu_key, redraw -> mf_menu_render_frame drawn with draw_string
+ *   - host actions: roll logs on the card, Darkroom lists, RAM / card / battery checks for S6
+ *   - the S develop runs in its own DryOS task so the GUI task keeps drawing the progress
+ * Only functions in CHDK's module export list are called (modules/module_exportlist.c).
+ * Not yet run on a camera: see docs/chdk-module.md for what still needs checking there. */
+
+#include "camera_info.h"
+#include "keyboard.h"
+#include "gui.h"
+#include "gui_draw.h"
+#include "gui_batt.h"
+#include "meminfo.h"
+#include "sd_card.h"
+#include "task.h"
+#include "clock.h"
+#include "stdio.h"
+#include "stdlib.h"
+#include "string.h"
+#include "time.h"
+#include "dirent.h"
+#include "file_counter.h"
+#include "module_def.h"
+#include "simple_module.h"
+
+#include "mfilm_dev_s.h"
+#include "mfilm_fmt.h"
+#include "mfilm_mem.h"
+#include "mfilm_menu.h"
+#include "mfilm_roll.h"
+
+#define MF_DIR          "A/MFILM"
+#define MF_LUT_DIR      "A/MFILM/LUT"
+#define MF_PRINT_DIR    "A/MFILM/PRINTS"
+#define MF_LOG_PATH     "A/MFILM/MFILM.LOG"
+#define MF_DCIM         "A/DCIM"
+#define MF_MAX_DCIM     8
+#define DEV_TASK_PRIO   0x19
+#define DEV_TASK_STACK  0x2000
+
+static mf_menu_state_t g_st;
+static mf_frame_t g_fr;
+static int g_running;
+
+/* ---- Develop task (writes only these; the GUI task reads them) ---- */
+static volatile int w_busy, w_done, w_cancel, w_step, w_pct, w_saving;
+static mf_dev_request_t w_req;
+static mf_dev_result_t w_res;
+static char w_cr2[64], w_out[64], w_lut[40];
+
+/* -------------------------------------------------------------------------
+ * Small helpers
+ * ------------------------------------------------------------------------- */
+
+static int path_exists(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+static void ensure_dir(const char *path) {
+    if (!path_exists(path)) mkdir(path);
+}
+
+static void now_text(char *buf, size_t cap) {
+    struct tm *t = get_localtime();
+    mf_snprintf(buf, cap, "%04d-%02d-%02d %02d:%02d:%02d", t->tm_year + 1900, t->tm_mon + 1, t->tm_mday,
+                t->tm_hour, t->tm_min, t->tm_sec);
+}
+
+static char g_dcim[MF_MAX_DCIM][16];
+static int g_dcim_n;
+
+/* Image folders in A/DCIM (roll logs and CR2 files live there, as Darkrooms reads them) */
+static void scan_dcim_dirs(void) {
+    g_dcim_n = 0;
+    DIR *d = opendir(MF_DCIM);
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL && g_dcim_n < MF_MAX_DCIM) {
+        if (de->d_name[0] == '.' || strlen(de->d_name) > 12) continue;
+        strcpy(g_dcim[g_dcim_n++], de->d_name);
+    }
+    closedir(d);
+}
+
+/* ROLL_nnn.TXT in whichever image folder holds it. Returns 0 when there is none. */
+static int roll_path(char *buf, size_t cap, int number) {
+    for (int i = 0; i < g_dcim_n; ++i) {
+        mf_snprintf(buf, cap, MF_DCIM "/%s/ROLL_%03d.TXT", g_dcim[i], number);
+        if (path_exists(buf)) return 1;
+    }
+    return 0;
+}
+
+/* A/MFILM/PRINTS/R012/MF_1201S.JPG (8.3 names) */
+static void print_path(char *buf, size_t cap, int roll, int frame) {
+    mf_snprintf(buf, cap, MF_PRINT_DIR "/R%03d/MF_%02d%02dS.JPG", roll, roll % 100, frame % 100);
+}
+
+/* One line per error / result in A/MFILM/MFILM.LOG (ux-spec.md section 5, S11) */
+static void log_line(const char *what, const char *file, int a, int b) {
+    char ts[24], line[128];
+    now_text(ts, sizeof(ts));
+    int n = mf_snprintf(line, sizeof(line), "%s %s %s %d %d\n", ts, what, file ? file : "-", a, b);
+    if (n <= 0 || n >= (int)sizeof(line)) return;
+    ensure_dir(MF_DIR);
+    int fd = open(MF_LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0777);
+    if (fd < 0) return;
+    write(fd, line, n);
+    close(fd);
+}
+
+/* -------------------------------------------------------------------------
+ * Card scans: rolls (S4), frames (S5), CR2 files in A/DCIM
+ * ------------------------------------------------------------------------- */
+
+static int parse_roll_name(const char *name) {
+    /* "ROLL_nnn.TXT" */
+    if (strncmp(name, "ROLL_", 5) != 0 || strcmp(name + 8, ".TXT") != 0) return 0;
+    int n = 0;
+    for (int i = 5; i < 8; ++i) {
+        if (name[i] < '0' || name[i] > '9') return 0;
+        n = n * 10 + (name[i] - '0');
+    }
+    return n;
+}
+
+/* All rolls in every image folder, newest first. Returns the count. */
+static int scan_rolls(mf_roll_item_t *out, int max, mf_roll_info_t *latest) {
+    int count = 0;
+    if (latest) memset(latest, 0, sizeof(*latest));
+    scan_dcim_dirs();
+    char path[48];
+    for (int k = 0; k < g_dcim_n; ++k) {
+        mf_snprintf(path, sizeof(path), MF_DCIM "/%s", g_dcim[k]);
+        DIR *d = opendir(path);
+        if (!d) continue;
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL) {
+            if (parse_roll_name(de->d_name) <= 0) continue;
+            mf_roll_info_t info;
+            mf_snprintf(path, sizeof(path), MF_DCIM "/%s/%s", g_dcim[k], de->d_name);
+            if (mf_roll_read(path, &info, NULL, NULL) != MF_ERR_NONE) continue;
+            if (latest && info.roll_number > latest->roll_number) *latest = info;
+            if (count >= max) continue;
+            int film = mf_film_find(info.film_key);
+            mf_roll_item_t it = { info.roll_number, film < 0 ? 0 : film, info.frame_count, 0 };
+            int i = count++;
+            while (i > 0 && out[i - 1].number < it.number) {     /* insertion sort, newest first */
+                out[i] = out[i - 1];
+                --i;
+            }
+            out[i] = it;
+        }
+        closedir(d);
+    }
+    return count;
+}
+
+static int find_cr2(const char *file, char *path, size_t cap) {
+    for (int i = 0; i < g_dcim_n; ++i) {
+        mf_snprintf(path, cap, MF_DCIM "/%s/%s", g_dcim[i], file);
+        if (path_exists(path)) return 1;
+    }
+    return 0;
+}
+
+typedef struct {
+    mf_frame_item_t items[MF_MENU_MAX_FRAMES];
+    int n;
+    int roll;
+} frame_scan_t;
+
+static frame_scan_t g_scan;
+
+static void on_frame(void *ctx, int frame_no, const char *filename) {
+    frame_scan_t *s = ctx;
+    if (s->n >= MF_MENU_MAX_FRAMES) return;
+    mf_frame_item_t *it = &s->items[s->n++];
+    char path[64];
+    it->number = frame_no;
+    mf_snprintf(it->file, sizeof(it->file), "%s", filename);
+    print_path(path, sizeof(path), s->roll, frame_no);
+    if (path_exists(path)) it->print = MF_PRINT_S;
+    else it->print = find_cr2(filename, path, sizeof(path)) ? MF_PRINT_NONE : MF_PRINT_NORAW;
+}
+
+static void list_frames(void) {
+    const mf_roll_item_t *r = &g_st.rolls[g_st.roll_sel];
+    char path[48];
+    mf_roll_info_t info;
+    g_scan.n = 0;
+    g_scan.roll = r->number;
+    scan_dcim_dirs();
+    if (roll_path(path, sizeof(path), r->number)) mf_roll_read(path, &info, on_frame, &g_scan);
+    mf_menu_set_frames(&g_st, g_scan.items, g_scan.n);
+}
+
+static mf_roll_item_t g_rolls[MF_MENU_MAX_ROLLS];
+
+static void list_rolls(void) {
+    int n = scan_rolls(g_rolls, MF_MENU_MAX_ROLLS, NULL);
+    for (int i = 0; i < n; ++i) g_rolls[i].in_camera = (g_st.roll_open && g_rolls[i].number == g_st.roll_number);
+    mf_menu_set_rolls(&g_st, g_rolls, n);
+}
+
+/* The newest roll without a rewind footer is the roll in the camera. */
+static void restore_roll(void) {
+    mf_roll_info_t latest;
+    scan_rolls(g_rolls, MF_MENU_MAX_ROLLS, &latest);
+    int film = mf_film_find(latest.film_key);
+    mf_menu_set_roll(&g_st, latest.roll_number > 0 && !latest.rewound, latest.roll_number,
+                     film < 0 ? 0 : film, latest.exposures, latest.frame_count);
+}
+
+/* -------------------------------------------------------------------------
+ * Actions
+ * ------------------------------------------------------------------------- */
+
+static void load_roll(int old_open, int old_number, int old_shot, int old_exposures) {
+    char path[48], dir[32], ts[24];
+    now_text(ts, sizeof(ts));
+    scan_dcim_dirs();
+    if (old_open && old_number > 0 && roll_path(path, sizeof(path), old_number)) {
+        mf_roll_append_rewind(path, ts, old_shot, old_exposures);
+    }
+    mf_roll_header_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.roll_number = g_st.roll_number;
+    mf_snprintf(hdr.film_key, sizeof(hdr.film_key), "%s", MF_FILMS[g_st.film].key);
+    hdr.exposures = g_st.exposures;
+    mf_snprintf(hdr.loaded_at, sizeof(hdr.loaded_at), "%s", ts);
+    /* New roll log in the folder Canon writes the next pictures to (e.g. A/DCIM/100CANON) */
+    memset(dir, 0, sizeof(dir));
+    get_target_dir_name(dir);
+    if (!dir[0]) mf_snprintf(dir, sizeof(dir), MF_DCIM "/100CANON");
+    ensure_dir(MF_DCIM);
+    ensure_dir(dir);
+    mf_snprintf(path, sizeof(path), "%s/ROLL_%03d.TXT", dir, g_st.roll_number);
+    if (mf_roll_write_header(path, &hdr) != MF_ERR_NONE) {
+        log_line("E-LOG", path, g_st.roll_number, 0);
+        mf_menu_show_error(&g_st, MF_ERR_LOG);
+    }
+}
+
+static void enter_size(void) {
+    cam_meminfo all, sys;
+    memset(&all, 0, sizeof(all));
+    memset(&sys, 0, sizeof(sys));
+    GetCombinedMemInfo(&all);           /* ARAM + EXMEM + Canon system heap */
+    GetMemInfo(&sys);                   /* Canon system heap alone (400 KB floor) */
+    unsigned long batt = get_batt_perc();
+    mf_menu_enter_size(&g_st, (size_t)all.free_size, (size_t)all.free_block_max_size, (size_t)sys.free_size,
+                       GetFreeCardSpaceKb(), batt <= 100 ? (int)batt : -1);
+}
+
+static void cb_progress(void *ctx, int step, int percent) { (void)ctx; w_step = step; w_pct = percent; }
+static void cb_saving(void *ctx, int percent) { (void)ctx; w_saving = 1; w_pct = percent; }
+static int cb_cancel(void *ctx) { (void)ctx; return w_cancel; }
+
+static void dev_task(void) {
+    mf_mem_tracker_t tr;
+    mf_mem_init(&tr, 0);
+    w_res = mf_dev_s_run(&w_req, &tr);
+    w_done = 1;
+    ExitTask();
+}
+
+static void start_develop(void) {
+    const mf_roll_item_t *r = &g_st.rolls[g_st.roll_sel];
+    const mf_frame_item_t *f = &g_st.frames[g_st.selected_frame];
+    const mf_film_t *film = &MF_FILMS[(r->film >= 0 && r->film < MF_FILM_COUNT) ? r->film : 0];
+    char dir[32];
+
+    scan_dcim_dirs();
+    if (!find_cr2(f->file, w_cr2, sizeof(w_cr2))) {
+        mf_menu_finish_dev(&g_st, MF_ERR_NOCR2, 0, NULL);
+        return;
+    }
+    ensure_dir(MF_DIR);
+    ensure_dir(MF_PRINT_DIR);
+    mf_snprintf(dir, sizeof(dir), MF_PRINT_DIR "/R%03d", r->number);
+    ensure_dir(dir);
+    print_path(w_out, sizeof(w_out), r->number, f->number);
+    mf_snprintf(w_lut, sizeof(w_lut), MF_LUT_DIR "/LOOK%02d.LUT", film->lut_index);
+
+    cam_meminfo all, sys;
+    memset(&all, 0, sizeof(all));
+    memset(&sys, 0, sizeof(sys));
+    GetCombinedMemInfo(&all);
+    GetMemInfo(&sys);
+    memset(&w_req, 0, sizeof(w_req));
+    w_req.cr2_path = w_cr2;
+    w_req.out_jpg_path = w_out;
+    w_req.requested_size = MF_SIZE_S;
+    w_req.free_ram_bytes = (size_t)all.free_size;
+    w_req.max_block_bytes = (size_t)all.free_block_max_size;
+    w_req.sys_free_bytes = (size_t)sys.free_size;
+    w_req.free_card_kb = GetFreeCardSpaceKb();
+    w_req.battery_pct = g_st.battery_pct;
+    w_req.lut_path = path_exists(w_lut) ? w_lut : NULL;   /* no table on the card: neutral print */
+    w_req.film_ev_q16 = film->ev_q16;
+    w_req.film_slide = film->slide;
+    w_req.on_progress = cb_progress;
+    w_req.on_enter_saving = cb_saving;
+    w_req.should_cancel = cb_cancel;
+
+    w_done = w_cancel = w_saving = 0;
+    w_step = 1;
+    w_pct = 0;
+    w_busy = 1;
+    if (CreateTask("MFilmDev", DEV_TASK_PRIO, DEV_TASK_STACK, (void *)dev_task) < 0) {
+        w_busy = 0;
+        log_line("E-DEV", "CreateTask", 0, 0);
+        mf_menu_finish_dev(&g_st, MF_ERR_DEV, 0, NULL);
+    }
+}
+
+/* Called from the GUI task: hand the develop task's progress and result to the menu. */
+static void poll_develop(void) {
+    if (!w_busy) return;
+    if (w_saving && g_st.screen != MF_SCR_SAVING && g_st.screen != MF_SCR_FRAMES) {
+        mf_menu_enter_saving(&g_st, w_pct);     /* S8 open at Step 4: saving wins, keys lock */
+    } else {
+        mf_menu_set_progress(&g_st, w_step, w_pct);
+    }
+    if (!w_done) return;
+    w_busy = 0;
+    if (w_res.err != MF_ERR_NONE) log_line(mf_err_code(w_res.err), w_cr2, (int)w_res.peak_ram_bytes, w_res.mode_used);
+    else if (!w_res.canceled) log_line("OK", w_out, (int)w_res.peak_ram_bytes, w_res.mode_used);
+    mf_menu_finish_dev(&g_st, w_res.err, w_res.canceled, w_out);
+}
+
+/* -------------------------------------------------------------------------
+ * GUI mode
+ * ------------------------------------------------------------------------- */
+
+static color tok_color(int t) {
+    /* Provisional token -> CHDK palette slots; real RGB values to be read on the camera (ux-spec.md 2.3) */
+    switch (t) {
+        case MF_COL_PANEL:    return COLOR_GREY_DK;
+        case MF_COL_TEXT:     return COLOR_WHITE;
+        case MF_COL_TEXT_DIM: return COLOR_GREY_LT;
+        case MF_COL_DISABLED: return COLOR_GREY;
+        case MF_COL_ACCENT:   return COLOR_YELLOW;
+        case MF_COL_ERROR:    return COLOR_RED;
+        default:              return COLOR_BLACK;
+    }
+}
+
+static void draw_frame(void) {
+    int x0 = camera_screen.disp_left + (camera_screen.disp_width - MF_SCREEN_W) / 2;
+    int y0 = (camera_screen.height - MF_SCREEN_H) / 2;
+    char run[MF_GRID_COLS + 1];
+    mf_menu_render_frame(&g_st, &g_fr);
+    for (int r = 0; r < MF_GRID_ROWS; ++r) {
+        int c = 0;
+        while (c < MF_GRID_COLS) {
+            int fg = g_fr.fg[r][c], bg = g_fr.bg[r][c], start = c, n = 0;
+            while (c < MF_GRID_COLS && g_fr.fg[r][c] == fg && g_fr.bg[r][c] == bg) {
+                int big = g_fr.big_len && r == g_fr.big_row && c >= g_fr.big_col && c < g_fr.big_col + g_fr.big_len;
+                run[n++] = big ? ' ' : g_fr.text[r][c];
+                ++c;
+            }
+            run[n] = '\0';
+            if (bg != MF_COL_CLEAR)
+                draw_string(x0 + start * FONT_WIDTH, y0 + r * FONT_HEIGHT, run, MAKE_COLOR(tok_color(bg), tok_color(fg)));
+        }
+    }
+    if (g_fr.big_len) {
+        /* Progress % at 2x (16 x 32 px), centred, ACCENT, over rows big_row..big_row+1 */
+        memcpy(run, &g_fr.text[g_fr.big_row][g_fr.big_col], g_fr.big_len);
+        run[g_fr.big_len] = '\0';
+        int x = x0 + (MF_SCREEN_W - g_fr.big_len * FONT_WIDTH * 2) / 2;
+        draw_string_scaled(x, y0 + g_fr.big_row * FONT_HEIGHT, run,
+                           MAKE_COLOR(tok_color(MF_COL_BG), tok_color(MF_COL_ACCENT)), 2, 2);
+    }
+}
+
+static void mf_redraw(int force) {
+    poll_develop();
+    if (force) g_st.dirty = 1;
+    long now = get_tick_count();
+    if (mf_menu_need_redraw(&g_st, (uint32_t)now)) {
+        draw_frame();
+        mf_menu_drawn(&g_st, (uint32_t)now);
+    }
+}
+
+static void handle_key(mf_key_t key) {
+    int old_open = g_st.roll_open, old_number = g_st.roll_number;
+    int old_shot = g_st.shot, old_exposures = g_st.exposures;
+    switch (mf_menu_key(&g_st, key)) {
+        case MF_ACT_LOAD_ROLL:   load_roll(old_open, old_number, old_shot, old_exposures); break;
+        case MF_ACT_LIST_ROLLS:  list_rolls(); break;
+        case MF_ACT_LIST_FRAMES: list_frames(); break;
+        case MF_ACT_ENTER_SIZE:  enter_size(); break;
+        case MF_ACT_START_DEV_S: start_develop(); break;
+        case MF_ACT_ABORT_DEV:   w_cancel = 1; break;
+        case MF_ACT_CLOSE:
+            g_running = 0;
+            exit_alt();                         /* back to shooting */
+            break;
+        default: break;
+    }
+}
+
+static int mf_kbd(void) {
+    mf_key_t key = MF_KEY_NONE;
+    switch (kbd_get_autoclicked_key()) {
+        case KEY_UP:    key = MF_KEY_UP; break;
+        case KEY_DOWN:  key = MF_KEY_DOWN; break;
+        case KEY_LEFT:  key = MF_KEY_LEFT; break;
+        case KEY_RIGHT: key = MF_KEY_RIGHT; break;
+        case KEY_SET:   key = MF_KEY_SET; break;
+        default: break;
+    }
+    if (key == MF_KEY_NONE) {
+        long jog = get_jogdial_direction();
+        if (jog == JOGDIAL_LEFT) key = MF_KEY_WHEEL_UP;
+        else if (jog == JOGDIAL_RIGHT) key = MF_KEY_WHEEL_DOWN;
+    }
+    if (key != MF_KEY_NONE) handle_key(key);
+    return 0;
+}
+
+/* MENU belongs to M-Film while it is open (ux-spec.md 4.1), not to the CHDK menu */
+static void mf_menu_btn(void) {
+    handle_key(MF_KEY_MENU);
+}
+
+static gui_handler GUI_MODE_MFILM = {
+    GUI_MODE_MODULE, mf_redraw, mf_kbd, mf_menu_btn, 0, GUI_MODE_FLAG_NODRAWRESTORE
+};
+
+/* -------------------------------------------------------------------------
+ * Module interface
+ * ------------------------------------------------------------------------- */
+
+int _run(void) {
+    g_running = 1;
+    mf_menu_init(&g_st);
+    restore_roll();
+    mf_menu_key(&g_st, MF_KEY_ALT);             /* S0 -> S1 Home, cursor on the first row */
+    gui_set_mode(&GUI_MODE_MFILM);
+    return 0;
+}
+
+int _module_can_unload(void) {
+    return g_running == 0 && w_busy == 0;       /* never unload under a running develop task */
+}
+
+int _module_exit_alt(void) {
+    g_running = 0;
+    return 0;
+}
+
+libsimple_sym _librun = {
+    { 0, 0, _module_can_unload, _module_exit_alt, _run }
+};
+
+ModuleInfo _module_info = {
+    MODULEINFO_V1_MAGICNUM,
+    sizeof(ModuleInfo),
+    SIMPLE_MODULE_VERSION,              /* Module version */
+    ANY_CHDK_BRANCH, 0, OPT_ARCHITECTURE,
+    ANY_PLATFORM_ALLOWED,
+    (int32_t)"M-Film",
+    MTYPE_TOOL,
+    &_librun.base,
+    ANY_VERSION,                        /* CONF version */
+    CAM_SCREEN_VERSION,                 /* CAM SCREEN version */
+    ANY_VERSION,                        /* CAM SENSOR version */
+    ANY_VERSION,                        /* CAM INFO version */
+    0,
+};

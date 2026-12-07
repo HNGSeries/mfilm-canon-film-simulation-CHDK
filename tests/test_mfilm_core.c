@@ -5,6 +5,8 @@
 #include "mfilm_config.h"
 #include "mfilm_cr2.h"
 #include "mfilm_dev_s.h"
+#include "mfilm_div.h"
+#include "mfilm_fmt.h"
 #include "mfilm_menu.h"
 #include "mfilm_roll.h"
 
@@ -412,100 +414,638 @@ static void test_ram_mode_selection(void) {
     CHECK(mf_dev_pick_mode(1200u * 1024u, 64u * 1024u, 1200u * 1024u) == MF_DEV_MODE_NONE);
 }
 
-static void test_menu_ux_spec_alignment(void) {
+/* ---- Menu (ux-spec.md section 5 wireframes) ---------------------------------- */
+
+static char g_grid[MF_GRID_ROWS][MF_GRID_COLS + 1];
+static mf_frame_t g_fr;
+
+static void render(const mf_menu_state_t *st) {
+    mf_menu_render(st, g_grid);
+    mf_menu_render_frame(st, &g_fr);
+}
+
+/* Row r must equal the wireframe text exactly (padded with spaces to 45 columns). */
+static int row_is(int r, const char *want) {
+    char buf[MF_GRID_COLS + 1];
+    size_t n = strlen(want);
+    if (n > MF_GRID_COLS) return 0;
+    memset(buf, ' ', MF_GRID_COLS);
+    memcpy(buf, want, n);
+    buf[MF_GRID_COLS] = '\0';
+    if (strcmp(g_grid[r], buf) != 0) {
+        fprintf(stderr, "row %d\n got: [%s]\nwant: [%s]\n", r, g_grid[r], buf);
+        return 0;
+    }
+    return 1;
+}
+
+static int row_blank(int r) { return row_is(r, ""); }
+
+static int row_bg_all(int r, int bg) {
+    for (int c = 0; c < MF_GRID_COLS; ++c)
+        if (g_fr.bg[r][c] != bg) return 0;
+    return 1;
+}
+
+/* Every screen: 45 printable ASCII columns per row, header and button rows on PANEL. */
+static int grid_ascii_ok(void) {
+    for (int r = 0; r < MF_GRID_ROWS; ++r) {
+        if (strlen(g_grid[r]) != MF_GRID_COLS) return 0;
+        for (int c = 0; c < MF_GRID_COLS; ++c)
+            if (g_grid[r][c] < 0x20 || g_grid[r][c] > 0x7e) return 0;
+    }
+    return 1;
+}
+
+/* Roll 012 (Portra 400, 14 of 36) in the camera; four rolls on the card; 14 frames in roll 012. */
+static void demo_state(mf_menu_state_t *st) {
+    mf_menu_init(st);
+    mf_menu_set_roll(st, 1, 12, 0, 36, 14);
+    st->free_card_kb = 64u * 1024u;
+}
+
+static void demo_rolls(mf_menu_state_t *st) {
+    const mf_roll_item_t rolls[4] = {
+        { 12, mf_film_find("portra400"), 14, 1 },
+        { 11, mf_film_find("gold200"), 8, 0 },
+        { 10, mf_film_find("hp5"), 36, 0 },
+        { 9, mf_film_find("ektar100"), 24, 0 },
+    };
+    mf_menu_set_rolls(st, rolls, 4);
+}
+
+static void demo_frames(mf_menu_state_t *st) {
+    mf_frame_item_t fr[14];
+    for (int i = 0; i < 14; ++i) {
+        fr[i].number = i + 1;
+        mf_snprintf(fr[i].file, sizeof(fr[i].file), "IMG_%04d.CR2", 101 + i);
+        fr[i].print = MF_PRINT_NONE;
+    }
+    fr[0].print = MF_PRINT_S;
+    fr[3].print = MF_PRINT_NORAW;
+    mf_menu_set_frames(st, fr, 14);
+}
+
+/* From S0 to S5 for roll 012 with the demo lists. */
+static void open_frames(mf_menu_state_t *st) {
+    demo_state(st);
+    mf_menu_key(st, MF_KEY_ALT);
+    mf_menu_key(st, MF_KEY_DOWN);
+    mf_menu_key(st, MF_KEY_DOWN);
+    CHECK(mf_menu_key(st, MF_KEY_SET) == MF_ACT_LIST_ROLLS);
+    demo_rolls(st);
+    CHECK(mf_menu_key(st, MF_KEY_SET) == MF_ACT_LIST_FRAMES);
+    demo_frames(st);
+    CHECK(st->screen == MF_SCR_FRAMES);
+}
+
+static void test_menu_home_order(void) {
     mf_menu_state_t st;
-    mf_menu_init(&st, 4);
-    st.frame_count = 5;
-    char grid[MF_GRID_ROWS][MF_GRID_COLS + 1];
+    mf_menu_init(&st);
 
-    /* S1 Home with no open roll: row 0 = Load film */
+    /* S1b: no film -> Load film / Darkroom */
+    CHECK(mf_menu_key(&st, MF_KEY_ALT) == MF_ACT_NONE);
+    CHECK(st.screen == MF_SCR_HOME && st.cursor == 0);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | HOME"));
+    CHECK(row_blank(1));
+    CHECK(row_is(2, "  NO FILM LOADED"));
+    CHECK(row_is(3, "  Load a film to start counting frames."));
+    CHECK(row_is(6, "> Load film"));
+    CHECK(row_is(7, "  Darkroom"));
+    CHECK(row_blank(8));
+    CHECK(row_is(14, " [SET] Open   [MENU] Close"));
+    CHECK(grid_ascii_ok());
+    CHECK(mf_menu_key(&st, MF_KEY_DOWN) == MF_ACT_NONE && st.cursor == 1);
+    CHECK(mf_menu_key(&st, MF_KEY_DOWN) == MF_ACT_NONE && st.cursor == 1);   /* no wrap */
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_LIST_ROLLS && st.screen == MF_SCR_ROLLS);
+    mf_menu_key(&st, MF_KEY_MENU);
+    CHECK(st.screen == MF_SCR_HOME && st.cursor == 0);                      /* always the first row */
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && st.screen == MF_SCR_LOAD);
+
+    /* S1: roll in the camera -> Continue shooting / Load new film / Darkroom */
+    demo_state(&st);
     mf_menu_key(&st, MF_KEY_ALT);
-    CHECK(st.screen == MF_SCR_HOME);
-    mf_menu_render(&st, grid);
-    CHECK(strstr(grid[3], "> Load film") != NULL);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | HOME"));
+    CHECK(row_is(2, "  IN CAMERA"));
+    CHECK(row_is(3, "  Portra 400                     Roll 012"));
+    CHECK(row_is(4, "  Frame 14 of 36                  22 left"));
+    CHECK(row_is(6, "> Continue shooting"));
+    CHECK(row_is(7, "  Load new film"));
+    CHECK(row_is(8, "  Darkroom"));
+    CHECK(row_is(14, " [SET] Open   [MENU] Close"));
+    CHECK(g_fr.fg[2][2] == MF_COL_TEXT_DIM && g_fr.fg[3][2] == MF_COL_TEXT && g_fr.fg[4][34] == MF_COL_TEXT_DIM);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_CLOSE && st.screen == MF_SCR_SHOOT);
+    mf_menu_key(&st, MF_KEY_ALT);
+    mf_menu_key(&st, MF_KEY_DOWN);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && st.screen == MF_SCR_LOAD);
+    mf_menu_key(&st, MF_KEY_MENU);
+    mf_menu_key(&st, MF_KEY_DOWN);
+    mf_menu_key(&st, MF_KEY_DOWN);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_LIST_ROLLS && st.screen == MF_SCR_ROLLS);
+    mf_menu_key(&st, MF_KEY_MENU);
+    CHECK(mf_menu_key(&st, MF_KEY_MENU) == MF_ACT_CLOSE && st.screen == MF_SCR_SHOOT);
 
-    /* S1 Home with open roll: row 0 = Continue shooting (ux-spec.md section 5) */
-    st.roll_open = 1;
-    mf_menu_render(&st, grid);
-    CHECK(strstr(grid[3], "> Continue shooting") != NULL);
-    CHECK(strstr(grid[4], "  Darkroom") != NULL);
-    CHECK(strstr(grid[5], "  Load film") != NULL);
-    /* SET on row 0 with roll_open=1 returns to shooting */
-    mf_menu_key(&st, MF_KEY_SET);
+    /* Full roll: row 4 says so and the cursor starts on Load new film */
+    mf_menu_set_roll(&st, 1, 12, 0, 36, 36);
+    mf_menu_key(&st, MF_KEY_ALT);
+    render(&st);
+    CHECK(st.cursor == 1);
+    CHECK(row_is(4, "  Roll finished - load new film"));
+    CHECK(row_is(6, "  Continue shooting"));
+    CHECK(row_is(7, "> Load new film"));
+}
+
+static void test_menu_hud_s0(void) {
+    mf_menu_state_t st;
+    mf_menu_init(&st);
+    render(&st);
+    CHECK(row_is(0, " No film - ALT to load "));
+    CHECK(g_fr.fg[0][1] == MF_COL_TEXT_DIM && g_fr.bg[0][0] == MF_COL_BG && g_fr.bg[0][22] == MF_COL_BG);
+    CHECK(g_fr.bg[0][23] == MF_COL_CLEAR && row_bg_all(1, MF_COL_CLEAR) && row_bg_all(14, MF_COL_CLEAR));
+
+    demo_state(&st);
+    render(&st);
+    CHECK(row_is(0, " Portra 400  14/36 "));                 /* #Portra 400  14/36# */
+    CHECK(g_fr.bg[0][18] == MF_COL_BG && g_fr.bg[0][19] == MF_COL_CLEAR && g_fr.fg[0][1] == MF_COL_TEXT);
+    for (int i = 0; i < 30; ++i) mf_menu_count_frame(&st);
+    CHECK(st.shot == 36);
+    render(&st);
+    CHECK(row_is(0, " Portra 400  36/36 FULL "));
+    mf_menu_show_error(&st, MF_ERR_LOG);
+    mf_menu_key(&st, MF_KEY_ALT);
     CHECK(st.screen == MF_SCR_SHOOT);
+    render(&st);
+    CHECK(row_is(0, " ROLL NOT SAVED "));
+    CHECK(g_fr.bg[0][0] == MF_COL_ERROR && g_fr.bg[0][15] == MF_COL_ERROR && g_fr.bg[0][16] == MF_COL_CLEAR);
+}
 
-    /* Navigate: ALT -> S1 -> Down -> Darkroom -> SET -> S4 -> SET -> S5 -> SET -> S6 */
+static void test_menu_load_screens(void) {
+    mf_menu_state_t st;
+    demo_state(&st);
     mf_menu_key(&st, MF_KEY_ALT);
     mf_menu_key(&st, MF_KEY_DOWN);
     mf_menu_key(&st, MF_KEY_SET);
+    CHECK(st.screen == MF_SCR_LOAD && st.load_film == 0 && st.load_exposures == 36);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | LOAD FILM"));
+    CHECK(row_is(2, "  Film"));
+    CHECK(row_is(3, "> Portra 400                    C-41"));
+    CHECK(row_is(4, "  Gold 200                      C-41"));
+    CHECK(row_is(5, "  Ektar 100                     C-41"));
+    CHECK(row_is(6, "  Superia 400                   C-41"));
+    CHECK(row_is(7, "  HP5 Plus                      B&W"));
+    CHECK(row_is(8, "  Tri-X 400                     B&W"));
+    CHECK(row_is(9, "  1-6 of 8"));
+    CHECK(row_is(10, "  Exposures          < 36 >"));
+    CHECK(row_is(14, " [<>] 24/36   [SET] Load   [MENU] Back"));
+    CHECK(row_bg_all(3, MF_COL_ACCENT) && g_fr.fg[3][4] == MF_COL_BG);
+    CHECK(row_bg_all(0, MF_COL_PANEL) && row_bg_all(14, MF_COL_PANEL) && g_fr.fg[14][1] == MF_COL_TEXT_DIM);
+    CHECK(grid_ascii_ok());
+
+    mf_menu_key(&st, MF_KEY_RIGHT);
+    render(&st);
+    CHECK(row_is(10, "  Exposures          < 24 >"));
+    mf_menu_key(&st, MF_KEY_LEFT);
+    CHECK(st.load_exposures == 36);
+    for (int i = 0; i < 9; ++i) mf_menu_key(&st, MF_KEY_WHEEL_DOWN);
+    CHECK(st.load_film == MF_FILM_COUNT - 1);                                /* no wrap */
+    render(&st);
+    CHECK(row_is(3, "  CineStill 800T                C-41"));
+    CHECK(row_is(4, "> Velvia 50                     E-6"));
+    CHECK(row_blank(5));
+    CHECK(row_is(9, "  7-8 of 8"));
+    for (int i = 0; i < 6; ++i) mf_menu_key(&st, MF_KEY_UP);
+    CHECK(st.load_film == 1);                                               /* Gold 200 */
+
+    /* S3: the open roll is not full */
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && st.screen == MF_SCR_CONFIRM_END);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | LOAD FILM"));
+    CHECK(row_is(2, "  End roll 012 now?"));
+    CHECK(row_is(4, "  Portra 400 - 14 of 36 shot."));
+    CHECK(row_is(5, "  The 14 frames stay on the card and can"));
+    CHECK(row_is(6, "  still be developed."));
+    CHECK(row_is(8, "  New roll: Gold 200, 36 exposures"));
+    CHECK(row_is(14, " [SET] End and load   [MENU] Cancel"));
+    CHECK(mf_menu_key(&st, MF_KEY_MENU) == MF_ACT_NONE && st.screen == MF_SCR_LOAD && st.load_film == 1);
+    mf_menu_key(&st, MF_KEY_SET);
+    CHECK(mf_menu_key(&st, MF_KEY_ALT) == MF_ACT_CLOSE && st.roll_number == 12);    /* ALT: no load */
+    mf_menu_key(&st, MF_KEY_ALT);
+    mf_menu_key(&st, MF_KEY_DOWN);
+    mf_menu_key(&st, MF_KEY_SET);
+    mf_menu_key(&st, MF_KEY_DOWN);
+    mf_menu_key(&st, MF_KEY_SET);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_LOAD_ROLL);
+    CHECK(st.screen == MF_SCR_HOME && st.cursor == 0 && st.roll_number == 13 && st.shot == 0);
+    CHECK(st.film == mf_film_find("gold200") && st.exposures == 36);
+    render(&st);
+    CHECK(row_is(3, "  Gold 200                       Roll 013"));
+    CHECK(row_is(4, "  Frame 0 of 36                   36 left"));
+
+    /* Full roll or no roll: SET loads at once, no S3 */
+    mf_menu_set_roll(&st, 1, 13, 1, 24, 24);
+    mf_menu_key(&st, MF_KEY_ALT);
+    mf_menu_key(&st, MF_KEY_ALT);
+    CHECK(st.screen == MF_SCR_HOME && st.cursor == 1);                       /* full: Load new film */
+    mf_menu_key(&st, MF_KEY_SET);
+    CHECK(st.screen == MF_SCR_LOAD && st.load_film == 1);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_LOAD_ROLL && st.roll_number == 14);
+    mf_menu_init(&st);
+    mf_menu_key(&st, MF_KEY_ALT);
+    mf_menu_key(&st, MF_KEY_SET);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_LOAD_ROLL && st.roll_open == 1 && st.roll_number == 1);
+
+    /* E-LOG after loading: S11, SET back to S1, S0 warns */
+    mf_menu_show_error(&st, MF_ERR_LOG);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | ERROR                       E-LOG"));
+    CHECK(row_is(2, "  Roll not saved"));
+    CHECK(row_is(4, "  The roll record could not be written."));
+    CHECK(row_is(7, "  Frames may be missing from this roll."));
+    CHECK(row_is(8, "  Check the card space."));
+    mf_menu_key(&st, MF_KEY_SET);
+    CHECK(st.screen == MF_SCR_HOME && st.log_failed == 1);
+}
+
+static void test_menu_darkroom_screens(void) {
+    mf_menu_state_t st;
+    demo_state(&st);
+    mf_menu_key(&st, MF_KEY_ALT);
+    mf_menu_key(&st, MF_KEY_DOWN);
+    mf_menu_key(&st, MF_KEY_DOWN);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_LIST_ROLLS);
+
+    /* Empty card */
+    render(&st);
+    CHECK(row_is(0, " M-FILM | DARKROOM"));
+    CHECK(row_is(3, "  No rolls on this card."));
+    CHECK(row_is(4, "  Load film and shoot first."));
+    CHECK(row_is(14, " [MENU] Back"));
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && st.screen == MF_SCR_ROLLS);
+
+    /* S4 */
+    demo_rolls(&st);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | DARKROOM"));
+    CHECK(row_is(2, "  Rolls on this card"));
+    CHECK(row_is(3, "> Roll 012  Portra 400   14 fr  IN CAMERA"));
+    CHECK(row_is(4, "  Roll 011  Gold 200      8 fr"));
+    CHECK(row_is(5, "  Roll 010  HP5 Plus     36 fr"));
+    CHECK(row_is(6, "  Roll 009  Ektar 100    24 fr"));
+    CHECK(row_is(11, "  Develops one frame at a time, size S."));
+    CHECK(row_blank(12));
+    CHECK(row_is(14, " [SET] Frames   [MENU] Back"));
+    CHECK(grid_ascii_ok());
+
+    /* More than 8 rolls: pages of 8 and a position line */
+    mf_roll_item_t many[20];
+    for (int i = 0; i < 20; ++i) {
+        many[i].number = 20 - i;
+        many[i].film = i % MF_FILM_COUNT;
+        many[i].frames = 36;
+        many[i].in_camera = (i == 0);
+    }
+    mf_menu_set_rolls(&st, many, 20);
+    mf_menu_key(&st, MF_KEY_RIGHT);
+    CHECK(st.roll_sel == 8);
+    render(&st);
+    CHECK(row_is(3, "> Roll 012  Portra 400   36 fr"));
+    CHECK(row_is(12, "  9-16 of 20"));
+    mf_menu_key(&st, MF_KEY_RIGHT);
+    mf_menu_key(&st, MF_KEY_RIGHT);
+    CHECK(st.roll_sel == 19);
+    render(&st);
+    CHECK(row_is(6, "> Roll 001  Superia 400  36 fr"));
+    CHECK(row_is(12, "  17-20 of 20"));
+    mf_menu_key(&st, MF_KEY_LEFT);
+    CHECK(st.roll_sel == 11);
+
+    /* S5 */
+    open_frames(&st);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | ROLL 012 | PORTRA 400"));
+    CHECK(row_is(2, "  Frame  File            Print"));
+    CHECK(row_is(3, "> 01     IMG_0101.CR2    S"));
+    CHECK(row_is(4, "  02     IMG_0102.CR2    -"));
+    CHECK(row_is(5, "  03     IMG_0103.CR2    -"));
+    CHECK(row_is(6, "  04     IMG_0104.CR2    NO RAW"));
+    CHECK(row_is(7, "  05     IMG_0105.CR2    -"));
+    CHECK(row_is(10, "  08     IMG_0108.CR2    -"));
+    CHECK(row_blank(11));
+    CHECK(row_is(12, "  1-8 of 14"));
+    CHECK(row_is(14, " [<>] Page   [SET] Develop   [MENU] Back"));
+    CHECK(g_fr.fg[6][25] == MF_COL_TEXT_DIM);
+    CHECK(grid_ascii_ok());
+    mf_menu_key(&st, MF_KEY_RIGHT);
+    render(&st);
+    CHECK(st.selected_frame == 8);
+    CHECK(row_is(3, "> 09     IMG_0109.CR2    -"));
+    CHECK(row_is(8, "  14     IMG_0114.CR2    -"));
+    CHECK(row_is(12, "  9-14 of 14"));
+    mf_menu_key(&st, MF_KEY_LEFT);
+    CHECK(st.selected_frame == 0);
+
+    /* NO RAW frame: SET -> S11 E-NOCR2, SET -> back to the same frame on S5 */
+    for (int i = 0; i < 3; ++i) mf_menu_key(&st, MF_KEY_DOWN);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && st.screen == MF_SCR_ERROR);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | ERROR                     E-NOCR2"));
+    CHECK(row_is(2, "  RAW file not found"));
+    CHECK(row_is(4, "  IMG_0104.CR2 is not on the card."));
+    CHECK(row_is(7, "  Set image quality to RAW or RAW+JPEG"));
+    CHECK(row_is(8, "  before shooting."));
+    CHECK(row_is(14, " [SET] OK"));
+    CHECK(row_bg_all(0, MF_COL_ERROR));
+    mf_menu_key(&st, MF_KEY_MENU);
+    CHECK(st.screen == MF_SCR_FRAMES && st.selected_frame == 3);
+    mf_menu_key(&st, MF_KEY_MENU);
     CHECK(st.screen == MF_SCR_ROLLS);
-    mf_menu_key(&st, MF_KEY_SET);
-    CHECK(st.screen == MF_SCR_FRAMES);
-    mf_menu_key(&st, MF_KEY_SET);
-    CHECK(st.screen == MF_SCR_SIZE);
-    CHECK(st.selected_size == MF_SIZE_S);
+}
 
-    /* S6 renders 720 x 480 in Mode B, and 540 x 360 in Mode C */
-    mf_menu_set_dev_mode(&st, MF_DEV_MODE_B_STREAMING_S);
-    mf_menu_render(&st, grid);
-    CHECK(strstr(grid[4], "(*) S   720 x 480") != NULL);
-    CHECK(strstr(grid[6], "M") != NULL && strstr(grid[6], "IN DEV") != NULL);
-    CHECK(strstr(grid[7], "L") != NULL && strstr(grid[7], "IN DEV") != NULL);
-    CHECK(strstr(grid[9], "M and L are in development.") != NULL);
+static void test_menu_size_auto_mode(void) {
+    mf_menu_state_t st;
+    open_frames(&st);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_ENTER_SIZE && st.screen == MF_SCR_SIZE);
 
-    mf_menu_set_dev_mode(&st, MF_DEV_MODE_C_FALLBACK_S_LITE);
-    mf_menu_render(&st, grid);
-    CHECK(strstr(grid[4], "(*) S   540 x 360") != NULL);
-    mf_menu_set_dev_mode(&st, MF_DEV_MODE_B_STREAMING_S);
+    /* Mode B: 1.5 MB free, 512 KB block, 900 KB Canon heap */
+    mf_menu_enter_size(&st, 1536u * 1024u, 512u * 1024u, 900u * 1024u, 64u * 1024u, 80);
+    CHECK(st.dev_mode == MF_DEV_MODE_B_STREAMING_S);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | DEVELOP | FRAME 01"));
+    CHECK(row_is(2, "  Portra 400   Roll 012   Frame 01 of 14"));
+    CHECK(row_is(3, "  IMG_0101.CR2"));
+    CHECK(row_is(5, "  Print size"));
+    CHECK(row_is(6, "> (*) S   720 x 480"));
+    CHECK(row_is(7, "      M   --                       IN DEV"));
+    CHECK(row_is(8, "      L   --                       IN DEV"));
+    CHECK(row_is(10, "  M and L are in development."));
+    CHECK(row_is(11, "  This test version develops S only."));
+    CHECK(row_is(12, "  Replaces the earlier S print."));           /* frame 01 already has S */
+    CHECK(row_is(14, " [SET] Develop S   [MENU] Back"));
+    CHECK(row_bg_all(6, MF_COL_ACCENT));
+    CHECK(g_fr.fg[7][6] == MF_COL_DISABLED && g_fr.fg[7][10] == MF_COL_DISABLED && g_fr.fg[7][35] == MF_COL_TEXT_DIM);
+    CHECK(grid_ascii_ok());
 
-    /* Repeated UP/DOWN/WHEEL on S6 MUST keep cursor locked on S */
+    /* Repeated UP/DOWN/WHEEL on S6 MUST keep the cursor on S */
     for (int i = 0; i < 6; ++i) {
         CHECK(mf_menu_key(&st, MF_KEY_DOWN) == MF_ACT_NONE);
-        CHECK(st.selected_size == MF_SIZE_S && st.cursor == 0);
         CHECK(mf_menu_key(&st, MF_KEY_WHEEL_DOWN) == MF_ACT_NONE);
-        CHECK(st.selected_size == MF_SIZE_S && st.cursor == 0);
         CHECK(mf_menu_key(&st, MF_KEY_UP) == MF_ACT_NONE);
         CHECK(st.selected_size == MF_SIZE_S && st.cursor == 0);
     }
 
-    /* SET on S6 ALWAYS starts Develop S */
-    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_START_DEV_S);
-    CHECK(st.screen == MF_SCR_DEV);
+    /* Mode C from a fragmented heap: 540 x 360 */
+    mf_menu_enter_size(&st, 900u * 1024u, 120u * 1024u, 900u * 1024u, 64u * 1024u, 80);
+    CHECK(st.dev_mode == MF_DEV_MODE_C_FALLBACK_S_LITE);
+    render(&st);
+    CHECK(row_is(6, "> (*) S   540 x 360"));
 
-    /* Progress must be monotonic non-decreasing */
-    mf_menu_set_progress(&st, 2, 40);
-    mf_menu_set_progress(&st, 1, 10);
-    CHECK(st.dev_step == 2 && st.dev_percent == 40);
-
-    /* Canceled finish_dev MUST go back to S5 Frames, NOT S9 DONE */
-    mf_menu_finish_dev(&st, MF_ERR_NONE, 1, "MF_SHOULD_NOT_SHOW.JPG");
+    /* Plenty of EXMEM but the Canon system heap below its floor -> E-MEM on SET */
+    mf_menu_enter_size(&st, 4096u * 1024u, 2048u * 1024u, 300u * 1024u, 64u * 1024u, 80);
+    CHECK(st.dev_mode == MF_DEV_MODE_NONE);
+    render(&st);
+    CHECK(row_is(6, "> (*) S   720 x 480"));
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && st.screen == MF_SCR_ERROR && st.last_err == MF_ERR_MEM);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | ERROR                       E-MEM"));
+    CHECK(row_is(2, "  Not enough memory"));
+    CHECK(row_is(4, "  There is not enough free memory to"));
+    CHECK(row_is(5, "  develop this frame."));
+    CHECK(row_is(7, "  Turn the camera off and on, then try"));
+    CHECK(row_is(8, "  again. The RAW file is not changed."));
+    CHECK(row_is(14, " [SET] OK"));
+    mf_menu_key(&st, MF_KEY_SET);
     CHECK(st.screen == MF_SCR_FRAMES);
-    CHECK(st.out_name[0] == '\0');
 
-    /* S9 Done -> Develop another frame advances selected_frame */
-    st.selected_frame = 1;
-    mf_menu_finish_dev(&st, MF_ERR_NONE, 0, "MF_0102S.JPG");
-    CHECK(st.screen == MF_SCR_DONE);
-    mf_menu_key(&st, MF_KEY_DOWN); /* cursor 1 = Develop another frame */
+    /* Card, then battery */
+    mf_menu_key(&st, MF_KEY_SET);
+    mf_menu_enter_size(&st, 1536u * 1024u, 512u * 1024u, 900u * 1024u, 1000u, 80);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && st.last_err == MF_ERR_CARD);
+    mf_menu_key(&st, MF_KEY_SET);
+    mf_menu_key(&st, MF_KEY_SET);
+    mf_menu_enter_size(&st, 1536u * 1024u, 512u * 1024u, 900u * 1024u, 64u * 1024u, 5);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && st.last_err == MF_ERR_BATT);
+    mf_menu_key(&st, MF_KEY_SET);
+    mf_menu_key(&st, MF_KEY_SET);
+    mf_menu_enter_size(&st, 1536u * 1024u, 512u * 1024u, 900u * 1024u, 64u * 1024u, -1);   /* unknown */
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_START_DEV_S && st.screen == MF_SCR_DEV);
+}
+
+static void test_menu_progress_throttle(void) {
+    mf_menu_state_t st;
+    open_frames(&st);
+    mf_menu_key(&st, MF_KEY_SET);
+    mf_menu_enter_size(&st, 1536u * 1024u, 512u * 1024u, 900u * 1024u, 64u * 1024u, 80);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_START_DEV_S);
+
+    /* Screen change: redraw at once */
+    CHECK(mf_menu_need_redraw(&st, 1000u) == 1);
+    mf_menu_drawn(&st, 1000u);
+    CHECK(mf_menu_need_redraw(&st, 5000u) == 0);
+
+    /* Progress: not more often than every 500 ms */
+    mf_menu_set_progress(&st, 2, 48);
+    CHECK(mf_menu_need_redraw(&st, 1001u) == 0);
+    CHECK(mf_menu_need_redraw(&st, 1499u) == 0);
+    CHECK(mf_menu_need_redraw(&st, 1500u) == 1);
+    mf_menu_drawn(&st, 1500u);
+    mf_menu_set_progress(&st, 2, 49);
+    mf_menu_set_progress(&st, 2, 50);
+    CHECK(mf_menu_need_redraw(&st, 1700u) == 0);
+    CHECK(mf_menu_need_redraw(&st, 2000u) == 1);
+    mf_menu_set_progress(&st, 2, 48);                           /* never backwards */
+    CHECK(st.dev_percent == 50 && st.dev_step == 2);
+    st.dev_percent = 48;                                         /* the wireframe value */
+
+    render(&st);
+    CHECK(row_is(0, " M-FILM | DEVELOPING"));
+    CHECK(row_is(2, "  Portra 400   Roll 012   Frame 01"));
+    CHECK(row_is(3, "  Size S  720 x 480"));
+    CHECK(row_is(5, "  Step 2 of 4"));
+    CHECK(row_is(6, "  Developing"));
+    CHECK(row_is(8, "                     48%"));
+    CHECK(row_blank(9));
+    CHECK(row_is(11, "  Keep the camera on."));
+    CHECK(row_is(14, " [MENU] Stop"));
+    CHECK(g_fr.big_row == 8 && g_fr.big_col == 21 && g_fr.big_len == 3 && g_fr.fg[8][21] == MF_COL_ACCENT);
+    CHECK(grid_ascii_ok());
+
+    /* Tick counter wrap-around */
+    mf_menu_drawn(&st, 0xFFFFFF00u);
+    mf_menu_set_progress(&st, 3, 70);
+    CHECK(mf_menu_need_redraw(&st, 0xFFFFFFF0u) == 0);
+    CHECK(mf_menu_need_redraw(&st, 0x000000F4u) == 1);           /* 500 ms after, past the wrap */
+    render(&st);
+    CHECK(row_is(6, "  Making JPEG"));
+
+    /* S8: MENU continues at no lower % */
+    mf_menu_drawn(&st, 10000u);
+    CHECK(mf_menu_key(&st, MF_KEY_MENU) == MF_ACT_NONE && st.screen == MF_SCR_CONFIRM_STOP);
+    CHECK(mf_menu_need_redraw(&st, 10001u) == 1);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | DEVELOPING"));
+    CHECK(row_is(2, "  Stop developing frame 01?"));
+    CHECK(row_is(4, "  Nothing is saved for this frame."));
+    CHECK(row_is(5, "  The RAW file is not changed."));
+    CHECK(row_is(14, " [SET] Stop   [MENU] Keep going"));
+    CHECK(mf_menu_key(&st, MF_KEY_ALT) == MF_ACT_NONE && st.screen == MF_SCR_CONFIRM_STOP);
+    mf_menu_set_progress(&st, 3, 80);
+    mf_menu_key(&st, MF_KEY_MENU);
+    CHECK(st.screen == MF_SCR_DEV && st.dev_percent == 80);
+    CHECK(mf_menu_key(&st, MF_KEY_ALT) == MF_ACT_NONE && st.screen == MF_SCR_DEV);
+
+    /* S7b: locked, redraw on entry */
+    mf_menu_drawn(&st, 20000u);
+    mf_menu_enter_saving(&st, 92);
+    CHECK(mf_menu_need_redraw(&st, 20001u) == 1);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | SAVING"));
+    CHECK(row_is(2, "  Portra 400   Roll 012   Frame 01"));
+    CHECK(row_is(3, "  Size S  720 x 480"));
+    CHECK(row_is(5, "  Step 4 of 4"));
+    CHECK(row_is(6, "  Saving JPEG"));
+    CHECK(row_is(8, "                     92%"));
+    CHECK(row_is(11, "  Do not turn off the camera or open the"));
+    CHECK(row_is(12, "  card door."));
+    CHECK(row_is(14, " Saving - buttons are locked"));
+    CHECK(mf_menu_key(&st, MF_KEY_MENU) == MF_ACT_NONE && mf_menu_key(&st, MF_KEY_ALT) == MF_ACT_NONE);
+    CHECK(st.screen == MF_SCR_SAVING);
+    mf_menu_set_progress(&st, 4, 100);
+    render(&st);
+    CHECK(g_fr.big_col == 20 && row_is(8, "                    100%"));
+
+    /* S8 SET stops: back to S5 on the same frame, nothing saved */
+    st.screen = MF_SCR_DEV;
+    mf_menu_key(&st, MF_KEY_MENU);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_ABORT_DEV && st.screen == MF_SCR_FRAMES && st.selected_frame == 0);
+}
+
+static void test_menu_done_view_error(void) {
+    mf_menu_state_t st;
+    open_frames(&st);
+    mf_menu_key(&st, MF_KEY_SET);
+    mf_menu_enter_size(&st, 1536u * 1024u, 512u * 1024u, 900u * 1024u, 64u * 1024u, 80);
+    mf_menu_key(&st, MF_KEY_SET);
+
+    /* Canceled: never S9 */
+    mf_menu_finish_dev(&st, MF_ERR_NONE, 1, "MF_SHOULD_NOT_SHOW.JPG");
+    CHECK(st.screen == MF_SCR_FRAMES && st.out_name[0] == '\0');
+
+    /* Frame 02 developed: S9 shows the real file name, S5 then shows "S" */
+    mf_menu_key(&st, MF_KEY_DOWN);
+    mf_menu_key(&st, MF_KEY_SET);
+    mf_menu_key(&st, MF_KEY_SET);
+    CHECK(st.screen == MF_SCR_DEV);
+    mf_menu_finish_dev(&st, MF_ERR_NONE, 0, "A/MFILM/PRINTS/R012/MF_1202S.JPG");
+    CHECK(st.screen == MF_SCR_DONE && strcmp(st.out_name, "MF_1202S.JPG") == 0);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | DONE"));
+    CHECK(row_is(2, "  Saved"));
+    CHECK(row_is(3, "  MF_1202S.JPG"));
+    CHECK(row_is(4, "  Portra 400   Roll 012   Frame 02   S"));
+    CHECK(row_is(6, "> View print"));
+    CHECK(row_is(7, "  Develop another frame"));
+    CHECK(row_is(8, "  Back to shooting"));
+    CHECK(row_is(14, " [SET] Open   [MENU] Frames"));
+    CHECK(grid_ascii_ok());
+
+    /* S10 fallback info page (v0 default) */
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && st.screen == MF_SCR_VIEW);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | PRINT | FRAME 02"));
+    CHECK(row_is(2, "  MF_1202S.JPG"));
+    CHECK(row_is(3, "  Size S  720 x 480"));
+    CHECK(row_is(5, "  Open the JPEG on a computer to see it."));
+    CHECK(row_is(14, " [SET] OK   [MENU] Back"));
+    /* S10 preview: picture rows left to the host, PANEL bar at the bottom */
+    st.preview_ok = 1;
+    render(&st);
+    for (int r = 0; r < 14; ++r) CHECK(row_blank(r) && row_bg_all(r, MF_COL_CLEAR));
+    CHECK(row_is(14, " Frame 02  S  Preview colours limited  [MENU]"));
+    CHECK(row_bg_all(14, MF_COL_PANEL));
+    CHECK(mf_menu_key(&st, MF_KEY_MENU) == MF_ACT_NONE && st.screen == MF_SCR_DONE);
+    mf_menu_key(&st, MF_KEY_SET);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && st.screen == MF_SCR_DONE);
+
+    /* MENU on S9 -> S5 with the developed frame marked S */
+    CHECK(mf_menu_key(&st, MF_KEY_MENU) == MF_ACT_NONE && st.screen == MF_SCR_FRAMES && st.selected_frame == 1);
+    render(&st);
+    CHECK(row_is(4, "> 02     IMG_0102.CR2    S"));
+
+    /* Develop another frame: cursor moves to the next frame */
+    mf_menu_finish_dev(&st, MF_ERR_NONE, 0, "MF_1202S.JPG");
+    mf_menu_key(&st, MF_KEY_DOWN);
     mf_menu_key(&st, MF_KEY_SET);
     CHECK(st.screen == MF_SCR_FRAMES && st.selected_frame == 2);
 
-    /* S11 Error: E-LOG returns to S1 Home; E-MEM returns to S5 Frames (ux-spec.md section 6) */
-    mf_menu_finish_dev(&st, MF_ERR_LOG, 0, NULL);
-    CHECK(st.screen == MF_SCR_ERROR);
-    mf_menu_key(&st, MF_KEY_SET);
-    CHECK(st.screen == MF_SCR_HOME);
+    /* Back to shooting closes M-Film */
+    mf_menu_finish_dev(&st, MF_ERR_NONE, 0, "MF_1203S.JPG");
+    mf_menu_key(&st, MF_KEY_DOWN);
+    mf_menu_key(&st, MF_KEY_DOWN);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_CLOSE && st.screen == MF_SCR_SHOOT);
 
-    mf_menu_finish_dev(&st, MF_ERR_MEM, 0, NULL);
-    CHECK(st.screen == MF_SCR_ERROR);
-    mf_menu_key(&st, MF_KEY_SET);
-    CHECK(st.screen == MF_SCR_FRAMES);
+    /* Every error code renders a title, fits the grid, and SET goes where section 6 says */
+    for (int e = MF_ERR_MEM; e <= MF_ERR_BATT; ++e) {
+        mf_menu_finish_dev(&st, (mf_err_t)e, 0, NULL);
+        CHECK(st.screen == MF_SCR_ERROR);
+        render(&st);
+        CHECK(grid_ascii_ok());
+        CHECK(strstr(g_grid[0], mf_err_code((mf_err_t)e)) != NULL);
+        CHECK(g_grid[2][2] != ' ' && row_is(14, " [SET] OK"));
+        for (int r = 1; r < 14; ++r) CHECK(g_grid[r][43] == ' ' && g_grid[r][44] == ' ');
+        mf_menu_key(&st, MF_KEY_SET);
+        CHECK(st.screen == (e == MF_ERR_LOG ? MF_SCR_HOME : MF_SCR_FRAMES));
+    }
+    mf_menu_finish_dev(&st, MF_ERR_DEV, 0, NULL);
+    render(&st);
+    CHECK(row_is(7, "  Try again. If it happens again, send the"));
+    CHECK(row_is(9, "  not changed."));
 
     CHECK(mf_size_is_enabled(MF_SIZE_S) == 1);
     CHECK(mf_size_is_enabled(MF_SIZE_M) == 0);
     CHECK(mf_size_is_enabled(MF_SIZE_L) == 0);
     CHECK(strcmp(mf_size_status_tag(MF_SIZE_M), "IN DEV") == 0);
     CHECK(strcmp(mf_size_status_tag(MF_SIZE_L), "IN DEV") == 0);
+}
+
+static void test_film_catalog(void) {
+    for (int i = 0; i < MF_FILM_COUNT; ++i) {
+        CHECK(strlen(MF_FILMS[i].name) <= 14);
+        CHECK(strlen(MF_FILMS[i].list_name) <= 12);
+        CHECK(mf_film_find(MF_FILMS[i].key) == i);
+        CHECK(MF_FILMS[i].lut_index >= 0 && MF_FILMS[i].lut_index < 32);
+    }
+    CHECK(mf_film_find("nope") == -1 && mf_film_find(NULL) == -1);
+    CHECK(MF_FILMS[mf_film_find("velvia50")].slide == 1);
+    CHECK(MF_FILMS[mf_film_find("portra400")].ev_q16 == 19661);    /* +0.3 EV */
+    CHECK(MF_FILMS[mf_film_find("velvia50")].ev_q16 == -19661);
+}
+
+static void test_fmt_and_div64(void) {
+    char b[16];
+    CHECK(mf_snprintf(b, sizeof(b), "Roll %03d", 12) == 8 && strcmp(b, "Roll 012") == 0);
+    CHECK(mf_snprintf(b, sizeof(b), "%d%%", 48) == 3 && strcmp(b, "48%") == 0);
+    CHECK(mf_snprintf(b, sizeof(b), "[%-4s|%4s]", "ab", "cd") == 11 && strcmp(b, "[ab  |  cd]") == 0);
+    CHECK(mf_snprintf(b, sizeof(b), "%d %u %x %c", -7, 7u, 255u, 'Z') == 9 && strcmp(b, "-7 7 ff Z") == 0);
+    CHECK(mf_snprintf(b, sizeof(b), "%05d", -42) == 5 && strcmp(b, "-0042") == 0);
+    CHECK(mf_snprintf(b, sizeof(b), "%d", (int)0x80000000u) == 11 && strcmp(b, "-2147483648") == 0);
+    CHECK(mf_snprintf(b, 6, "%s", "truncated") == 9 && strcmp(b, "trunc") == 0);
+    CHECK(mf_snprintf(b, sizeof(b), "%s", (const char *)NULL) == 0 && b[0] == '\0');
+
+    unsigned long long seed = 0x9E3779B97F4A7C15ull;
+    for (int i = 0; i < 20000; ++i) {
+        seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+        uint64_t n = (i & 1) ? seed : (seed >> (i % 61));
+        uint32_t d = (uint32_t)(seed >> 33) >> (i % 31);
+        if (d == 0) d = 1;
+        CHECK(mf_udiv64_32(n, d) == n / d);
+        int64_t s = (int64_t)n >> (i % 7);
+        CHECK(mf_sdiv64_32(s, d) == s / (int64_t)d);
+    }
+    CHECK(mf_udiv64_32(123u, 0u) == 0u);
+    CHECK(mf_sdiv64_32(-7, 2u) == -3);
 }
 
 static void test_preflight_order_and_errors(void) {
@@ -617,7 +1157,7 @@ static void test_five_consecutive_s_develops_zero_leak(void) {
     mf_mem_init(&tr, 534u * 1024u);
 
     mf_menu_state_t menu;
-    mf_menu_init(&menu, 3);
+    mf_menu_init(&menu);
 
     for (int i = 1; i <= 5; ++i) {
         char out_path[128];
@@ -820,7 +1360,7 @@ static void test_cancel_mid_develop_and_before_step4_returns_s5(void) {
         remove(out);
         remove(tmp);
         mf_menu_state_t menu;
-        mf_menu_init(&menu, 3);
+        mf_menu_init(&menu);
         menu.screen = MF_SCR_DEV;
         menu.selected_frame = 2;
 
@@ -1137,6 +1677,16 @@ static void test_cr2_develop_end_to_end_and_sliced_rejected(void) {
     remove(path);
 }
 
+typedef struct { char (*names)[16]; int *nos; int n; } roll_seen_t;
+
+static void roll_frame_cb(void *ctx, int frame_no, const char *filename) {
+    roll_seen_t *s = ctx;
+    CHECK(s->n < 4);
+    s->nos[s->n] = frame_no;
+    strncpy(s->names[s->n], filename, 15);
+    s->n++;
+}
+
 static void test_roll_log_writer_and_o_excl_protection(void) {
     MKDIR("tests/out");
     const char *log_path = "tests/out/ROLL_001.TXT";
@@ -1174,12 +1724,37 @@ static void test_roll_log_writer_and_o_excl_protection(void) {
     remove(log2);
     CHECK(mf_roll_write_header(log2, &hdr2) == MF_ERR_NONE && file_exists(log2));
     mf_roll_set_excl_supported(1);
+
+    /* Read back (S4 / S5 lists): header, frames in order, rewind footer */
+    mf_roll_info_t info;
+    char names[4][16] = {{0}};
+    int nos[4] = {0};
+    roll_seen_t seen = { names, nos, 0 };
+    CHECK(mf_roll_read(log_path, &info, roll_frame_cb, &seen) == MF_ERR_NONE);
+    CHECK(info.roll_number == 1 && strcmp(info.film_key, "portra400") == 0 && info.exposures == 36);
+    CHECK(info.frame_count == 2 && info.rewound == 1 && seen.n == 2);
+    CHECK(nos[0] == 1 && strcmp(names[0], "IMG_0001.CR2") == 0);
+    CHECK(nos[1] == 2 && strcmp(names[1], "IMG_0002.CR2") == 0);
+    CHECK(mf_roll_read(log2, &info, NULL, NULL) == MF_ERR_NONE);
+    CHECK(info.roll_number == 1 && strcmp(info.film_key, "gold200") == 0 && info.exposures == 24);
+    CHECK(info.frame_count == 0 && info.rewound == 0);
+    CHECK(mf_roll_read("tests/out/ROLL_404.TXT", &info, NULL, NULL) == MF_ERR_LOG);
+    write_text(log2, "not a roll\n");
+    CHECK(mf_roll_read(log2, &info, NULL, NULL) == MF_ERR_LOG);
     remove(log2);
 }
 
 int main(void) {
     RUN_TEST(test_ram_mode_selection);
-    RUN_TEST(test_menu_ux_spec_alignment);
+    RUN_TEST(test_menu_home_order);
+    RUN_TEST(test_menu_hud_s0);
+    RUN_TEST(test_menu_load_screens);
+    RUN_TEST(test_menu_darkroom_screens);
+    RUN_TEST(test_menu_size_auto_mode);
+    RUN_TEST(test_menu_progress_throttle);
+    RUN_TEST(test_menu_done_view_error);
+    RUN_TEST(test_film_catalog);
+    RUN_TEST(test_fmt_and_div64);
     RUN_TEST(test_preflight_order_and_errors);
     RUN_TEST(test_sibling_83_path_and_stale_tmp_cleanup);
     RUN_TEST(test_five_consecutive_s_develops_zero_leak);

@@ -14,8 +14,10 @@ void *mf_mem_alloc(mf_mem_tracker_t *tr, size_t bytes) {
     if (tr && tr->budget_bytes > 0 && (tr->live_bytes + bytes) > tr->budget_bytes) {
         return NULL;
     }
-    void *p = calloc(1, bytes);
+    /* malloc + memset instead of calloc: CHDK exports malloc to modules, not calloc. */
+    void *p = malloc((long)bytes);
     if (!p) return NULL;
+    memset(p, 0, (int)bytes);
     if (tr) {
         tr->live_bytes += bytes;
         if (tr->live_bytes > tr->peak_bytes) tr->peak_bytes = tr->live_bytes;
