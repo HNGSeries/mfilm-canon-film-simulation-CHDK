@@ -81,7 +81,7 @@ static int is_jpeg(const char *path) {
  * Synthetic Bayer source (integer only)
  * ------------------------------------------------------------------------- */
 
-enum { SCENE_GRADIENT = 0, SCENE_RED = 1 };
+enum { SCENE_GRADIENT = 0, SCENE_RED = 1, SCENE_FLAT = 2 };
 
 typedef struct {
     int width;
@@ -108,6 +108,8 @@ static int synth_read_row(void *ctx, int y, uint16_t *row_buf) {
         int permille;
         if (s->scene == SCENE_RED) {
             permille = (ch == 0) ? 600 : 20;
+        } else if (s->scene == SCENE_FLAT) {
+            permille = 300;
         } else if (ch == 0) {
             permille = 150 + (650 * x) / s->width;
         } else if (ch == 2) {
@@ -201,11 +203,16 @@ typedef struct {
     int wb[4];                              /* ColorData R, G, G, B */
     int smooth;                             /* 1: a gentle picture, 0: wild jumps */
     long truncate;                          /* bytes cut from the end of the file */
+    int ob_black;                           /* masked columns level; 0: 1 << (bits - 3) */
+    int ob_top;                             /* rows above the picture; 0: as ob_black */
+    int cut_rows;                           /* > 0: the scan stops after this many JPEG rows, then EOI */
+    int bias_rows;                          /* > 0: from this JPEG row on, every diff is 2000 too high */
 } synth_cr2_t;
 
 static int cr2_sample(const synth_cr2_t *c, int y, int x) {
     int black = 1 << (c->bits - 3), white = (1 << c->bits) - 1;
-    if (x < c->crop_l || y < c->crop_t) return black;
+    if (y < c->crop_t && c->ob_top) return c->ob_top;
+    if (x < c->crop_l || y < c->crop_t) return c->ob_black ? c->ob_black : black;
     if (c->smooth) {
         int ch = LAYOUT[0][y & 1][x & 1];
         int permille = 100 + (ch == 0 ? (500 * x) / c->raw_w : ch == 2 ? (500 * y) / c->raw_h : 300);
@@ -250,10 +257,12 @@ static void put_bits(bits_t *w, uint32_t code, int len) {
     }
 }
 
-/* Two Huffman tables for SSSS 0..16: flat 5-bit codes, and lengths from 2 to 12 bits */
+/* Two Huffman tables for SSSS 0..16: flat 5-bit codes, and lengths from 2 to 12 bits. The second
+ * has three 9-bit codes (SSSS 11..13, common in the wild 12/14-bit pictures): the longest codes the
+ * decoder's 9-bit fast table holds, next to 10- and 12-bit codes that take the slow path. */
 static const uint8_t HT_COUNTS[2][16] = {
     { 0, 0, 0, 0, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-    { 0, 1, 2, 2, 2, 2, 2, 2, 0, 2, 0, 2, 0, 0, 0, 0 }
+    { 0, 1, 2, 2, 2, 2, 2, 0, 3, 1, 0, 2, 0, 0, 0, 0 }
 };
 
 static void canon_codes(const uint8_t counts[16], uint16_t codes[17], uint8_t lens[17]) {
@@ -341,6 +350,7 @@ static void write_synth_cr2(const char *path, const synth_cr2_t *c) {
     bits_t w = { &b, 0, 0 };
     const int rowlen = wide * c->clrs;
     for (int r = 0; r < high; ++r) {
+        if (c->cut_rows > 0 && r >= c->cut_rows) break;     /* scan cut short: EOI follows */
         for (int j = 0; j < wide; ++j) {
             for (int k = 0; k < c->clrs; ++k) {
                 long at = (long)r * rowlen + j * c->clrs + k;
@@ -362,7 +372,9 @@ static void write_synth_cr2(const char *path, const synth_cr2_t *c) {
                     }
                 }
 #undef SAMPLE
-                int diff = x - pred, s = ssss(diff), t = k ? 1 : 0;
+                int diff = x - pred;
+                if (c->bias_rows > 0 && r >= c->bias_rows) diff += 2000;     /* damaged data */
+                int s = ssss(diff), t = k ? 1 : 0;
                 put_bits(&w, codes[t][s], lens[t][s]);
                 if (s) put_bits(&w, (uint32_t)(diff < 0 ? diff + (1 << s) - 1 : diff), s);
             }
@@ -916,10 +928,138 @@ static void test_menu_progress_throttle(void) {
     render(&st);
     CHECK(g_fr.big_col == 20 && row_is(8, "                    100%"));
 
-    /* S8 SET stops: back to S5 on the same frame, nothing saved */
+    /* S8 SET stops: S7 "Stopping..." until the task ends, then S5 on the same frame, nothing saved */
     st.screen = MF_SCR_DEV;
     mf_menu_key(&st, MF_KEY_MENU);
-    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_ABORT_DEV && st.screen == MF_SCR_FRAMES && st.selected_frame == 0);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_ABORT_DEV && st.screen == MF_SCR_DEV && st.dev_stopping == 1);
+    mf_menu_finish_dev(&st, MF_ERR_NONE, 1, NULL);
+    CHECK(st.screen == MF_SCR_FRAMES && st.selected_frame == 0);
+}
+
+/* B1: one develop at a time. A stop keeps S7 locked until the task has really ended. */
+static void test_menu_set_during_develop_rejected(void) {
+    mf_menu_state_t st;
+    open_frames(&st);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_ENTER_SIZE);
+    mf_menu_enter_size(&st, 1536u * 1024u, 512u * 1024u, 900u * 1024u, 64u * 1024u, 80);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_START_DEV_S && st.dev_busy == 1 && st.dev_stopping == 0);
+    mf_menu_dev_progress(&st, 2, 40, 0);
+    CHECK(st.screen == MF_SCR_DEV && st.dev_step == 2 && st.dev_percent == 40);
+
+    /* S8 SET: the stop is asked, S7 stays with "Stopping..." and every key is locked */
+    CHECK(mf_menu_key(&st, MF_KEY_MENU) == MF_ACT_NONE && st.screen == MF_SCR_CONFIRM_STOP);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_ABORT_DEV);
+    CHECK(st.screen == MF_SCR_DEV && st.dev_stopping == 1 && st.dev_busy == 1);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | DEVELOPING"));
+    CHECK(row_is(5, "  Step 2 of 4"));
+    CHECK(row_is(11, "  Stopping..."));
+    CHECK(row_is(12, "  Nothing is saved for this frame."));
+    CHECK(row_is(14, " Stopping - buttons are locked"));
+    CHECK(grid_ascii_ok());
+    const mf_key_t keys[] = { MF_KEY_SET, MF_KEY_MENU, MF_KEY_ALT, MF_KEY_UP, MF_KEY_DOWN, MF_KEY_LEFT,
+                              MF_KEY_RIGHT, MF_KEY_WHEEL_UP, MF_KEY_WHEEL_DOWN };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        CHECK(mf_menu_key(&st, keys[i]) == MF_ACT_NONE);
+        CHECK(st.screen == MF_SCR_DEV && st.dev_busy == 1);
+    }
+
+    /* SET on S6 while the last develop has not ended is refused: no second develop, no error */
+    st.screen = MF_SCR_SIZE;
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE);
+    CHECK(st.screen == MF_SCR_SIZE && st.dev_busy == 1 && mf_menu_take_error(&st) == MF_ERR_NONE);
+    render(&st);
+    CHECK(row_is(12, "  Stopping the last develop..."));
+    CHECK(row_is(14, " [MENU] Back"));
+    st.screen = MF_SCR_DEV;
+
+    /* The task ends (canceled): S5 on the same frame, and SET on S6 works again */
+    mf_menu_finish_dev(&st, MF_ERR_NONE, 1, NULL);
+    CHECK(st.screen == MF_SCR_FRAMES && st.dev_busy == 0 && st.dev_stopping == 0 && st.selected_frame == 0);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_ENTER_SIZE);
+    render(&st);
+    CHECK(row_is(14, " [SET] Develop S   [MENU] Back"));
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_START_DEV_S && st.dev_busy == 1);
+
+    /* A stop that comes too late (Step 4 already writing): S7b, then S9 with the print */
+    mf_menu_key(&st, MF_KEY_MENU);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_ABORT_DEV);
+    mf_menu_dev_progress(&st, 4, 90, 1);
+    CHECK(st.screen == MF_SCR_SAVING && mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE);
+    mf_menu_finish_dev(&st, MF_ERR_NONE, 0, "MF_1201S.JPG");
+    CHECK(st.screen == MF_SCR_DONE && st.dev_busy == 0 && st.dev_stopping == 0);
+    /* Progress after the end changes nothing */
+    mf_menu_dev_progress(&st, 2, 10, 1);
+    CHECK(st.screen == MF_SCR_DONE);
+}
+
+/* B1: M-Film opened again while the develop task runs goes back to S7 / S7b, state kept. */
+static void test_menu_reopen_during_develop_returns_to_s7(void) {
+    mf_menu_state_t st;
+    open_frames(&st);
+    mf_menu_key(&st, MF_KEY_DOWN);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_ENTER_SIZE);
+    mf_menu_enter_size(&st, 1536u * 1024u, 512u * 1024u, 900u * 1024u, 64u * 1024u, 80);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_START_DEV_S);
+    mf_menu_dev_progress(&st, 2, 55, 0);
+
+    /* CHDK left the menu (ALT mode ended) while the task runs; the module keeps its state */
+    st.screen = MF_SCR_SHOOT;
+    CHECK(mf_menu_reopen(&st, 1, 0) == 1);
+    CHECK(st.screen == MF_SCR_DEV && st.dev_busy == 1 && st.dev_percent == 55 && st.dev_step == 2);
+    CHECK(st.roll_number == 12 && st.selected_frame == 1 && st.frame_count == 14);
+    render(&st);
+    CHECK(row_is(0, " M-FILM | DEVELOPING"));
+    CHECK(row_is(2, "  Portra 400   Roll 012   Frame 02"));
+    CHECK(row_is(8, "                     55%"));
+    CHECK(row_is(14, " [MENU] Stop"));
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && st.screen == MF_SCR_DEV);
+
+    /* Opened again during Step 4: S7b, keys locked */
+    st.screen = MF_SCR_SHOOT;
+    CHECK(mf_menu_reopen(&st, 1, 1) == 1);
+    CHECK(st.screen == MF_SCR_SAVING && st.dev_step == 4 && st.dev_percent >= 85);
+    CHECK(mf_menu_key(&st, MF_KEY_MENU) == MF_ACT_NONE && mf_menu_key(&st, MF_KEY_ALT) == MF_ACT_NONE);
+    CHECK(st.screen == MF_SCR_SAVING);
+    mf_menu_finish_dev(&st, MF_ERR_NONE, 0, "A/MFILM/PRINTS/R012/MF_1202S.JPG");
+    CHECK(st.screen == MF_SCR_DONE && st.frames[1].print == MF_PRINT_S);
+
+    /* Nothing runs: the host starts fresh, the menu is not touched */
+    CHECK(mf_menu_reopen(&st, 0, 0) == 0 && st.screen == MF_SCR_DONE && st.dev_busy == 0);
+}
+
+/* N4: errors the menu finds itself go to the log once; E-MEM is checked before E-CARD (N8). */
+static void test_menu_errors_for_log_and_check_order(void) {
+    mf_menu_state_t st;
+    open_frames(&st);
+    CHECK(mf_menu_take_error(&st) == MF_ERR_NONE);
+    /* Frame 04 has no RAW: E-NOCR2 on S5 */
+    for (int i = 0; i < 3; ++i) mf_menu_key(&st, MF_KEY_DOWN);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && st.last_err == MF_ERR_NOCR2);
+    CHECK(mf_menu_take_error(&st) == MF_ERR_NOCR2 && mf_menu_take_error(&st) == MF_ERR_NONE);
+    mf_menu_key(&st, MF_KEY_SET);
+    for (int i = 0; i < 3; ++i) mf_menu_key(&st, MF_KEY_UP);
+
+    /* Memory, card and battery all fail: E-MEM first */
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_ENTER_SIZE);
+    mf_menu_enter_size(&st, 500u * 1024u, 64u * 1024u, 300u * 1024u, 100u, 5);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && st.last_err == MF_ERR_MEM);
+    CHECK(mf_menu_take_error(&st) == MF_ERR_MEM && mf_menu_take_error(&st) == MF_ERR_NONE);
+    /* Then card (with the battery low too), then battery */
+    mf_menu_key(&st, MF_KEY_SET);
+    mf_menu_key(&st, MF_KEY_SET);
+    mf_menu_enter_size(&st, 1536u * 1024u, 512u * 1024u, 900u * 1024u, 100u, 5);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && mf_menu_take_error(&st) == MF_ERR_CARD);
+    mf_menu_key(&st, MF_KEY_SET);
+    mf_menu_key(&st, MF_KEY_SET);
+    mf_menu_enter_size(&st, 1536u * 1024u, 512u * 1024u, 900u * 1024u, 64u * 1024u, 5);
+    CHECK(mf_menu_key(&st, MF_KEY_SET) == MF_ACT_NONE && mf_menu_take_error(&st) == MF_ERR_BATT);
+    CHECK(st.dev_busy == 0);
+
+    /* Errors the host found and logged itself (E-LOG, develop results) are not handed back */
+    mf_menu_show_error(&st, MF_ERR_LOG);
+    mf_menu_finish_dev(&st, MF_ERR_RAW, 0, NULL);
+    CHECK(mf_menu_take_error(&st) == MF_ERR_NONE);
 }
 
 static void test_menu_done_view_error(void) {
@@ -1293,11 +1433,61 @@ static void test_lut_loader_and_film_table_applied(void) {
     CHECK(mf_dev_load_lut(lut_bad, lut) == MF_ERR_DEV);
     CHECK(mf_dev_load_lut(lut_short, lut) == MF_ERR_DEV);
     CHECK(mf_dev_load_lut("tests/out/NO_SUCH.LUT", lut) == MF_ERR_DEV);
+    /* One byte more than a film table: not a LOOKnn.LUT */
+    const char *lut_long = "tests/out/LOOKLONG.LUT";
+    f = fopen(lut_long, "wb");
+    CHECK(f != NULL);
+    fwrite("FOL1\0\0\0\0", 1, 8, f);
+    for (int i = 0; i < MF_LUT_BYTES + 1; ++i) fputc(77, f);
+    fclose(f);
+    CHECK(mf_dev_load_lut(lut_long, lut) == MF_ERR_DEV);
+    remove(lut_long);
     /* NULL: neutral print, the same for the three colours, rising with the grid */
     CHECK(mf_dev_load_lut(NULL, lut) == MF_ERR_NONE);
     CHECK(lut[0] == 0 && lut[MF_LUT_BYTES - 1] == 255);
     size_t mid = ((size_t)(16 * MF_LUT_GRID + 16) * MF_LUT_GRID + 16) * 3u;
     CHECK(lut[mid] == lut[mid + 1] && lut[mid + 1] == lut[mid + 2] && lut[mid] > 0 && lut[mid] < 255);
+
+    /* Tetrahedral lookup against a plain reference on a table that is not the identity: walk from
+     * the cell's base corner along the axes in order of their fractions (largest first). */
+    uint32_t seed = 12345u;
+    for (int i = 0; i < MF_LUT_BYTES; ++i) {
+        seed = seed * 1103515245u + 12345u;
+        lut[i] = (uint8_t)(seed >> 16);
+    }
+    for (int t = 0; t < 20000; ++t) {
+        int pl[3];
+        for (int c = 0; c < 3; ++c) {
+            seed = seed * 1103515245u + 12345u;
+            pl[c] = (int)((seed >> 8) % (uint32_t)(32 * 256));    /* 0 .. 32 * 256 - 1 */
+        }
+        if (t < 8) { pl[0] = (t & 1) ? 32 * 256 - 1 : 0; pl[1] = (t & 2) ? 4096 : 0; pl[2] = (t & 4) ? 255 : 0; }
+        int base[3], fr3[3], ord[3] = { 0, 1, 2 };
+        for (int c = 0; c < 3; ++c) { base[c] = pl[c] >> 8; fr3[c] = pl[c] & 255; }
+        for (int a = 0; a < 2; ++a)          /* order axes by fraction, largest first */
+            for (int b = 0; b < 2 - a; ++b)
+                if (fr3[ord[b]] < fr3[ord[b + 1]]) { int tmp = ord[b]; ord[b] = ord[b + 1]; ord[b + 1] = tmp; }
+        int corner[4][3], w[4];
+        for (int c = 0; c < 3; ++c) corner[0][c] = base[c];
+        for (int k = 1; k < 4; ++k) {
+            for (int c = 0; c < 3; ++c) corner[k][c] = corner[k - 1][c];
+            corner[k][ord[k - 1]]++;
+        }
+        w[0] = 256 - fr3[ord[0]];
+        w[1] = fr3[ord[0]] - fr3[ord[1]];
+        w[2] = fr3[ord[1]] - fr3[ord[2]];
+        w[3] = fr3[ord[2]];
+        uint8_t got[3];
+        mf_dev_lut_apply(lut, pl[0], pl[1], pl[2], got);
+        for (int c = 0; c < 3; ++c) {
+            int acc = 128;
+            for (int k = 0; k < 4; ++k) {
+                size_t at = ((size_t)(corner[k][2] * MF_LUT_GRID + corner[k][1]) * MF_LUT_GRID + corner[k][0]) * 3u;
+                acc += w[k] * lut[at + (size_t)c];
+            }
+            CHECK(got[c] == (uint8_t)(acc >> 8));
+        }
+    }
     free(lut);
 
     synth_raw_t s = { 1440, 960, 511, 4095, -1, SCENE_GRADIENT, MF_CFA_RGGB };
@@ -1664,6 +1854,23 @@ static void test_cr2_develop_end_to_end_and_sliced_rejected(void) {
     CHECK(LEAK_FREE(tr));
     printf("  [INFO] synthetic CR2 -> S lite (540x360): peak RAM %zu B (%zu KB)\n", tr.peak_bytes, tr.peak_bytes / 1024u);
 
+    /* Black from the masked columns beside the picture (520), not from the rows above it (514, the
+     * first estimate) nor the default; 600 (light in the mask, more than 15 codes from the 512
+     * default at 12-bit) is not believable and the default is used */
+    request_defaults(&req, path, out, NULL);
+    c.ob_black = 520;
+    c.ob_top = 514;
+    write_synth_cr2(path, &c);
+    mf_mem_init(&tr, 534u * 1024u);
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_NONE && r.black_q4 == 520 * 16 && LEAK_FREE(tr));
+    c.ob_black = 600;
+    c.ob_top = 0;
+    write_synth_cr2(path, &c);
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_NONE && r.black_q4 == 512 * 16 && LEAK_FREE(tr));
+    c.ob_black = 0;
+
     /* Sliced layout (PowerShot G15 style cr2_slice [1, 800, 800]): E-RAW, nothing written */
     remove(out);
     c.model = "Canon PowerShot G15";
@@ -1675,6 +1882,231 @@ static void test_cr2_develop_end_to_end_and_sliced_rejected(void) {
     CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_RAW);
     CHECK(!file_exists(out) && LEAK_FREE(tr) && tr.alloc_count == 0);
     remove(path);
+}
+
+/* A G7 X shaped synthetic CR2 (1600 x 1000, 4 components, predictor 1) */
+static synth_cr2_t g7x_synth(void) {
+    synth_cr2_t c;
+    memset(&c, 0, sizeof(c));
+    c.model = "Canon PowerShot G7 X";
+    c.raw_w = 1600; c.raw_h = 1000; c.bits = 12; c.clrs = 4; c.split = 1; c.psv = 1;
+    c.crop_l = 40; c.crop_t = 20; c.crop_r = 1519; c.crop_b = 979;
+    c.slices[2] = 1600;
+    c.wb[0] = 1853; c.wb[1] = 878; c.wb[2] = 878; c.wb[3] = 1506;
+    c.smooth = 1;
+    return c;
+}
+
+/* B2 / B3 / B4: damaged scans, oversized headers and the RAM budget the camera module uses */
+static void test_cr2_damaged_scan_and_size_limits(void) {
+    MKDIR("tests/out");
+    const char *path = "tests/out/synth_bad.CR2";
+    const char *out = "tests/out/MF_BAD.JPG";
+    const char *tmp = "tests/out/MF_BAD.TMP";
+    mf_mem_tracker_t tr;
+    mf_dev_request_t req;
+    mf_dev_result_t r;
+    mf_cr2_info_t info;
+    remove(out);
+
+    /* B2: the scan stops after 10% of the rows and an EOI marker (FF D9) follows. The header is
+     * fine; the decoder must not fill the rest of the picture with zeros: E-RAW, no JPEG. */
+    synth_cr2_t c = g7x_synth();
+    c.cut_rows = 100;
+    write_synth_cr2(path, &c);
+    CHECK(mf_cr2_probe(path, &info) == MF_ERR_NONE);
+    mf_mem_init(&tr, 0);
+    mf_cr2_reader_t *rd = NULL;
+    CHECK(mf_cr2_reader_open(&rd, path, &info, &tr) == MF_ERR_NONE);
+    mf_raw_source_t s;
+    mf_cr2_bind_source(&s, rd, &info);
+    uint16_t *row = (uint16_t *)malloc((size_t)info.crop_w * sizeof(uint16_t));
+    CHECK(row != NULL);
+    int ok_rows = 0;
+    while (ok_rows < info.crop_h && s.read_row(s.ctx, ok_rows, row)) ok_rows++;
+    CHECK(ok_rows == 100 - c.crop_t);           /* every row before the cut, none after it */
+    free(row);
+    mf_cr2_reader_close(rd, &tr);
+    CHECK(LEAK_FREE(tr));
+    mf_mem_init(&tr, 0);
+    request_defaults(&req, path, out, NULL);
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_RAW);
+    CHECK(!file_exists(out) && !file_exists(tmp) && LEAK_FREE(tr));
+
+    /* B2 second check: data that decodes but clamps (damaged from the middle on): E-RAW, no JPEG */
+    c = g7x_synth();
+    c.bias_rows = 500;
+    write_synth_cr2(path, &c);
+    mf_mem_init(&tr, 0);
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_RAW);
+    CHECK(!file_exists(out) && !file_exists(tmp) && LEAK_FREE(tr));
+
+    /* B3: budget 0, as the camera module calls it: the develop gets the mode's working budget */
+    c = g7x_synth();
+    write_synth_cr2(path, &c);
+    mf_mem_init(&tr, 0);
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_NONE && r.mode_used == MF_DEV_MODE_B_STREAMING_S);
+    CHECK(tr.budget_bytes == MF_RAM_MODE_B_WORK && tr.peak_bytes <= MF_RAM_MODE_B_WORK && LEAK_FREE(tr));
+    req.free_ram_bytes = 900u * 1024u;
+    req.max_block_bytes = 120u * 1024u;
+    req.sys_free_bytes = 900u * 1024u;
+    mf_mem_init(&tr, 0);
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_NONE && r.mode_used == MF_DEV_MODE_C_FALLBACK_S_LITE);
+    CHECK(tr.budget_bytes == MF_RAM_MODE_C_WORK && tr.peak_bytes <= MF_RAM_MODE_C_WORK && LEAK_FREE(tr));
+    /* A budget given by the caller is kept */
+    mf_mem_init(&tr, 100u * 1024u);
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_MEM && tr.budget_bytes == 100u * 1024u && LEAK_FREE(tr));
+    remove(out);
+
+    /* B3: a header wider than 8192 samples per row is refused before any RAM is taken */
+    c = g7x_synth();
+    c.raw_w = 8320; c.raw_h = 100;                      /* lossless JPEG row 2080 x 4 = 8320 */
+    c.crop_t = 20; c.crop_r = 8000; c.crop_b = 91;
+    c.slices[2] = 8320;
+    write_synth_cr2(path, &c);
+    CHECK(mf_cr2_probe(path, &info) == MF_ERR_RAW);
+    request_defaults(&req, path, out, NULL);
+    mf_mem_init(&tr, 0);
+    CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_RAW && tr.alloc_count == 0 && !file_exists(out));
+    /* A sensor row of 16384 stored as four 4096-sample JPEG rows: every other check passes (the
+     * JPEG row is narrow, the sizes divide, the crop fits); only the 8192 limit refuses it */
+    c = small_cr2(2, 4, 1, 12);
+    c.raw_w = 16384; c.raw_h = 100;
+    c.crop_r = 16000;
+    c.slices[2] = 16384;
+    c.smooth = 1;
+    write_synth_cr2(path, &c);
+    CHECK(mf_cr2_probe(path, &info) == MF_ERR_RAW);
+
+    /* B4: sliced header 65535 x 32769: computed without signed overflow (UBSan), refused as E-RAW */
+    c = small_cr2(2, 1, 1, 12);
+    c.slices[0] = 65535; c.slices[1] = 32769; c.slices[2] = 160;
+    write_synth_cr2(path, &c);
+    CHECK(mf_cr2_probe(path, &info) == MF_ERR_RAW);
+    c.slices[0] = 65535; c.slices[1] = 65535; c.slices[2] = 65535;
+    write_synth_cr2(path, &c);
+    CHECK(mf_cr2_probe(path, &info) == MF_ERR_RAW);
+    remove(path);
+}
+
+/* N8: the JPEG encoder (PSNR, checked in Python against the RGB written here) and the vignette.
+ * Vignette bounds: G codes below the centre on the flat print (measured: edge 2, corner 5 for
+ * 0.06 x^2 per axis; no vignette gives 0, twice the strength about 4 and 10). */
+#define VIG_EDGE_MIN    1
+#define VIG_EDGE_MAX    3
+#define VIG_CORNER_MIN  4
+#define VIG_CORNER_MAX  6
+typedef struct { uint8_t *rgb; int w, h; } band_cap_t;
+
+static void band_capture(void *ctx, const uint8_t *rgb, int width, int y0, int rows) {
+    band_cap_t *b = (band_cap_t *)ctx;
+    CHECK(width == b->w && y0 >= 0 && y0 + rows <= b->h);
+    memcpy(b->rgb + (size_t)y0 * (size_t)width * 3u, rgb, (size_t)rows * (size_t)width * 3u);
+}
+
+/* Mean of one colour over an 8 x 8 patch whose top-left corner is (x, y) */
+static int patch_mean(const band_cap_t *b, int x, int y, int c) {
+    int sum = 0;
+    for (int j = 0; j < 8; ++j)
+        for (int i = 0; i < 8; ++i) sum += b->rgb[((size_t)(y + j) * (size_t)b->w + (size_t)(x + i)) * 3u + (size_t)c];
+    return (sum + 32) / 64;
+}
+
+/* Max |islow - reference| over the test blocks, in the encoder's 8x scale (measured 1; one IJG
+ * constant 3% off already gives more) */
+#define DCT_MAX_ERR 2
+
+static void test_jpeg_encoder_output_and_vignette(void) {
+    MKDIR("tests/out");
+
+    /* Forward DCT against a double-precision reference (test code only; no libm: the cosines come
+     * from the recurrence cos((k+1)t) = 2 cos(t) cos(kt) - cos((k-1)t), t = pi/16) */
+    {
+        double cs[128];
+        cs[0] = 1.0;
+        cs[1] = 0.98078528040323044913;
+        for (int k = 2; k < 128; ++k) cs[k] = 2.0 * cs[1] * cs[k - 1] - cs[k - 2];
+        uint32_t seed = 777u;
+        int max_err = 0;
+        for (int b = 0; b < 400; ++b) {
+            int32_t blk[64];
+            int f[64];
+            for (int i = 0; i < 64; ++i) {
+                seed = seed * 1103515245u + 12345u;
+                if (b == 0) f[i] = 127;                                 /* flat white */
+                else if (b == 1) f[i] = ((i & 7) + (i >> 3)) & 1 ? 127 : -128;   /* checkerboard */
+                else if (b < 100) f[i] = (int)((seed >> 16) % 256u) - 128;       /* noise */
+                else f[i] = ((int)(i & 7) * 30 + (int)(i >> 3) * (b % 17) + (int)((seed >> 16) % 9u)) % 256 - 128;
+                blk[i] = f[i];
+            }
+            mf_dev_fdct_islow(blk);
+            for (int v = 0; v < 8; ++v)
+                for (int u = 0; u < 8; ++u) {
+                    double s = 0.0;
+                    for (int y = 0; y < 8; ++y)
+                        for (int x = 0; x < 8; ++x)
+                            s += f[8 * y + x] * cs[(2 * x + 1) * u] * cs[(2 * y + 1) * v];
+                    double cu = u ? 1.0 : 0.70710678118654752440, cv = v ? 1.0 : 0.70710678118654752440;
+                    double ref = 8.0 * 0.25 * cu * cv * s;
+                    double diff = blk[8 * v + u] - ref;
+                    int err = (int)(diff < 0 ? -diff + 0.5 : diff + 0.5);
+                    if (err > max_err) max_err = err;
+                }
+        }
+        printf("  [INFO] forward DCT: max error %d (8x scale) over 400 blocks\n", max_err);
+        CHECK(max_err <= DCT_MAX_ERR);
+    }
+    const char *cr2 = "tests/out/vig.CR2";
+    write_fake_cr2(cr2);
+    band_cap_t cap = { NULL, MF_S_WIDTH, MF_S_HEIGHT };
+    cap.rgb = (uint8_t *)malloc((size_t)MF_S_WIDTH * MF_S_HEIGHT * 3u);
+    CHECK(cap.rgb != NULL);
+    mf_dev_set_band_hook(band_capture, &cap);
+
+    /* Gradient print: the RGB the encoder got is kept next to the JPEG (test_pc_integration.py
+     * decodes the JPEG and checks the PSNR, which wrong DCT constants would ruin) */
+    synth_raw_t g = { 1440, 960, 511, 4095, -1, SCENE_GRADIENT, MF_CFA_RGGB };
+    mf_raw_source_t src = synth_source(&g, 12, MF_CFA_RGGB);
+    mf_mem_tracker_t tr;
+    mf_mem_init(&tr, 534u * 1024u);
+    mf_dev_request_t req;
+    request_defaults(&req, cr2, "tests/out/MF_PSNR.JPG", &src);
+    mf_dev_result_t r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_NONE && r.out_width == MF_S_WIDTH && LEAK_FREE(tr));
+    FILE *f = fopen("tests/out/MF_PSNR.RGB", "wb");
+    CHECK(f != NULL);
+    CHECK(fwrite(cap.rgb, 1, (size_t)MF_S_WIDTH * MF_S_HEIGHT * 3u, f) == (size_t)MF_S_WIDTH * MF_S_HEIGHT * 3u);
+    fclose(f);
+
+    /* Flat grey scene: only the vignette (0.06 x^2 per axis, linear light) shapes the print */
+    synth_raw_t flat = { 1440, 960, 511, 4095, -1, SCENE_FLAT, MF_CFA_RGGB };
+    src = synth_source(&flat, 12, MF_CFA_RGGB);
+    request_defaults(&req, cr2, "tests/out/MF_VIG.JPG", &src);
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_NONE && LEAK_FREE(tr));
+    const int W = MF_S_WIDTH, H = MF_S_HEIGHT;
+    int centre = patch_mean(&cap, W / 2 - 4, H / 2 - 4, 1);
+    int corner[4] = { patch_mean(&cap, 0, 0, 1), patch_mean(&cap, W - 8, 0, 1),
+                      patch_mean(&cap, 0, H - 8, 1), patch_mean(&cap, W - 8, H - 8, 1) };
+    int left = patch_mean(&cap, 0, H / 2 - 4, 1), right = patch_mean(&cap, W - 8, H / 2 - 4, 1);
+    int top = patch_mean(&cap, W / 2 - 4, 0, 1), bottom = patch_mean(&cap, W / 2 - 4, H - 8, 1);
+    printf("  [INFO] vignette (G, flat scene): centre %d, edges L %d R %d T %d B %d, corners %d %d %d %d\n",
+           centre, left, right, top, bottom, corner[0], corner[1], corner[2], corner[3]);
+    for (int k = 1; k < 4; ++k) CHECK(abs(corner[k] - corner[0]) <= 1);     /* symmetric */
+    CHECK(abs(left - right) <= 1 && abs(top - bottom) <= 1 && abs(left - top) <= 1);
+    CHECK(corner[0] < left && left < centre);                                /* both axes add up */
+    CHECK(VIG_EDGE_MIN <= centre - left && centre - left <= VIG_EDGE_MAX);
+    CHECK(VIG_CORNER_MIN <= centre - corner[0] && centre - corner[0] <= VIG_CORNER_MAX);
+
+    mf_dev_set_band_hook(NULL, NULL);
+    free(cap.rgb);
+    remove("tests/out/MF_VIG.JPG");
+    remove(cr2);
 }
 
 typedef struct { char (*names)[16]; int *nos; int n; } roll_seen_t;
@@ -1741,6 +2173,33 @@ static void test_roll_log_writer_and_o_excl_protection(void) {
     CHECK(mf_roll_read("tests/out/ROLL_404.TXT", &info, NULL, NULL) == MF_ERR_LOG);
     write_text(log2, "not a roll\n");
     CHECK(mf_roll_read(log2, &info, NULL, NULL) == MF_ERR_LOG);
+
+    /* N10: a 7-digit number is no frame ("1234567 X" is not frame 123456 named "7"); a line longer
+     * than the reader's buffer is dropped whole, its tail is not read as a frame */
+    {
+        char text[1024];
+        char longline[400];
+        memset(longline, 'A', sizeof(longline) - 1);
+        longline[0] = '9';
+        longline[1] = ' ';
+        memcpy(longline + 200, "3 IMG_9999.CR2", 14);   /* would be a fake frame 3 if split at 160 */
+        longline[sizeof(longline) - 1] = '\0';
+        mf_snprintf(text, sizeof(text),
+                    "roll = 7\nfilm = hp5\nexposures = 24\n"
+                    "1 IMG_0001.CR2 2026-12-07 10:01:00 2.8\n"
+                    "1234567 X\n"
+                    "%s\n"
+                    "2 IMG_0002.CR2 2026-12-07 10:02:00 2.8\n"
+                    "123456 IMG_0003.CR2\n", longline);
+        write_text(log2, text);
+        char names2[4][16] = {{0}};
+        int nos2[4] = {0};
+        roll_seen_t seen2 = { names2, nos2, 0 };
+        CHECK(mf_roll_read(log2, &info, roll_frame_cb, &seen2) == MF_ERR_NONE);
+        CHECK(info.roll_number == 7 && info.exposures == 24 && info.frame_count == 3 && seen2.n == 3);
+        CHECK(nos2[0] == 1 && nos2[1] == 2 && strcmp(names2[1], "IMG_0002.CR2") == 0);
+        CHECK(nos2[2] == 123456 && strcmp(names2[2], "IMG_0003.CR2") == 0);
+    }
     remove(log2);
 }
 
@@ -1752,6 +2211,9 @@ int main(void) {
     RUN_TEST(test_menu_darkroom_screens);
     RUN_TEST(test_menu_size_auto_mode);
     RUN_TEST(test_menu_progress_throttle);
+    RUN_TEST(test_menu_set_during_develop_rejected);
+    RUN_TEST(test_menu_reopen_during_develop_returns_to_s7);
+    RUN_TEST(test_menu_errors_for_log_and_check_order);
     RUN_TEST(test_menu_done_view_error);
     RUN_TEST(test_film_catalog);
     RUN_TEST(test_fmt_and_div64);
@@ -1768,6 +2230,8 @@ int main(void) {
     RUN_TEST(test_mode_c_low_ram_fallback_540x360);
     RUN_TEST(test_cr2_stream_decoder_all_predictors);
     RUN_TEST(test_cr2_develop_end_to_end_and_sliced_rejected);
+    RUN_TEST(test_cr2_damaged_scan_and_size_limits);
+    RUN_TEST(test_jpeg_encoder_output_and_vignette);
     RUN_TEST(test_roll_log_writer_and_o_excl_protection);
     printf("ALL %d C CORE TESTS PASSED\n", g_pass);
     return 0;

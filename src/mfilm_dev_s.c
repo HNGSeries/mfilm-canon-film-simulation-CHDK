@@ -41,6 +41,14 @@ void mf_dev_set_rename_hook(int (*fn)(const char *from, const char *to)) {
     g_rename = fn ? fn : rename;
 }
 
+static mf_dev_band_fn g_band_hook;
+static void *g_band_ctx;
+
+void mf_dev_set_band_hook(mf_dev_band_fn fn, void *ctx) {
+    g_band_hook = fn;
+    g_band_ctx = ctx;
+}
+
 mf_dev_mode_t mf_dev_pick_mode(size_t free_ram_bytes, size_t max_block_bytes, size_t sys_free_bytes) {
     /* Canon system heap alone must stay above the 400 KB safety floor. */
     if (sys_free_bytes < MF_RAM_SYS_FLOOR) {
@@ -125,7 +133,7 @@ mf_err_t mf_dev_load_lut(const char *lut_path, uint8_t *lut) {
 }
 
 /* Tetrahedral lookup at grid places in 1/256 (fos_dev.c lut_apply, Darkrooms _through_table) */
-static void lut_apply(const uint8_t *lut, int pr, int pg, int pb, uint8_t out[3]) {
+void mf_dev_lut_apply(const uint8_t *lut, int pr, int pg, int pb, uint8_t out[3]) {
     int fr = pr & 255, fg = pg & 255, fb = pb & 255;
     const uint8_t *p = lut + ((size_t)(((pb >> 8) * MF_LUT_GRID + (pg >> 8)) * MF_LUT_GRID + (pr >> 8))) * 3u;
     const int R = 3, G = 3 * MF_LUT_GRID, B = 3 * MF_LUT_GRID * MF_LUT_GRID;
@@ -378,7 +386,7 @@ static int bit_size(int v) {
 #define FIX_3_072711026 25172
 #define DESCALE(x, n)   (((x) + ((int32_t)1 << ((n) - 1))) >> (n))
 
-static void fdct_islow(int32_t *d) {
+void mf_dev_fdct_islow(int32_t *d) {
     int32_t tmp0, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7;
     int32_t tmp10, tmp11, tmp12, tmp13, z1, z2, z3, z4, z5;
 
@@ -441,7 +449,7 @@ static void jpg_encode_block(jpg_writer_t *w, int32_t *blk, int comp) {
     const uint16_t *ac_c = (comp == 0) ? w->ac_y_code : w->ac_c_code;
     const uint8_t  *ac_l = (comp == 0) ? w->ac_y_len  : w->ac_c_len;
 
-    fdct_islow(blk);
+    mf_dev_fdct_islow(blk);
     int zz[64];
     for (int i = 0; i < 64; ++i) {
         int32_t div = (int32_t)q[i] * 8;            /* the DCT is 8x scaled */
@@ -679,6 +687,11 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         res.err = MF_ERR_MEM;
         return res;
     }
+    /* No budget from the caller (the camera module passes 0): hold the develop to the mode's
+     * working budget, so a header that asks for more fails with E-MEM instead of draining RAM. */
+    if (tracker && tracker->budget_bytes == 0) {
+        tracker->budget_bytes = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? MF_RAM_MODE_C_WORK : MF_RAM_MODE_B_WORK;
+    }
     if (req->free_card_kb < MF_CARD_MIN_FREE_KB) {
         res.err = MF_ERR_CARD;
         return res;
@@ -824,6 +837,15 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         if (total > TOTAL_EV_MAX) total = TOTAL_EV_MAX;
         ev = (int32_t)total;
     }
+    /* Second check for a damaged scan: real G7 X / G5 X files clamp no sample at all, so more than
+     * 0.1% clamped samples in pass 1 means broken data (e.g. a scan cut short), not a picture. */
+    if (reader) {
+        uint32_t decoded = (uint32_t)info.raw_w * (uint32_t)(info.crop_t + info.crop_h);
+        if ((uint32_t)mf_cr2_reader_clamped(reader) > decoded / 1000u) {
+            res.err = MF_ERR_RAW;
+            goto cleanup;
+        }
+    }
     res.ev_q16 = ev;
     const uint32_t k_q12 = exp2_gain_q12(ev);
 
@@ -891,13 +913,14 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
                     uint32_t idx = l < 4096u ? l : 4096u + ((l - 4096u) >> 4);
                     place[c] = MF_CIN_PLACE[idx];                               /* 8. Cineon place */
                 }
-                lut_apply(lut, place[0], place[1], place[2], dst + (size_t)x * 3u);
+                mf_dev_lut_apply(lut, place[0], place[1], place[2], dst + (size_t)x * 3u);
                 mean_acc[0] += dst[x * 3 + 0];
                 mean_acc[1] += dst[x * 3 + 1];
                 mean_acc[2] += dst[x * 3 + 2];
             }
         }
 
+        if (g_band_hook) g_band_hook(g_band_ctx, band_rgb, out_w, oy0, cur_h);
         jpg_encode_band(jw, band_rgb, out_w, cur_h);
         if (jw->io_err) {
             res.err = MF_ERR_SAVE;

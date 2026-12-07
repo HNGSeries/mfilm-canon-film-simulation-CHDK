@@ -140,6 +140,19 @@ void mf_menu_show_error(mf_menu_state_t *st, mf_err_t err) {
     go_screen(st, MF_SCR_ERROR, 0);
 }
 
+/* An error found by the menu: shown, and kept once for the host's log */
+static void menu_error(mf_menu_state_t *st, mf_err_t err) {
+    st->err_new = err;
+    mf_menu_show_error(st, err);
+}
+
+mf_err_t mf_menu_take_error(mf_menu_state_t *st) {
+    if (!st) return MF_ERR_NONE;
+    mf_err_t e = st->err_new;
+    st->err_new = MF_ERR_NONE;
+    return e;
+}
+
 /* Move a list selection: Up/Down one row, Left/Right one page, no wrap. */
 static int list_move(int sel, int count, int page, int is_up, int is_dn, mf_key_t key) {
     if (count <= 0) return 0;
@@ -177,8 +190,9 @@ mf_action_t mf_menu_key(mf_menu_state_t *st, mf_key_t key) {
         return MF_ACT_NONE;
     }
 
-    /* S7b Saving: ALL keys strictly locked (ux-spec.md S7b) */
-    if (st->screen == MF_SCR_SAVING) {
+    /* S7b Saving: ALL keys strictly locked (ux-spec.md S7b). S7 after a stop: locked until the
+     * develop task has really ended (mf_menu_finish_dev), so no second develop can start. */
+    if (st->screen == MF_SCR_SAVING || (st->screen == MF_SCR_DEV && st->dev_stopping)) {
         return MF_ACT_NONE;
     }
 
@@ -270,7 +284,7 @@ mf_action_t mf_menu_key(mf_menu_state_t *st, mf_key_t key) {
                 go_screen(st, MF_SCR_ROLLS, 0);
             } else if (key == MF_KEY_SET && st->frame_count > 0) {
                 if (st->frames[st->selected_frame].print == MF_PRINT_NORAW) {
-                    mf_menu_show_error(st, MF_ERR_NOCR2);
+                    menu_error(st, MF_ERR_NOCR2);
                     return MF_ACT_NONE;
                 }
                 st->selected_size = MF_SIZE_S;
@@ -286,11 +300,17 @@ mf_action_t mf_menu_key(mf_menu_state_t *st, mf_key_t key) {
             if (key == MF_KEY_MENU) {
                 go_screen(st, MF_SCR_FRAMES, 0);
             } else if (key == MF_KEY_SET) {
-                mf_err_t err = size_prechecks(st);
-                if (err != MF_ERR_NONE) {
-                    mf_menu_show_error(st, err);
+                if (st->dev_busy) {
+                    st->dirty = 1;              /* the last develop has not ended: SET is locked */
                     return MF_ACT_NONE;
                 }
+                mf_err_t err = size_prechecks(st);
+                if (err != MF_ERR_NONE) {
+                    menu_error(st, err);
+                    return MF_ACT_NONE;
+                }
+                st->dev_busy = 1;
+                st->dev_stopping = 0;
                 st->dev_step = 1;
                 st->dev_percent = 0;
                 st->last_err = MF_ERR_NONE;
@@ -310,7 +330,9 @@ mf_action_t mf_menu_key(mf_menu_state_t *st, mf_key_t key) {
             if (key == MF_KEY_MENU) {
                 go_screen(st, MF_SCR_DEV, 0);       /* the % shown is never lower than before */
             } else if (key == MF_KEY_SET) {
-                go_screen(st, MF_SCR_FRAMES, 0);
+                /* S7 "Stopping..." with keys locked until the task ends; then S5 (finish_dev) */
+                st->dev_stopping = 1;
+                go_screen(st, MF_SCR_DEV, 0);
                 return MF_ACT_ABORT_DEV;
             }
             return MF_ACT_NONE;
@@ -375,8 +397,24 @@ void mf_menu_enter_saving(mf_menu_state_t *st, int percent) {
     st->dirty = 1;
 }
 
+void mf_menu_dev_progress(mf_menu_state_t *st, int step, int percent, int saving) {
+    if (!st || !st->dev_busy) return;
+    if (saving && st->screen != MF_SCR_SAVING) mf_menu_enter_saving(st, percent);
+    else mf_menu_set_progress(st, saving ? 4 : step, percent);
+}
+
+int mf_menu_reopen(mf_menu_state_t *st, int task_running, int saving) {
+    if (!st || !task_running) return 0;
+    st->dev_busy = 1;
+    if (saving) mf_menu_enter_saving(st, st->dev_percent);
+    else go_screen(st, MF_SCR_DEV, 0);
+    return 1;
+}
+
 void mf_menu_finish_dev(mf_menu_state_t *st, mf_err_t err, int canceled, const char *out_name) {
     if (!st) return;
+    st->dev_busy = 0;
+    st->dev_stopping = 0;
     st->last_err = err;
     if (canceled) {
         /* Canceled: never show S9 DONE; return cleanly to S5 Frames */
@@ -738,6 +776,11 @@ void mf_menu_render_frame(const mf_menu_state_t *st, mf_frame_t *fr) {
             put(fr, 8, 35, mf_size_status_tag(MF_SIZE_L), MF_COL_TEXT_DIM);
             put(fr, 10, 2, "M and L are in development.", MF_COL_TEXT);
             put(fr, 11, 2, "This test version develops S only.", MF_COL_TEXT);
+            if (st->dev_busy) {
+                put(fr, 12, 2, "Stopping the last develop...", MF_COL_TEXT_DIM);
+                buttons(fr, "[MENU] Back");
+                break;
+            }
             if (st->frame_count > 0 && st->frames[st->selected_frame].print == MF_PRINT_S)
                 put(fr, 12, 2, "Replaces the earlier S print.", MF_COL_TEXT);
             buttons(fr, "[SET] Develop S   [MENU] Back");
@@ -760,6 +803,10 @@ void mf_menu_render_frame(const mf_menu_state_t *st, mf_frame_t *fr) {
                 put(fr, 11, 2, "Do not turn off the camera or open the", MF_COL_TEXT);
                 put(fr, 12, 2, "card door.", MF_COL_TEXT);
                 buttons(fr, "Saving - buttons are locked");
+            } else if (st->dev_stopping) {
+                put(fr, 11, 2, "Stopping...", MF_COL_TEXT);
+                put(fr, 12, 2, "Nothing is saved for this frame.", MF_COL_TEXT);
+                buttons(fr, "Stopping - buttons are locked");
             } else {
                 put(fr, 11, 2, "Keep the camera on.", MF_COL_TEXT);
                 buttons(fr, "[MENU] Stop");

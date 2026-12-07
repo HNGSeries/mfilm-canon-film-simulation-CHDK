@@ -179,14 +179,20 @@ mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info) {
     info->bits -= info->lj_pt;
     if (info->bits < 8 || info->bits > 16 || info->lj_clrs < 1 || info->lj_clrs > 4 ||
         info->lj_wide < 1 || info->lj_high < 1 || info->lj_psv < 1 || info->lj_psv > 7) goto done;
+    if ((uint32_t)info->lj_wide * (uint32_t)info->lj_clrs > (uint32_t)MF_CR2_MAX_WIDTH) goto done;
 
-    /* The sensor as stored */
-    if (info->sliced) {
-        info->raw_w = info->slices[0] * info->slices[1] + info->slices[2];
-    } else {
-        info->raw_w = info->slices[2] > 0 ? info->slices[2] : info->lj_wide * info->lj_clrs;
+    /* The sensor as stored. Unsigned math: cr2_slice values come from the file (up to 65535 each). */
+    {
+        uint32_t w;
+        if (info->sliced) {
+            w = (uint32_t)info->slices[0] * (uint32_t)info->slices[1] + (uint32_t)info->slices[2];
+        } else {
+            w = info->slices[2] > 0 ? (uint32_t)info->slices[2]
+                                    : (uint32_t)info->lj_wide * (uint32_t)info->lj_clrs;
+        }
+        if (w == 0 || w > (uint32_t)MF_CR2_MAX_WIDTH) goto done;
+        info->raw_w = (int)w;
     }
-    if (info->raw_w <= 0) goto done;
     {
         uint32_t total = (uint32_t)info->lj_wide * (uint32_t)info->lj_clrs * (uint32_t)info->lj_high;
         if (total % (uint32_t)info->raw_w) goto done;
@@ -271,6 +277,7 @@ struct mf_cr2_reader {
     uint32_t bitbuf;
     int nbits;
     int at_marker;
+    int pad_bits;                           /* zero bits added after a marker (the low end of bitbuf) */
     int failed;
     /* lossless JPEG */
     huff_t huff[4];
@@ -332,7 +339,8 @@ static int next_byte(mf_cr2_reader_t *r) {
     return r->io[r->io_pos++];
 }
 
-/* At least 25 bits in the buffer. Byte stuffing (FF 00) is removed; at a marker zeros follow. */
+/* At least 25 bits in the buffer. Byte stuffing (FF 00) is removed; at a marker zeros follow.
+ * The zeros are counted in pad_bits so that a code reaching into them is caught (take_bits). */
 static void fill_bits(mf_cr2_reader_t *r) {
     while (r->nbits <= 24) {
         unsigned b = 0;
@@ -343,9 +351,17 @@ static void fill_bits(mf_cr2_reader_t *r) {
                 if (b2 != 0x00) { r->at_marker = 1; b = 0; }
             }
         }
+        if (r->at_marker) r->pad_bits += 8;
         r->bitbuf = (r->bitbuf << 8) | b;
         r->nbits += 8;
     }
+}
+
+/* Drop n decoded bits. A marker (EOI, RST, ...) inside the picture data means the scan ended early:
+ * the codes would come from the padding zeros, so the file is reported as unreadable (E-RAW). */
+static void take_bits(mf_cr2_reader_t *r, int n) {
+    r->nbits -= n;
+    if (r->at_marker && r->nbits < r->pad_bits) r->failed = 1;
 }
 
 static int huff_diff(mf_cr2_reader_t *r, const huff_t *h) {
@@ -368,12 +384,13 @@ static int huff_diff(mf_cr2_reader_t *r, const huff_t *h) {
         if (at < 0 || at > 255) { r->failed = 1; return 0; }
         sym = h->vals[at];
     }
-    r->nbits -= len;
-    if (sym == 0) return 0;
+    take_bits(r, len);
+    if (r->failed || sym == 0) return 0;
     if (sym == 16) return -32768;
     fill_bits(r);
     int v = (int)((r->bitbuf >> (r->nbits - sym)) & ((1u << sym) - 1u));
-    r->nbits -= sym;
+    take_bits(r, sym);
+    if (r->failed) return 0;
     if (!(v >> (sym - 1))) v -= (1 << sym) - 1;
     return v;
 }
@@ -384,6 +401,7 @@ static void reset_stream(mf_cr2_reader_t *r) {
     r->bitbuf = 0;
     r->nbits = 0;
     r->at_marker = 0;
+    r->pad_bits = 0;
     r->failed = 0;
     r->lj_row = 0;
     r->lj_col = 0;

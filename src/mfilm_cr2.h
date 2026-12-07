@@ -17,6 +17,10 @@
 
 #define MF_CR2_MODEL_LEN 40
 
+/* Widest sensor row (samples) and lossless JPEG row (lj_wide * lj_clrs) the reader accepts.
+ * G7 X / G5 X store 5632; a header asking for more is rejected before any RAM is taken. */
+#define MF_CR2_MAX_WIDTH 8192
+
 typedef struct {
     char model[MF_CR2_MODEL_LEN];   /* IFD0 Model, e.g. "Canon PowerShot G7 X" */
     int known_camera;               /* 1 = colour data from MF_CAMERAS, 0 = identity matrix fallback */

@@ -68,6 +68,11 @@ The whole pipeline is **integer only**: no `float`, no `double`, no `libm` (chec
 - **Black level:** mean of the masked columns `4 .. crop_l/2` over the picture rows (rows above the picture for the first estimate). Measured on the CC0 samples: **511.1** (G7 X, LibRaw 511) and **2048.9** (G5 X, LibRaw 2048-2049). Falls back to `2^(bits-3)` if the measurement is out of range (light leaking into the mask).
 - **Decoding:** a 32 KB file buffer, a bit reader that removes `FF 00` stuffing and stops at markers, Huffman tables with a 9-bit fast lookup and a canonical slow path, predictors 1..7 (ITU T.81; predictors 2..7 keep the previous JPEG row), `SSSS = 16` as `-32768`, and LibRaw's table rule (component `c` takes table `c` or the last one defined). JPEG rows are joined into sensor rows, so one JPEG row per sensor row (G7 X / G5 X: `2816 x 3710`, 2 components) and other layouts both work. Only the active rows are copied out; nothing larger than one sensor row is held.
 - **Sliced files** (PowerShot G15, `cr2_slice = [1, 2128, 2032]`) are read by the probe (`sliced = 1`) and refused with **`E-RAW`** before any allocation. A slice decoder is out of scope for v0.
+- **Damaged or oversized files:**
+  - A header asking for a sensor row or a lossless JPEG row wider than 8192 samples (`MF_CR2_MAX_WIDTH`; G7 X / G5 X store 5632) is refused with `E-RAW` before any allocation. The `cr2_slice` width is computed in unsigned 32-bit, so no value from the file can overflow.
+  - A marker inside the picture data (a scan cut short and closed with `FF D9`) stops the decode with `E-RAW`: the zero bits the reader adds after a marker are counted, and a code that reaches into them fails the read.
+  - After pass 1, more than 0.1% clamped samples (the real files have none) also gives `E-RAW`. Either way no JPEG is written.
+  - With no budget from the caller (the camera module), the develop is held to the working budget of its mode (534 KB / 300 KB).
 - **Colour per camera** (`MF_CAMERAS` in `src/mfilm_tables.h`): camera RGB → linear sRGB matrix and daylight balance in Q12, computed from the Adobe XYZ → camera matrices LibRaw carries, exactly as LibRaw's `cam_xyz_coeff()` does. An unknown model gets an identity matrix and a generic balance.
 
 ### 3.2 Film table (`LOOKnn.LUT`)
@@ -112,7 +117,7 @@ All numbers below are tracked allocations measured on the PC while developing th
 | 3. Film table (`LOOKnn.LUT`), the largest block in Mode C | `33³ × 3 B` | 107,811 | 107,811 |
 | 4a. Band RGB (`band_rgb`) | `out_w × BAND_H × 3 × uint8_t` | 34,560 | 12,960 |
 | 4b. JPEG write buffer + `jpg_writer_t` (with its integer DCT blocks) | `16,384 B` + `2,424 B` | 18,808 | 18,808 |
-| **Measured peak working RAM (real CR2, decoder included)** | | **365,525 (357 KB)** | **257,165 (251 KB)** |
+| **Measured peak working RAM (real CR2, decoder included)** | | **365,533 (357 KB)** | **257,173 (251 KB)** |
 | Budget | | 534 KB | 300 KB |
 
 The pixel counters (`band_cnts`, 67.5 KB) and the float halation grid (84.4 KB) of the earlier prototype are gone: counts follow from the block geometry, and halation is not in v0. The whole process (code, C library and buffers) peaked at a resident size of about 2.2 MB on the PC, which confirms that no full-frame buffer exists.
@@ -125,7 +130,7 @@ The pixel counters (`band_cnts`, 67.5 KB) and the float halation grid (84.4 KB) 
 | **Mode C fallback (`540 × 360`, `BAND_H=8`, halation off)** | 300 KB *(measured: 251 KB)* | 400 KB (`sys_free`) | 68 KB | **`≥ 768 KB`** | **`≥ 888 KB`** (`+120 KB`) | **≥ 110 KB** |
 | Safe refusal (`E-MEM`) | 0 KB | `< 400 KB` or total not reached | — | `< 768 KB` | `< 888 KB` | `< 110 KB` |
 
-The `+120 KB` reserved for the module in the probe is kept. The built `MFILM.FLT` measures **50,988 B resident** once loaded (`malloc(reloc_start + bss)` in CHDK `module_load.c`: header 36 B + code 21,060 B + read-only data and data 22,744 B + bss 7,148 B), so about 69 KB of the reservation is left for the develop task stack (8 KB), CHDK's temporary relocation buffer and anything the camera measurement shows. Lowering the reservation should wait for real free-memory numbers from the camera (`CAM-02`).
+The `+120 KB` reserved for the module in the probe is kept. The built `MFILM.FLT` measures **51,532 B resident** once loaded (`malloc(reloc_start + bss)` in CHDK `module_load.c`: header 36 B + code 21,644 B + read-only data and data 22,812 B + bss 7,040 B), so about 69 KB of the reservation is left for the develop task stack (8 KB), CHDK's temporary relocation buffer and anything the camera measurement shows. Lowering the reservation should wait for real free-memory numbers from the camera (`CAM-02`).
 
 *(Note: single-pass Mode A for `720×480`, ~2.3 MB, has been removed from v0. If it is developed in a later build for the G5 X, it must require `max_block >= 2,048 KB` and `free_total >= 2,867 KB`.)*
 
@@ -167,10 +172,10 @@ Samples from raw.pixls.us (CC0): `CANON_G7X_IMG_6738.CR2` (G7 X), `IMG_2240.CR2`
 
 | File | Mode | Output | Peak working RAM | Black | Exposure (scanner + film) | Mean RGB (camera) | Mean RGB (Darkrooms, same scale) | JPEG |
 |---|---|---|---:|---:|---:|---|---|---:|
-| G7X 12-bit | B | 720 × 480 | 365,525 B | 511.1 | +0.848 EV (Darkrooms +0.843) | 112, 114, 104 | 111.8, 113.6, 104.1 | 35,244 B |
-| G7X 12-bit | C | 540 × 360 | 257,165 B | 511.1 | +0.848 EV | 112, 114, 104 | 111.6, 113.4, 103.9 | 21,617 B |
-| G5X 14-bit | B | 720 × 480 | 365,525 B | 2048.9 | +1.098 EV (Darkrooms +1.093) | 100, 113, 109 | 99.7, 112.1, 108.2 | 100,909 B |
-| G5X 14-bit | C | 540 × 360 | 257,165 B | 2048.9 | +1.098 EV | 101, 113, 109 | 99.5, 111.9, 108.0 | 62,045 B |
+| G7X 12-bit | B | 720 × 480 | 365,533 B | 511.1 | +0.848 EV (Darkrooms +0.843) | 112, 114, 104 | 111.8, 113.6, 104.1 | 35,244 B |
+| G7X 12-bit | C | 540 × 360 | 257,173 B | 511.1 | +0.848 EV | 112, 114, 104 | 111.6, 113.4, 103.9 | 21,617 B |
+| G5X 14-bit | B | 720 × 480 | 365,533 B | 2048.9 | +1.098 EV (Darkrooms +1.093) | 100, 113, 109 | 99.7, 112.1, 108.2 | 100,909 B |
+| G5X 14-bit | C | 540 × 360 | 257,173 B | 2048.9 | +1.098 EV | 101, 113, 109 | 99.5, 111.9, 108.0 | 62,045 B |
 | G15 (sliced) | — | `E-RAW` | 0 B (refused before any allocation) | — | — | — | — | none |
 
 Every JPEG opens in Pillow at the expected size, and its decoded mean matches the develop's own mean within 3 levels. The Darkrooms column is Darkrooms' `--no-grain --half` print scaled down with a box filter; it still includes halation, which the camera skips.

@@ -37,8 +37,8 @@ typedef enum {
 typedef enum {
     MF_ACT_NONE = 0,
     MF_ACT_LOAD_ROLL,           /* Write ROLL_nnn.TXT for st->roll_number (failure: mf_menu_show_error E-LOG) */
-    MF_ACT_START_DEV_S,         /* Only S exists in v0; never M or L */
-    MF_ACT_ABORT_DEV,
+    MF_ACT_START_DEV_S,         /* Only S exists in v0; never M or L. Never while dev_busy. */
+    MF_ACT_ABORT_DEV,           /* Ask the develop to stop; S7 stays ("Stopping...") until finish */
     MF_ACT_LIST_ROLLS,          /* S4 opened: fill rolls with mf_menu_set_rolls */
     MF_ACT_LIST_FRAMES,         /* S5 opened for rolls[roll_sel]: fill frames with mf_menu_set_frames */
     MF_ACT_ENTER_SIZE,          /* S6 opened: measure RAM/card/battery, call mf_menu_enter_size */
@@ -123,9 +123,12 @@ typedef struct {
     int battery_pct;            /* negative: unknown, not checked */
 
     /* Developing */
+    int dev_busy;               /* 1: a develop runs (from SET on S6 until mf_menu_finish_dev) */
+    int dev_stopping;           /* 1: stop asked on S8; S7 shows "Stopping..." with keys locked */
     int dev_step;               /* 1..4 */
     int dev_percent;            /* 0..100 monotonic non-decreasing */
     mf_err_t last_err;
+    mf_err_t err_new;           /* error found by the menu itself, not yet logged (mf_menu_take_error) */
     char out_name[32];          /* file name of the saved print, shown on S9 / S10 */
     int preview_ok;             /* 1: host can draw the print on S10, 0: file info page */
 } mf_menu_state_t;
@@ -168,10 +171,23 @@ mf_action_t mf_menu_key(mf_menu_state_t *st, mf_key_t key);
 /* Update numeric developing progress (Steps 1..4, 0..100% monotonic). */
 void mf_menu_set_progress(mf_menu_state_t *st, int step, int percent);
 
+/* Progress from the develop task while dev_busy: saving != 0 shows S7b (keys locked) whatever
+ * screen is open, because the card is being written; otherwise the progress is updated. */
+void mf_menu_dev_progress(mf_menu_state_t *st, int step, int percent, int saving);
+
+/* M-Film opened again while the menu state is kept (CHDK _run). task_running != 0: a develop
+ * still runs, so S7 (or S7b when saving) is shown again with its progress and 1 is returned;
+ * the host must NOT reset the state. 0: nothing runs, the host starts fresh. */
+int mf_menu_reopen(mf_menu_state_t *st, int task_running, int saving);
+
+/* An error the menu found itself (E-NOCR2 on S5, the S6 SET checks), once, for the host's log
+ * (ux-spec.md S11). MF_ERR_NONE when there is none. Errors the host shows are not repeated. */
+mf_err_t mf_menu_take_error(mf_menu_state_t *st);
+
 /* Enter saving state (Step 4 of 4, locks all keys until finish/error). */
 void mf_menu_enter_saving(mf_menu_state_t *st, int percent);
 
-/* Finish developing:
+/* Finish developing (clears dev_busy and dev_stopping):
  * - canceled != 0 -> returns cleanly to S5 (Frames), never S9 Done
  * - err == MF_ERR_NONE -> S9 Done with out_name, the frame shows "S" on S5
  * - err != MF_ERR_NONE -> S11 Error with error code */

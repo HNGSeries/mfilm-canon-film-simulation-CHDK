@@ -25,7 +25,7 @@ Let a PowerShot user pick a film on the camera, shoot and count frames, keep a r
   - Mode C is a fallback that gives `540 x 360` when memory is short.
   - Sizes **M** and **L** are shown as `IN DEV` and cannot be selected.
 - **Roll log.** v0 writes `ROLL_nnn.TXT` next to the photos in `DCIM`, in the format Darkrooms reads.
-  - An existing roll file is never overwritten (`O_CREAT | O_EXCL`).
+  - An existing roll file is never overwritten (stat() check; `O_EXCL` where available).
 - **The original RAW file is never modified.**
   - The `.CR2` is opened read-only.
   - The developed JPEG is written to a temporary 8.3 file (`MF_0101S.TMP`), then swapped in through `.OLD` so that a failed rename does not lose the previous file.
@@ -48,7 +48,7 @@ Memory thresholds (one formula, shared by the docs, `src/mfilm_config.h` and `sc
 | B (`720 x 480`) | >= 1,024 KB | >= 1,144 KB | >= 140 KB | >= 400 KB |
 | C (`540 x 360`) | >= 768 KB | >= 888 KB | >= 110 KB | >= 400 KB |
 
-Anything below Mode C is refused with `E-MEM`. Measured on a PC with real G7 X and G5 X `.CR2` files (5472 px active width, CR2 decoder included), a develop peaks at 365,525 B (357 KB) in Mode B and 257,165 B (251 KB) in Mode C. The built `MFILM.FLT` takes 50,988 B (about 50 KB) of RAM once loaded, inside the 120 KB the probe reserves for it.
+Anything below Mode C is refused with `E-MEM`. Measured on a PC with real G7 X and G5 X `.CR2` files (5472 px active width, CR2 decoder included), a develop peaks at 365,533 B (357 KB) in Mode B and 257,173 B (251 KB) in Mode C. The built `MFILM.FLT` takes 51,532 B (about 50 KB) of RAM once loaded, inside the 120 KB the probe reserves for it.
 
 Sliced `.CR2` files (for example from the G15) are rejected with `E-RAW` in v0.
 
@@ -74,7 +74,7 @@ Sliced `.CR2` files (for example from the G15) are rejected with `E-RAW` in v0.
 │   ├── mfilm_mem.h / .c              # Tracked allocator (RAM budget, zero-leak proof)
 │   ├── mfilm_raw.h                   # Bayer row source interface (CR2 reader or test source)
 │   ├── mfilm_tables.h                # Generated integer tables (Cineon place, log2/exp2, neutral print, camera colour)
-│   └── mfilm_roll.h / .c             # ROLL_nnn.TXT writer (stat() check + O_EXCL overwrite protection) and reader
+│   └── mfilm_roll.h / .c             # ROLL_nnn.TXT writer (stat() check; O_EXCL where available) and reader
 ├── tests/
 │   ├── test_mfilm_core.c             # C tests: screens vs wireframes, RAM, leaks, CR2 decoder (predictors 1..7), CFA colour, LUT, .OLD recovery, O_EXCL
 │   ├── mf_dev_cli.c                  # PC command line: develop a real CR2 with a LOOKnn.LUT in Mode B or C and print the numbers

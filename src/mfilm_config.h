@@ -65,6 +65,8 @@ typedef enum {
  * - Mode C (fallback 540x360):  300 KB working + 400 KB floor + 68 KB margin =  768 KB in-module
  *   (pre-load probe adds +120 KB for unloaded .flt ->  888 KB).
  * Mode A (single-pass ~2.3 MB) is deferred out of v0; v0 runs Mode B on both G7 X and G5 X. */
+#define MF_RAM_MODE_B_WORK      (534u * 1024u)      /* working RAM budget, Mode B */
+#define MF_RAM_MODE_C_WORK      (300u * 1024u)      /* working RAM budget, Mode C */
 #define MF_RAM_MODULE_BYTES     (120u * 1024u)
 #define MF_RAM_SYS_FLOOR        (400u * 1024u)
 #define MF_RAM_MODE_B_MIN       (1024u * 1024u)

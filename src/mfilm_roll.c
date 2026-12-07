@@ -134,13 +134,18 @@ static const char *skip_sp(const char *p) {
     return p;
 }
 
+/* A decimal number of 1..6 digits. More digits: the whole number is skipped and *out is -1
+ * ("1234567 X" is not frame 123456 named "7"). */
+#define MF_ROLL_MAX_DIGITS 6
+
 static const char *read_int(const char *p, int *out) {
-    int v = 0, any = 0;
-    while (*p >= '0' && *p <= '9' && v < 100000) {
-        v = v * 10 + (*p++ - '0');
-        any = 1;
+    int v = 0, digits = 0;
+    while (*p >= '0' && *p <= '9') {
+        if (digits < MF_ROLL_MAX_DIGITS) v = v * 10 + (*p - '0');
+        ++digits;
+        ++p;
     }
-    *out = any ? v : -1;
+    *out = (digits > 0 && digits <= MF_ROLL_MAX_DIGITS) ? v : -1;
     return p;
 }
 
@@ -167,6 +172,13 @@ mf_err_t mf_roll_read(const char *log_path, mf_roll_info_t *info, mf_roll_frame_
     char line[160];
     const char *v;
     while (fgets(line, (int)sizeof(line), f)) {
+        if (strlen(line) == sizeof(line) - 1 && line[sizeof(line) - 2] != '\n') {
+            /* Longer than any line M-Film writes: drop all of it up to its '\n', so its tail is
+             * never read as a line of its own (a fake frame). */
+            while (fgets(line, (int)sizeof(line), f) && !strchr(line, '\n')) {
+            }
+            continue;
+        }
         const char *p = skip_sp(line);
         if ((v = value_of(p, "roll")) != NULL) {
             read_int(v, &info->roll_number);

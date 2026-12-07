@@ -18,6 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / "tests" / "out"
+PSNR_MIN_DB = 30.0
 
 
 def find_darkrooms_app() -> Path:
@@ -67,6 +68,24 @@ class CCoreOutputs(unittest.TestCase):
 
     def test_mode_c_fallback_jpeg_is_valid_540x360(self):
         self._check_jpeg("MF_FALLBACK_S.JPG", (540, 360))
+
+    def test_jpeg_encoder_psnr_against_its_input(self):
+        """The integer JPEG encoder (IJG islow DCT, 16-bit YCbCr): the decoded MF_PSNR.JPG must stay
+        close to the RGB the encoder was given (MF_PSNR.RGB, written by test_mfilm_core). Wrong DCT
+        constants, quantisation or colour conversion drop the PSNR far below the bound."""
+        import math
+        from PIL import Image, ImageChops, ImageStat
+        jpg, raw = OUT_DIR / "MF_PSNR.JPG", OUT_DIR / "MF_PSNR.RGB"
+        self.assertTrue(jpg.is_file() and raw.is_file(), "run test_mfilm_core first")
+        ref = Image.frombytes("RGB", (720, 480), raw.read_bytes())
+        with Image.open(jpg) as im:
+            self.assertEqual(im.size, (720, 480))
+            dec = im.convert("RGB")
+        sum2 = ImageStat.Stat(ImageChops.difference(dec, ref)).sum2
+        mse = sum(sum2) / (3 * 720 * 480)
+        psnr = 99.0 if mse == 0 else 10 * math.log10(255 * 255 / mse)
+        print(f"  JPEG encoder PSNR vs its input: {psnr:.2f} dB (MSE {mse:.3f})")
+        self.assertGreater(psnr, PSNR_MIN_DB)
 
 
 REAL_RESULTS = OUT_DIR / "real" / "results.json"

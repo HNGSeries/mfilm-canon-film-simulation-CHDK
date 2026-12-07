@@ -36,16 +36,19 @@
 #define MF_PRINT_DIR    "A/MFILM/PRINTS"
 #define MF_LOG_PATH     "A/MFILM/MFILM.LOG"
 #define MF_DCIM         "A/DCIM"
-#define MF_MAX_DCIM     8
-#define DEV_TASK_PRIO   0x19
+#define DEV_TASK_PRIO   0x1A        /* as CHDK's own module tasks (dng.c, scrdump.c); 0x19 is SpyTask */
 #define DEV_TASK_STACK  0x2000
 
 static mf_menu_state_t g_st;
 static mf_frame_t g_fr;
 static int g_running;
 
-/* ---- Develop task (writes only these; the GUI task reads them) ---- */
-static volatile int w_busy, w_done, w_cancel, w_step, w_pct, w_saving;
+/* ---- Develop task ----
+ * w_busy: set by the GUI task when it starts the task, cleared when it has taken the result.
+ * w_task_live: set before CreateTask, cleared by the task itself as its very last step before
+ * ExitTask(); the module is never unloaded while it is set (_module_can_unload).
+ * The task writes w_done, w_step, w_pct, w_saving, w_res; the GUI task reads them. */
+static volatile int w_busy, w_task_live, w_done, w_cancel, w_step, w_pct, w_saving;
 static mf_dev_request_t w_req;
 static mf_dev_result_t w_res;
 static char w_cr2[64], w_out[64], w_lut[40];
@@ -69,29 +72,38 @@ static void now_text(char *buf, size_t cap) {
                 t->tm_hour, t->tm_min, t->tm_sec);
 }
 
-static char g_dcim[MF_MAX_DCIM][16];
-static int g_dcim_n;
+/* An image folder name in A/DCIM ("100CANON", "101_0705"): not ".", "..", at most 8.3 long */
+static int dcim_dir_ok(const char *name) {
+    return name[0] != '.' && strlen(name) <= 12;
+}
 
-/* Image folders in A/DCIM (roll logs and CR2 files live there, as Darkrooms reads them) */
-static void scan_dcim_dirs(void) {
-    g_dcim_n = 0;
+/* `file` in an image folder of A/DCIM (roll logs and CR2 files live there, as Darkrooms reads
+ * them). Every folder is checked, however many there are (G7 X / G5 X make one per day); when
+ * the name is in more than one, the newest folder wins (highest name: the folder number leads).
+ * Returns 1 with the path in buf, 0 when no folder has it. */
+static int dcim_find(const char *file, char *buf, size_t cap) {
+    char best[16], path[64];
+    best[0] = '\0';
     DIR *d = opendir(MF_DCIM);
-    if (!d) return;
+    if (!d) return 0;
     struct dirent *de;
-    while ((de = readdir(d)) != NULL && g_dcim_n < MF_MAX_DCIM) {
-        if (de->d_name[0] == '.' || strlen(de->d_name) > 12) continue;
-        strcpy(g_dcim[g_dcim_n++], de->d_name);
+    while ((de = readdir(d)) != NULL) {
+        if (!dcim_dir_ok(de->d_name)) continue;
+        if (best[0] && strcmp(de->d_name, best) <= 0) continue;
+        mf_snprintf(path, sizeof(path), MF_DCIM "/%s/%s", de->d_name, file);
+        if (path_exists(path)) mf_snprintf(best, sizeof(best), "%s", de->d_name);
     }
     closedir(d);
+    if (!best[0]) return 0;
+    mf_snprintf(buf, cap, MF_DCIM "/%s/%s", best, file);
+    return 1;
 }
 
 /* ROLL_nnn.TXT in whichever image folder holds it. Returns 0 when there is none. */
 static int roll_path(char *buf, size_t cap, int number) {
-    for (int i = 0; i < g_dcim_n; ++i) {
-        mf_snprintf(buf, cap, MF_DCIM "/%s/ROLL_%03d.TXT", g_dcim[i], number);
-        if (path_exists(buf)) return 1;
-    }
-    return 0;
+    char name[16];
+    mf_snprintf(name, sizeof(name), "ROLL_%03d.TXT", number);
+    return dcim_find(name, buf, cap);
 }
 
 /* A/MFILM/PRINTS/R012/MF_1201S.JPG (8.3 names) */
@@ -127,21 +139,26 @@ static int parse_roll_name(const char *name) {
     return n;
 }
 
-/* All rolls in every image folder, newest first. Returns the count. */
+/* All rolls in every image folder (no folder limit), newest first. Returns the count. */
 static int scan_rolls(mf_roll_item_t *out, int max, mf_roll_info_t *latest) {
     int count = 0;
     if (latest) memset(latest, 0, sizeof(*latest));
-    scan_dcim_dirs();
     char path[48];
-    for (int k = 0; k < g_dcim_n; ++k) {
-        mf_snprintf(path, sizeof(path), MF_DCIM "/%s", g_dcim[k]);
+    DIR *top = opendir(MF_DCIM);
+    if (!top) return 0;
+    struct dirent *te;
+    while ((te = readdir(top)) != NULL) {
+        if (!dcim_dir_ok(te->d_name)) continue;
+        char dir[16];
+        mf_snprintf(dir, sizeof(dir), "%s", te->d_name);
+        mf_snprintf(path, sizeof(path), MF_DCIM "/%s", dir);
         DIR *d = opendir(path);
         if (!d) continue;
         struct dirent *de;
         while ((de = readdir(d)) != NULL) {
             if (parse_roll_name(de->d_name) <= 0) continue;
             mf_roll_info_t info;
-            mf_snprintf(path, sizeof(path), MF_DCIM "/%s/%s", g_dcim[k], de->d_name);
+            mf_snprintf(path, sizeof(path), MF_DCIM "/%s/%s", dir, de->d_name);
             if (mf_roll_read(path, &info, NULL, NULL) != MF_ERR_NONE) continue;
             if (latest && info.roll_number > latest->roll_number) *latest = info;
             if (count >= max) continue;
@@ -156,15 +173,12 @@ static int scan_rolls(mf_roll_item_t *out, int max, mf_roll_info_t *latest) {
         }
         closedir(d);
     }
+    closedir(top);
     return count;
 }
 
 static int find_cr2(const char *file, char *path, size_t cap) {
-    for (int i = 0; i < g_dcim_n; ++i) {
-        mf_snprintf(path, cap, MF_DCIM "/%s/%s", g_dcim[i], file);
-        if (path_exists(path)) return 1;
-    }
-    return 0;
+    return dcim_find(file, path, cap);
 }
 
 typedef struct {
@@ -193,7 +207,6 @@ static void list_frames(void) {
     mf_roll_info_t info;
     g_scan.n = 0;
     g_scan.roll = r->number;
-    scan_dcim_dirs();
     if (roll_path(path, sizeof(path), r->number)) mf_roll_read(path, &info, on_frame, &g_scan);
     mf_menu_set_frames(&g_st, g_scan.items, g_scan.n);
 }
@@ -222,7 +235,6 @@ static void restore_roll(void) {
 static void load_roll(int old_open, int old_number, int old_shot, int old_exposures) {
     char path[48], dir[32], ts[24];
     now_text(ts, sizeof(ts));
-    scan_dcim_dirs();
     if (old_open && old_number > 0 && roll_path(path, sizeof(path), old_number)) {
         mf_roll_append_rewind(path, ts, old_shot, old_exposures);
     }
@@ -262,20 +274,29 @@ static int cb_cancel(void *ctx) { (void)ctx; return w_cancel; }
 
 static void dev_task(void) {
     mf_mem_tracker_t tr;
-    mf_mem_init(&tr, 0);
+    mf_mem_init(&tr, 0);                /* 0: mf_dev_s_run sets the budget of the mode it picks */
     w_res = mf_dev_s_run(&w_req, &tr);
     w_done = 1;
+    w_task_live = 0;                    /* last step: nothing of this task runs after this but ExitTask */
     ExitTask();
 }
 
 static void start_develop(void) {
+    /* One develop at a time: the menu locks SET while dev_busy; this is the second guard. A
+     * second task would overwrite w_req / w_cr2 / w_out under the first one. */
+    if (w_busy) return;                 /* the running task's result ends S7 (poll_develop) */
+    if (w_task_live) {                  /* the last task has given its result but not yet exited */
+        log_line("E-DEV", "busy", 0, 0);
+        mf_menu_finish_dev(&g_st, MF_ERR_DEV, 0, NULL);     /* S11 "Try again" */
+        return;
+    }
     const mf_roll_item_t *r = &g_st.rolls[g_st.roll_sel];
     const mf_frame_item_t *f = &g_st.frames[g_st.selected_frame];
     const mf_film_t *film = &MF_FILMS[(r->film >= 0 && r->film < MF_FILM_COUNT) ? r->film : 0];
     char dir[32];
 
-    scan_dcim_dirs();
     if (!find_cr2(f->file, w_cr2, sizeof(w_cr2))) {
+        log_line(mf_err_code(MF_ERR_NOCR2), f->file, r->number, f->number);
         mf_menu_finish_dev(&g_st, MF_ERR_NOCR2, 0, NULL);
         return;
     }
@@ -311,7 +332,9 @@ static void start_develop(void) {
     w_step = 1;
     w_pct = 0;
     w_busy = 1;
+    w_task_live = 1;
     if (CreateTask("MFilmDev", DEV_TASK_PRIO, DEV_TASK_STACK, (void *)dev_task) < 0) {
+        w_task_live = 0;
         w_busy = 0;
         log_line("E-DEV", "CreateTask", 0, 0);
         mf_menu_finish_dev(&g_st, MF_ERR_DEV, 0, NULL);
@@ -321,11 +344,7 @@ static void start_develop(void) {
 /* Called from the GUI task: hand the develop task's progress and result to the menu. */
 static void poll_develop(void) {
     if (!w_busy) return;
-    if (w_saving && g_st.screen != MF_SCR_SAVING && g_st.screen != MF_SCR_FRAMES) {
-        mf_menu_enter_saving(&g_st, w_pct);     /* S8 open at Step 4: saving wins, keys lock */
-    } else {
-        mf_menu_set_progress(&g_st, w_step, w_pct);
-    }
+    mf_menu_dev_progress(&g_st, w_step, w_pct, w_saving);   /* Step 4 shows S7b, keys locked */
     if (!w_done) return;
     w_busy = 0;
     if (w_res.err != MF_ERR_NONE) log_line(mf_err_code(w_res.err), w_cr2, (int)w_res.peak_ram_bytes, w_res.mode_used);
@@ -392,7 +411,15 @@ static void mf_redraw(int force) {
 static void handle_key(mf_key_t key) {
     int old_open = g_st.roll_open, old_number = g_st.roll_number;
     int old_shot = g_st.shot, old_exposures = g_st.exposures;
-    switch (mf_menu_key(&g_st, key)) {
+    mf_action_t act = mf_menu_key(&g_st, key);
+    /* Errors the menu found itself (E-NOCR2, E-MEM, E-CARD, E-BATT before a develop): MFILM.LOG */
+    mf_err_t err = mf_menu_take_error(&g_st);
+    if (err != MF_ERR_NONE) {
+        const char *file = g_st.frame_count > 0 ? g_st.frames[g_st.selected_frame].file : NULL;
+        log_line(mf_err_code(err), file, g_st.frame_count > 0 ? g_st.rolls[g_st.roll_sel].number : 0,
+                 g_st.frame_count > 0 ? g_st.frames[g_st.selected_frame].number : 0);
+    }
+    switch (act) {
         case MF_ACT_LOAD_ROLL:   load_roll(old_open, old_number, old_shot, old_exposures); break;
         case MF_ACT_LIST_ROLLS:  list_rolls(); break;
         case MF_ACT_LIST_FRAMES: list_frames(); break;
@@ -400,8 +427,10 @@ static void handle_key(mf_key_t key) {
         case MF_ACT_START_DEV_S: start_develop(); break;
         case MF_ACT_ABORT_DEV:   w_cancel = 1; break;
         case MF_ACT_CLOSE:
-            g_running = 0;
-            exit_alt();                         /* back to shooting */
+            /* Back to shooting. g_running is cleared by _module_exit_alt, which CHDK calls from
+             * exit_alt() after it has left this GUI mode, so the module is never unloaded while
+             * gui_set_mode still uses its handler. */
+            exit_alt();
             break;
         default: break;
     }
@@ -441,15 +470,20 @@ static gui_handler GUI_MODE_MFILM = {
 
 int _run(void) {
     g_running = 1;
-    mf_menu_init(&g_st);
-    restore_roll();
-    mf_menu_key(&g_st, MF_KEY_ALT);             /* S0 -> S1 Home, cursor on the first row */
+    /* Opened again while a develop still runs (the module stays loaded then): keep the state
+     * and show S7 / S7b with the progress so far. Never reset it under the running task. */
+    if (!mf_menu_reopen(&g_st, w_busy, w_saving)) {
+        mf_menu_init(&g_st);
+        restore_roll();
+        mf_menu_key(&g_st, MF_KEY_ALT);         /* S0 -> S1 Home, cursor on the first row */
+    }
     gui_set_mode(&GUI_MODE_MFILM);
     return 0;
 }
 
 int _module_can_unload(void) {
-    return g_running == 0 && w_busy == 0;       /* never unload under a running develop task */
+    /* Never unload under a running develop task, nor before its result was taken */
+    return g_running == 0 && w_busy == 0 && w_task_live == 0;
 }
 
 int _module_exit_alt(void) {

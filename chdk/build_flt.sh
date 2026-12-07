@@ -13,7 +13,7 @@
 #   4. link like modules/Makefile (-nostdlib, relocatable), convert with elf2flt (fails on any
 #      symbol CHDK does not export)
 #   5. symbol checks: every undefined symbol is exported by CHDK, no libgcc helper (__aeabi_*),
-#      no soft-float, no libm
+#      no soft-float (incl. int -> float conversions), no libm, no VFP instruction (objdump)
 set -euo pipefail
 
 : "${CHDK_SRC:?set CHDK_SRC to a CHDK 1.7.0 source tree}"
@@ -40,7 +40,7 @@ gcc -O2 -w -DBUILD_NUMBER="\"$CHDK_VER\"" "$CHDK_SRC/tools/makeexport.c" -o "$OU
 # ---- 3. compile ----
 CFLAGS="-fno-tree-loop-distribute-patterns -fno-inline -Os -fno-strict-aliasing -fno-schedule-insns2
  -march=armv7-r -mthumb -DTHUMB_FW -DOPT_ARCHITECTURE=GCC_EABI_THUMB2 -DCAM_DRAW_RGBA
- -mlong-calls -DCHDK_MODULE_CODE -fno-reorder-functions -std=gnu11
+ -mlong-calls -DCHDK_MODULE_CODE -fno-reorder-functions -std=gnu11 -mfloat-abi=soft -mgeneral-regs-only
  -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare -Werror=implicit-function-declaration
  -Wno-builtin-declaration-mismatch
  -nostdinc -I$CHDK_SRC/include -I$CHDK_SRC/include/std -I$CHDK_SRC/core -I$CHDK_SRC/modules -I$OUT/tools
@@ -67,12 +67,15 @@ awk 'NF == 2 {print $2}' "$OUT/tools/exportlist.inc" | sort -u > "$OUT/exported.
 NOT_EXPORTED=$(comm -23 "$OUT/undefined.txt" "$OUT/exported.txt" || true)
 # CHDK exports a few 32-bit libgcc helpers (modules/module_exportlist.inc) but no 64-bit division
 HELPERS=$(grep -E '^__aeabi_(u?ldivmod|l)|^__(div|mod|udiv|umod)di3$' "$OUT/undefined.txt" || true)
-FLOATS=$(grep -E '^__aeabi_[fd]|^__aeabi_[iu]?[fd]2|^(pow|exp|exp2|log|log2|log10|sqrt|cos|sin|tan|floor|ceil|fabs|round|lround)f?$' "$OUT/undefined.txt" || true)
+FLOATS=$(grep -E '^__aeabi_[fd]|^__aeabi_[iu]?[fd]2|^__aeabi_u?[il]2[fd]|^(pow|exp|exp2|log|log2|log10|sqrt|cos|sin|tan|floor|ceil|fabs|round|lround)f?$' "$OUT/undefined.txt" || true)
 echo "undefined symbols ($(wc -l < "$OUT/undefined.txt")): $(tr '\n' ' ' < "$OUT/undefined.txt")"
 [ -z "$NOT_EXPORTED" ] || { echo "FAIL: not exported by CHDK: $NOT_EXPORTED"; exit 1; }
 [ -z "$HELPERS" ] || { echo "FAIL: libgcc helpers: $HELPERS"; exit 1; }
 [ -z "$FLOATS" ] || { echo "FAIL: float / libm: $FLOATS"; exit 1; }
-echo "OK: every undefined symbol is in the CHDK export list; no __aeabi_* helper, no float, no libm"
+# No VFP / NEON instruction anywhere in the module (mnemonics starting with "v": vldr, vmov, vcvt...)
+VFP=$(arm-none-eabi-objdump -d "$OUT/mfilm.elf" | awk -F'\t' 'NF >= 3 && $3 ~ /^v[a-z]/ {split($3, m, " "); print m[1]}' | sort -u | tr '\n' ' ')
+[ -z "$VFP" ] || { echo "FAIL: VFP instructions: $VFP"; exit 1; }
+echo "OK: every undefined symbol is in the CHDK export list; no __aeabi_* helper, no float, no libm, no VFP instruction"
 
 # ---- sizes ----
 arm-none-eabi-size "$OUT/mfilm.elf" $OBJS

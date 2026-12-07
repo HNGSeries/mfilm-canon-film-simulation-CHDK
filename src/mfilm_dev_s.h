@@ -53,13 +53,30 @@ int mf_make_sibling_path(char *dst, size_t cap, const char *base_path, const cha
  * NULL path fills the neutral print fallback. Returns MF_ERR_NONE or MF_ERR_DEV. */
 mf_err_t mf_dev_load_lut(const char *lut_path, uint8_t *lut);
 
+/* Tetrahedral film table lookup: places pr, pg, pb on the 33-point grid in 1/256 steps
+ * (0 .. 32 * 256), result rounded to 8-bit RGB. */
+void mf_dev_lut_apply(const uint8_t *lut, int pr, int pg, int pb, uint8_t out[3]);
+
+/* The JPEG encoder's forward DCT on one 8 x 8 block in place (row-major, samples - 128 in), the
+ * IJG "islow" integer algorithm: the result is 8x the orthonormal DCT (d[8 * v + u]). */
+void mf_dev_fdct_islow(int32_t *d);
+
 /* Test seam: replace rename() used by Step 4 and by .OLD recovery (NULL restores rename()). */
 void mf_dev_set_rename_hook(int (*fn)(const char *from, const char *to));
+
+/* Test seam: each band of the print (8-bit RGB, rows y0 .. y0 + rows - 1) just before it is
+ * JPEG-encoded, to measure the encoder and the vignette. NULL (the default) turns it off. */
+typedef void (*mf_dev_band_fn)(void *ctx, const uint8_t *rgb, int width, int y0, int rows);
+void mf_dev_set_band_hook(mf_dev_band_fn fn, void *ctx);
 
 /* Run the S pipeline and write a real Baseline JPEG atomically.
  * Integer only (no float, no libm). Two passes over the RAW: 1) metering + black level,
  * 2) develop band by band. A stale .OLD with no .JPG (power loss during Step 4) is restored first.
- * Guarantees 100% of tracked memory is freed before returning on every path. */
+ * Guarantees 100% of tracked memory is freed before returning on every path.
+ * A tracker with budget_bytes == 0 gets the working budget of the mode picked
+ * (MF_RAM_MODE_B_WORK / MF_RAM_MODE_C_WORK); a CR2 that would need more ends with E-MEM.
+ * A scan that ends early (a marker inside the picture data) or clamps more than 0.1% of the
+ * decoded samples ends with E-RAW and no JPEG. */
 mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *tracker);
 
 #endif /* MFILM_DEV_S_H */

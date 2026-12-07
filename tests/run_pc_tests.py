@@ -7,10 +7,11 @@
    AddressSanitizer + UndefinedBehaviorSanitizer (leak check on, first error is fatal).
 3. No floating point: every src/*.c compiles with -mgeneral-regs-only (x86 GCC rejects any float/double),
    and, when arm-none-eabi-gcc is installed, as Cortex-R4 Thumb soft-float objects whose undefined
-   symbols must include no soft-float helper (__aeabi_f*, __aeabi_d*) and no libm function.
+   symbols must include no soft-float helper (__aeabi_f*, __aeabi_d*, __aeabi_[u]i2f / i2d ...) and
+   no libm function, and whose code has no VFP instruction (objdump).
 4. Optional CHDK module: with CHDK_SRC set to a CHDK 1.7.0 source tree, chdk/build_flt.sh builds the
    real MFILM.FLT into build/chdk and fails on any symbol CHDK does not export, any 64-bit division
-   helper, soft-float or libm. Without CHDK_SRC this step prints SKIP.
+   helper, soft-float, libm or VFP instruction. Without CHDK_SRC this step prints SKIP.
 5. Optional real CR2 files (CC0 samples, never committed): set MF_CR2_DIR to a folder with G7X.CR2,
    G5X.CR2 and G15.CR2, and MF_LUT_PATH to a LOOKnn.LUT. Each is developed in Mode B and Mode C by
    tests/mf_dev_cli.c; results go to tests/out/real/results.json for the Python checks. With
@@ -49,7 +50,9 @@ C_SOURCES = SRC + ["tests/test_mfilm_core.c"]
 CLI_SOURCES = ["src/mfilm_mem.c", "src/mfilm_cr2.c", "src/mfilm_dev_s.c", "tests/mf_dev_cli.c"]
 CFLAGS = "-Wall -Wextra -Werror -std=c99"
 ARM_FLAGS = "-mcpu=cortex-r4 -mthumb -mfloat-abi=soft -Os"
-FLOAT_OR_LIBM = re.compile(r"^(__aeabi_[fd]\w*|__aeabi_[iu]?[fd]2\w*|(pow|exp|exp2|log|log2|log10|sqrt|cos|sin|tan|floor|ceil|fabs|round|lround)f?)$")
+# Soft-float helpers: __aeabi_f*/d* (arithmetic, compares, f2d, f2iz...) and the int -> float
+# conversions __aeabi_i2f, ui2f, i2d, ui2d, l2f, ul2f, l2d, ul2d
+FLOAT_OR_LIBM = re.compile(r"^(__aeabi_[fd]\w*|__aeabi_[iu]?[fd]2\w*|__aeabi_u?[il]2[fd]\w*|(pow|exp|exp2|log|log2|log10|sqrt|cos|sin|tan|floor|ceil|fabs|round|lround)f?)$")
 FILMS_EV_Q16 = {"portra400": 19661}       # Darkrooms films.py: portra400 ev = 0.3
 
 
@@ -128,7 +131,12 @@ def check_no_float():
     print("undefined symbols:", " ".join(names))
     if bad:
         raise SystemExit(f"FAIL: floating point / libm symbols in the camera objects: {bad}")
-    print("OK: no soft-float helper and no libm symbol")
+    dis = sh(f"arm-none-eabi-objdump -d {' '.join(objs)}", capture=True).stdout
+    vfp = sorted({f[2].split()[0] for f in (ln.split("\t") for ln in dis.splitlines())
+                  if len(f) >= 3 and f[2][:1] == "v" and f[2][1:2].isalpha()})
+    if vfp:
+        raise SystemExit(f"FAIL: VFP instructions in the camera objects: {vfp}")
+    print("OK: no soft-float helper, no libm symbol, no VFP instruction")
     print(sh(f"arm-none-eabi-size {' '.join(objs)}", capture=True).stdout, end="")
 
 
