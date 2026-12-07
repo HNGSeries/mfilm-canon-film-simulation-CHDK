@@ -1,12 +1,27 @@
-"""Compile and run the mfilm-chdk C core test harness (including ASan/UBSan on GCC/WSL)
-and Python integration tests on PC, then clean build/ and tests/out/ by default.
+"""Compile and run the mfilm-chdk tests on a PC, then clean build/ and tests/out/ by default.
 
-Usage:
     python tests/run_pc_tests.py [--keep-artifacts]
+
+1. tools/gen_tables.py --check: src/mfilm_tables.h matches its generator.
+2. C core tests with GCC -Wall -Wextra -Werror -std=c99, linked WITHOUT -lm, then again under
+   AddressSanitizer + UndefinedBehaviorSanitizer (leak check on, first error is fatal).
+3. No floating point: every src/*.c compiles with -mgeneral-regs-only (x86 GCC rejects any float/double),
+   and, when arm-none-eabi-gcc is installed, as Cortex-R4 Thumb soft-float objects whose undefined
+   symbols must include no soft-float helper (__aeabi_f*, __aeabi_d*) and no libm function.
+4. Optional real CR2 files (CC0 samples, never committed): set MF_CR2_DIR to a folder with G7X.CR2,
+   G5X.CR2 and G15.CR2, and MF_LUT_PATH to a LOOKnn.LUT. Each is developed in Mode B and Mode C by
+   tests/mf_dev_cli.c; results go to tests/out/real/results.json for the Python checks. With
+   MF_DARKROOM_LAB (the Darkrooms lab/ folder with darkroom.py) set or found, the same files are also
+   developed by Darkrooms for a colour comparison. Without MF_CR2_DIR this step prints SKIP.
+5. Python integration tests (Pillow, Darkrooms rolls.py, CHDK Lua probe).
+
+On Windows the C steps run in WSL.
 """
 
 import argparse
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,21 +30,31 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 OUT = ROOT / "tests" / "out"
-VCVARS = Path(r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat")
+REAL = OUT / "real"
 DARKROOMS_VENV_PY = Path(r"D:\Claude\darkrooms\app\.venv\Scripts\python.exe")
+DARKROOM_LAB_CANDIDATES = [Path(r"D:\Claude\_ken\wt-darkrooms-compact\lab"), Path(r"D:\Claude\darkrooms\lab")]
 
-C_SOURCES = [
+SRC = [
     "src/mfilm_menu.c",
     "src/mfilm_roll.c",
+    "src/mfilm_mem.c",
+    "src/mfilm_cr2.c",
     "src/mfilm_dev_s.c",
-    "tests/test_mfilm_core.c",
 ]
+C_SOURCES = SRC + ["tests/test_mfilm_core.c"]
+CLI_SOURCES = ["src/mfilm_mem.c", "src/mfilm_cr2.c", "src/mfilm_dev_s.c", "tests/mf_dev_cli.c"]
+CFLAGS = "-Wall -Wextra -Werror -std=c99"
+ARM_FLAGS = "-mcpu=cortex-r4 -mthumb -mfloat-abi=soft -Os"
+FLOAT_OR_LIBM = re.compile(r"^(__aeabi_[fd]\w*|__aeabi_[iu]?[fd]2\w*|(pow|exp|exp2|log|log2|log10|sqrt|cos|sin|tan|floor|ceil|fabs|round|lround)f?)$")
+FILMS_EV_Q16 = {"portra400": 19661}       # Darkrooms films.py: portra400 ev = 0.3
 
 
 def run(cmd, **kw):
-    r = subprocess.run(cmd, cwd=ROOT, **kw)
+    kw.setdefault("cwd", ROOT)
+    r = subprocess.run(cmd, **kw)
     if r.returncode != 0:
         raise SystemExit(r.returncode)
+    return r
 
 
 def to_wsl_path(p: Path) -> str:
@@ -39,44 +64,134 @@ def to_wsl_path(p: Path) -> str:
     return s.replace(os.sep, "/")
 
 
+def use_wsl() -> bool:
+    return os.name == "nt" and shutil.which("wsl") is not None
+
+
+def sh(script: str, capture=False):
+    """Run a POSIX shell script at the repository root (WSL on Windows)."""
+    if use_wsl():
+        cmd = ["wsl", "-e", "bash", "-lc", f"cd '{to_wsl_path(ROOT)}' && {script}"]
+    else:
+        cmd = ["bash", "-lc", script]
+    return run(cmd, capture_output=capture, text=True if capture else None)
+
+
+def host_path(p: Path) -> str:
+    return to_wsl_path(p) if use_wsl() else str(p)
+
+
+def check_tables():
+    print("=== tools/gen_tables.py --check ===")
+    run([sys.executable, "tools/gen_tables.py", "--check"])
+
+
 def compile_and_run_c():
     BUILD.mkdir(parents=True, exist_ok=True)
     OUT.mkdir(parents=True, exist_ok=True)
+    srcs = " ".join(C_SOURCES)
+    if os.name == "nt" and not use_wsl():
+        raise SystemExit("WSL is required on Windows (GCC, sanitizers, arm-none-eabi-gcc).")
+    print(f"=== C core tests: gcc {CFLAGS} -O2, no -lm ===")
+    sh(f"gcc {CFLAGS} -O2 -Isrc {srcs} -o build/test_mfilm_core && ./build/test_mfilm_core")
+    print("=== C core tests under ASan + UBSan (leaks checked, first error fatal) ===")
+    sh(f"gcc {CFLAGS} -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer "
+       f"-Isrc {srcs} -o build/test_mfilm_core_san && "
+       f"ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 "
+       f"./build/test_mfilm_core_san")
 
-    if os.name == "nt" and shutil.which("wsl"):
-        wsl_root = to_wsl_path(ROOT)
-        srcs = " ".join(C_SOURCES)
-        print("=== Compiling & running C core test harness via WSL GCC (-Wall -Wextra -Werror -std=c99) ===")
-        cmd = (
-            f"cd '{wsl_root}' && "
-            f"gcc -Wall -Wextra -Werror -std=c99 -O2 -Isrc {srcs} -lm -o build/test_mfilm_core && "
-            f"./build/test_mfilm_core && "
-            f"echo '=== Running ASan + UBSan pass via WSL GCC ===' && "
-            f"gcc -Wall -Wextra -Werror -std=c99 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer "
-            f"-Isrc {srcs} -lm -o build/test_mfilm_core_san && "
-            f"./build/test_mfilm_core_san"
-        )
-        run(["wsl", "-e", "bash", "-lc", cmd])
+
+def check_no_float():
+    print("=== No floating point: gcc -mgeneral-regs-only on every src/*.c ===")
+    sh(" && ".join(f"gcc {CFLAGS} -O2 -mgeneral-regs-only -Isrc -c {s} -o build/nofloat.o" for s in SRC)
+       + " && echo 'OK: no float/double in src/'")
+
+    has_arm = sh("command -v arm-none-eabi-gcc >/dev/null && echo yes || echo no", capture=True).stdout.strip()
+    if has_arm != "yes":
+        print("SKIP: arm-none-eabi-gcc not installed (Cortex-R4 soft-float check)")
         return
+    print(f"=== ARM camera build check: arm-none-eabi-gcc {ARM_FLAGS} ===")
+    objs = []
+    cmds = ["mkdir -p build/arm"]
+    for s in SRC:
+        o = "build/arm/" + Path(s).stem + ".o"
+        objs.append(o)
+        cmds.append(f"arm-none-eabi-gcc {CFLAGS} {ARM_FLAGS} -Isrc -c {s} -o {o}")
+    sh(" && ".join(cmds))
+    undef = sh(f"arm-none-eabi-nm -u {' '.join(objs)}", capture=True).stdout
+    names = sorted({ln.split()[-1] for ln in undef.splitlines() if ln.strip().startswith("U ")})
+    bad = [n for n in names if FLOAT_OR_LIBM.match(n)]
+    print("undefined symbols:", " ".join(names))
+    if bad:
+        raise SystemExit(f"FAIL: floating point / libm symbols in the camera objects: {bad}")
+    print("OK: no soft-float helper and no libm symbol")
+    print(sh(f"arm-none-eabi-size {' '.join(objs)}", capture=True).stdout, end="")
 
-    exe = BUILD / ("test_mfilm_core.exe" if os.name == "nt" else "test_mfilm_core")
-    if shutil.which("gcc") or shutil.which("clang"):
-        cc = shutil.which("gcc") or shutil.which("clang")
-        print(f"=== Compiling & running C core test harness with {Path(cc).name} ===")
-        run([cc, "-Wall", "-Wextra", "-Werror", "-std=c99", "-O2", "-Isrc", *C_SOURCES, "-lm", "-o", str(exe)])
-    elif os.name == "nt" and VCVARS.is_file():
-        print("=== Compiling & running C core test harness with MSVC (cl /W4 /WX) ===")
-        srcs = " ".join(C_SOURCES)
-        cmd = (
-            f'call "{VCVARS}" >nul && '
-            f'cl /nologo /W4 /WX /D_CRT_SECURE_NO_WARNINGS /O2 /Isrc '
-            f'/Fe"{exe}" /Fo"{BUILD.as_posix()}/" {srcs}'
-        )
-        run(cmd, shell=True)
+
+def find_darkroom_lab():
+    env = os.environ.get("MF_DARKROOM_LAB")
+    cands = [Path(env)] if env else DARKROOM_LAB_CANDIDATES
+    for p in cands:
+        if (p / "darkroom.py").is_file():
+            return p
+    return None
+
+
+def real_cr2():
+    cr2_dir = os.environ.get("MF_CR2_DIR")
+    lut = os.environ.get("MF_LUT_PATH")
+    if not cr2_dir or not lut:
+        print("SKIP: real CR2 develop (set MF_CR2_DIR and MF_LUT_PATH to run it)")
+        return
+    cr2_dir, lut = Path(cr2_dir), Path(lut)
+    film = os.environ.get("MF_FILM", "portra400")
+    film_ev = FILMS_EV_Q16.get(film, 0)
+    REAL.mkdir(parents=True, exist_ok=True)
+    print("=== Real CR2 develop (tests/mf_dev_cli.c) ===")
+    sh(f"gcc {CFLAGS} -O2 -Isrc {' '.join(CLI_SOURCES)} -o build/mf_dev_cli")
+    results = []
+    for cam in ("G7X", "G5X", "G15"):
+        src = cr2_dir / f"{cam}.CR2"
+        if not src.is_file():
+            print(f"SKIP: {src} missing")
+            continue
+        for mode in ("B", "C"):
+            out = REAL / f"{cam}_{mode}.JPG"
+            cmd = (f"./build/mf_dev_cli '{host_path(src)}' '{host_path(out)}' --lut '{host_path(lut)}' "
+                   f"--mode {mode} --ev-q16 {film_ev}")
+            argv = ["wsl", "-e", "bash", "-lc", f"cd '{to_wsl_path(ROOT)}' && /usr/bin/time -v {cmd}"] if use_wsl() \
+                else ["bash", "-lc", f"/usr/bin/time -v {cmd}"]
+            r = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
+            kv = dict(ln.split("=", 1) for ln in r.stdout.splitlines() if "=" in ln)
+            rss = re.search(r"Maximum resident set size \(kbytes\): (\d+)", r.stderr)
+            secs = re.search(r"Elapsed \(wall clock\) time.*: ([\d:.]+)", r.stderr)
+            kv.update(camera=cam, mode_requested=mode, exit=r.returncode, jpg=str(out), lut=str(lut), film=film,
+                      process_max_rss_kb=int(rss.group(1)) if rss else None, wall=secs.group(1) if secs else None,
+                      jpg_bytes=out.stat().st_size if out.is_file() else 0)
+            print(f"{cam} mode {mode}: err={kv.get('err')} out={kv.get('out')} peak_ram={kv.get('peak_ram_bytes')} B "
+                  f"black_q4={kv.get('black_q4')} ev_q16={kv.get('ev_q16')} mean_rgb={kv.get('mean_rgb')} "
+                  f"jpg={kv['jpg_bytes']} B wall={kv['wall']}")
+            results.append(kv)
+            if cam == "G15":
+                break                       # rejected before any mode is chosen
+
+    lab = find_darkroom_lab()
+    py = str(DARKROOMS_VENV_PY) if DARKROOMS_VENV_PY.is_file() else sys.executable
+    tables = lut.parent
+    if lab and (tables / "TABLES.txt").is_file():
+        print("=== Darkrooms reference develop (no grain, half size) ===")
+        for cam in ("G7X", "G5X"):
+            src = cr2_dir / f"{cam}.CR2"
+            if src.is_file():
+                ref = REAL / f"{cam}_darkrooms.png"
+                run([py, "darkroom.py", str(src), "--film", film, "--tables", str(tables), "--no-grain", "--half",
+                     "--out", str(ref)], cwd=lab)
+                for kv in results:
+                    if kv["camera"] == cam:
+                        kv["darkrooms_ref"] = str(ref)
     else:
-        raise SystemExit("No C compiler found (expected WSL gcc, native gcc/clang, or MSVC Build Tools).")
-
-    run([str(exe)])
+        print("SKIP: Darkrooms reference develop (darkroom.py or TABLES.txt not found)")
+    (REAL / "results.json").write_text(json.dumps(results, indent=2), encoding="ascii")
 
 
 def cleanup():
@@ -91,8 +206,11 @@ def main():
     args = ap.parse_args()
 
     try:
+        check_tables()
         compile_and_run_c()
-        print("=== Running Python PC integration tests (JPEG + Darkrooms ROLL_001.TXT + CHDK Lua check) ===")
+        check_no_float()
+        real_cr2()
+        print("=== Python PC integration tests (JPEG + real CR2 + Darkrooms ROLL_001.TXT + CHDK Lua check) ===")
         py = str(DARKROOMS_VENV_PY) if DARKROOMS_VENV_PY.is_file() else sys.executable
         run([py, "-m", "unittest", "discover", "-s", "tests", "-p", "test_pc_integration.py", "-v"])
     finally:

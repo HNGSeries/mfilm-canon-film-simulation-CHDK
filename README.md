@@ -63,12 +63,19 @@ Sliced `.CR2` files (for example from the G15) are rejected with `E-RAW` in v0.
 ├── src/
 │   ├── mfilm_config.h                # Hardware constants, RAM budgets (Mode B/C), CFA, 7 color tokens, E-* error codes
 │   ├── mfilm_menu.h / .c             # v0 screen state machine (S0-S11), M/L locked as IN DEV, cancel returns to S5, button lock on S7b
-│   ├── mfilm_dev_s.h / .c            # Size S development prototype: band streaming, baseline JPEG, atomic 8.3 save (.TMP/.OLD)
-│   └── mfilm_roll.h / .c             # ROLL_nnn.TXT writer with low-level I/O and O_EXCL overwrite protection
+│   ├── mfilm_cr2.h / .c              # Canon CR2 header probe + streaming lossless JPEG decoder (C99, no LibRaw/libjpeg)
+│   ├── mfilm_dev_s.h / .c            # Size S develop: integer pipeline, film table, integer-DCT JPEG, atomic 8.3 save (.TMP/.OLD)
+│   ├── mfilm_mem.h / .c              # Tracked allocator (RAM budget, zero-leak proof)
+│   ├── mfilm_raw.h                   # Bayer row source interface (CR2 reader or test source)
+│   ├── mfilm_tables.h                # Generated integer tables (Cineon place, log2/exp2, neutral print, camera colour)
+│   └── mfilm_roll.h / .c             # ROLL_nnn.TXT writer: stat() check + O_EXCL overwrite protection
 ├── tests/
-│   ├── test_mfilm_core.c             # C test harness (RAM, 5472 px width, leaks, O_EXCL, safe overwrite, cancel, CFA, slices, S6 lock)
-│   ├── test_pc_integration.py        # JPEG check, Darkrooms rolls.py read-back, CHDK Lua check (no math.floor)
-│   └── run_pc_tests.py               # Builds with WSL GCC (plus an ASan/UBSan pass), native GCC/Clang or MSVC, runs the tests, cleans up
+│   ├── test_mfilm_core.c             # C tests: RAM, leaks, CR2 decoder (synthetic CR2, predictors 1..7), CFA colour, LUT, .OLD recovery, O_EXCL
+│   ├── mf_dev_cli.c                  # PC command line: develop a real CR2 with a LOOKnn.LUT in Mode B or C and print the numbers
+│   ├── test_pc_integration.py        # JPEG check, real CR2 check, Darkrooms rolls.py read-back, CHDK Lua check (no math.floor)
+│   └── run_pc_tests.py               # Table check, WSL GCC without -lm, ASan/UBSan, no-float + ARM soft-float checks, optional real CR2
+├── tools/
+│   └── gen_tables.py                 # Writes src/mfilm_tables.h (stdlib only); --check is part of the tests
 ├── .gitignore
 └── LICENSE                           # GNU General Public License, version 2 (GPLv2)
 ```
@@ -81,8 +88,10 @@ python tests/run_pc_tests.py
 
 - **Darkrooms location:** set `DARKROOMS_APP_DIR` to point at your Darkrooms app folder. If it is not set, the script looks in the default local location. If `rolls.py` cannot be found, the test **fails** and is not skipped silently.
 - **Cleanup:** the script deletes `build/` and `tests/out/` when it finishes. Pass `--keep-artifacts` to keep them for inspection.
+- **Real CR2 files (optional):** set `MF_CR2_DIR` to a folder holding `G7X.CR2`, `G5X.CR2` and `G15.CR2` (for example the CC0 samples from raw.pixls.us) and `MF_LUT_PATH` to a `LOOKnn.LUT`. Each file is developed in Mode B and Mode C, checked with Pillow, and compared with a Darkrooms develop when Darkrooms' `lab/darkroom.py` is found (`MF_DARKROOM_LAB`). Without these variables the step prints `SKIP`. Do not commit RAW files.
+- **No floating point:** the tests link without `-lm`, compile `src/` with `-mgeneral-regs-only`, and, when `arm-none-eabi-gcc` is installed, build Cortex-R4 soft-float objects and fail on any soft-float or `libm` symbol.
 
-These tests run only on a PC. They use simulated Bayer data and an identity LUT, not a real `.CR2` decoder or real film colors.
+These tests run only on a PC.
 
 ## Warning for testers running `scripts/mfilm_probe.lua` on a camera
 
@@ -98,7 +107,7 @@ None of the following has been tested on real hardware. See the full list in [do
 
 - Booting CHDK 1.7.0 and running `scripts/mfilm_probe.lua` to measure real free memory (`system`, `ARAM`, `EXMEM`) in Playback and Record mode.
 - File behavior on DryOS: `O_EXCL` / `O_APPEND` and renaming `.TMP` / `.OLD` 8.3 files on a real SD card.
-- A real `.CR2` lossless JPEG decoder, integer-only math, and the full 3D film LUT on the camera.
+- The `.CR2` decoder, integer pipeline and 3D film table running as a CHDK `.flt` module (they are checked on a PC with real CC0 `.CR2` files only).
 - The XIMR `360 x 240` display with the 32-color palette, button mapping (`ALT`, `MENU`, `SET`, dial), and task stack size.
 - Gate C:
   - Develop five S frames in a row with no hang or memory leak.

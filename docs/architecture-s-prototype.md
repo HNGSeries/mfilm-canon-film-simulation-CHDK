@@ -1,7 +1,7 @@
 # Architecture and Memory Budget: Size S Development Prototype (`mfilm-chdk` v0)
 
 - **Date:** 7 Dec 2026 · **Author:** Ken (Camera Engineer, MFilm)
-- **Status:** designed and budget-checked on a PC (C test harness + ASan/UBSan). **RAM has not been measured and nothing has run on a real PowerShot camera yet.**
+- **Status:** built and checked on a PC (C test harness + ASan/UBSan, real CC0 `.CR2` samples, ARM soft-float build check). **Camera RAM has not been measured and nothing has run on a real PowerShot camera yet.**
 - **Team references:** Mina's UX/UI spec (`ux-spec.md` v0.1) · Bugy's QA plan (`test-plan.md` v0.1)
 
 ---
@@ -30,31 +30,65 @@ In `mfilm-canon-film-simulation` (`fos_dev.c` on Magic Lantern), the size S deve
 
 v0 uses **Mode B (Streaming Band-Buffered)** as the main mode on both the G7 X and G5 X. It processes one **band** of **`BAND_H = 16` output rows** at a time (a multiple of 8, matching the Baseline JPEG MCU), feeds it to the JPEG encoder, writes it to SD immediately, and then reuses the same band buffers. *(Single-pass Mode A, ~2.3 MB, was removed from v0 to reduce complexity. If it is added later for the G5 X, it must require a real `max_block >= 2 MB`.)*
 
+The whole pipeline is **integer only**: no `float`, no `double`, no `libm` (checked by the test runner, see 3.4). Every constant that needs `log10`, `pow` or `exp` is computed once on a PC by `tools/gen_tables.py` into `src/mfilm_tables.h`.
+
 ```text
 [CR2 on SD (read-only)]
    │
-   ├─ Step 1: Reading RAW (0% → 25%)
-   │    Check the CR2 header + check cr2_sliced (return E-RAW for a sliced file) + delete stale .TMP
-   │    Open the 8.3 temporary file (e.g. MF_0101S.TMP)
+   ├─ Pre-flight: .OLD with no .JPG (power loss in an earlier Step 4) is renamed back to .JPG,
+   │    a stale .TMP is deleted, then 1) CR2 header probe (E-NOCR2 / E-RAW, sliced -> E-RAW)
+   │    2) RAM 3) card 4) battery
    │
-   ├─ Step 2: Developing (25% → 65%)  [loop per band, BAND_H = 16 rows, 30 bands for a height of 480]
-   │    Decode the RAW rows that fall in the band → box-filter demosaic by cfa (RGGB/GBRG) into band_sums
-   │    → subtract black, apply WB/gain → LUT → band_rgb (should_cancel checked on every band)
+   ├─ Step 1: Reading RAW (5% → 25%)  [pass 1 over the RAW]
+   │    Stream-decode the lossless JPEG row by row. Meter a virtual 720 x 480 print on every 4th
+   │    row and column (Darkrooms' scanner_ev: log-average luminance brought to 0.11, -2..+3.5 EV;
+   │    slide film: +1 EV), and measure the black level from the masked columns left of the picture.
    │
-   ├─ Step 3: Making JPEG (65% → 85%) [runs in the same loop, band by band]
-   │    Convert band_rgb to YCbCr → 8x8 DCT → Quantize → Huffman → out_buf (16 KB)
-   │    → final should_cancel check before Step 4 (on Stop: delete .TMP and return to S5)
+   ├─ Step 2: Developing (25% → 65%)  [pass 2, loop per band, BAND_H = 16 rows, 30 bands for 480]
+   │    Rewind the decoder. Each output pixel = box mean of the 2 x 2 Bayer blocks that fall in it
+   │    (cfa RGGB/GBRG/...) → subtract black → white balance → clip at 1.0 → camera matrix
+   │    → exposure (scanner + film EV) → vignette → Cineon place → 33^3 tetrahedral film table
+   │    (should_cancel checked during metering and on every band)
+   │
+   ├─ Step 3: Making JPEG (65% → 85%) [same loop, band by band]
+   │    RGB → YCbCr (16-bit fixed point) → integer 8x8 DCT (IJG islow) → quantize → Huffman
+   │    → out_buf (16 KB) → final should_cancel check before Step 4 (on Stop: delete .TMP, back to S5)
    │
    └─ Step 4: Saving (85% → 100%, all buttons locked)
         Write EOI, flush + close MF_0101S.TMP
         → if MF_0101S.JPG already exists: rename it to MF_0101S.OLD
-        → rename MF_0101S.TMP to MF_0101S.JPG (on failure, rename .OLD back)
+        → rename MF_0101S.TMP to MF_0101S.JPG (on failure, rename .OLD back; if that fails too,
+          the .OLD is restored at the start of the next develop)
         → delete MF_0101S.OLD
 ```
 
-### PC prototype limitations (before porting to a `.flt` module on a real camera)
-- **`cr2_slice` and Bayer pattern (`cfa`):** checks of real `.CR2` files show that **the G7 X and G5 X are unsliced (`cr2_slice = [0, 0, 5632]`)** with an **RGGB** Bayer pattern, so they can be streamed row by row directly. **The G15 is sliced (`[1, 2128, 2032]`)** with a **GBRG** Bayer pattern. The code therefore has `cfa` and `cr2_sliced` fields in `mf_raw_source_t`, and in v0 it returns **`E-RAW`** for sliced files until a slice decoder is added.
-- **LUT math and soft-float:** in the PC prototype, `apply_tone_lut()` reads only the diagonal of the LUT table (`33³`) to validate the memory layout (so colors do not yet fully match Darkrooms), and it still uses `powf` and a float DCT. Before compiling as a CHDK `.flt` module on DIGIC 6 (Cortex-R4, soft-float, and `libm` may not be linkable), these will be replaced with an integer 1D tone table + 3D tetrahedral LUT + integer DCT.
+### 3.1 CR2 stream decoder (`src/mfilm_cr2.c`, C99, no LibRaw, no libjpeg)
+- **Header probe (`mf_cr2_probe`, small reads, no heap):** TIFF IFD0 (Model, Orientation) → Exif IFD → Canon maker note: `SensorInfo` (`0x00E0`, active area) and `ColorData` (`0x4001`, as-shot white balance at index 71 for the 5120-value PowerShot block, 63 otherwise, used only if plausible, else the camera's daylight balance) → raw IFD #3: strip offset/length and `cr2_slice` (`0xC640`) → lossless JPEG markers `SOF3` (precision, size, components) and `SOS` (predictor, point transform). sRAW/mRAW and lossy JPEG are refused with `E-RAW`.
+- **Active area:** Canon's `SensorInfo` crop aligned to whole `2 x 2` Bayer blocks: `132,40 5472 x 3648` on the G7 X and G5 X. Bit depth comes from `SOF3` (12 or 14), white = `2^bits - 1`, CFA at the crop from the camera table.
+- **Black level:** mean of the masked columns `4 .. crop_l/2` over the picture rows (rows above the picture for the first estimate). Measured on the CC0 samples: **511.1** (G7 X, LibRaw 511) and **2048.9** (G5 X, LibRaw 2048-2049). Falls back to `2^(bits-3)` if the measurement is out of range (light leaking into the mask).
+- **Decoding:** a 32 KB file buffer, a bit reader that removes `FF 00` stuffing and stops at markers, Huffman tables with a 9-bit fast lookup and a canonical slow path, predictors 1..7 (ITU T.81; predictors 2..7 keep the previous JPEG row), `SSSS = 16` as `-32768`, and LibRaw's table rule (component `c` takes table `c` or the last one defined). JPEG rows are joined into sensor rows, so one JPEG row per sensor row (G7 X / G5 X: `2816 x 3710`, 2 components) and other layouts both work. Only the active rows are copied out; nothing larger than one sensor row is held.
+- **Sliced files** (PowerShot G15, `cr2_slice = [1, 2128, 2032]`) are read by the probe (`sliced = 1`) and refused with **`E-RAW`** before any allocation. A slice decoder is out of scope for v0.
+- **Colour per camera** (`MF_CAMERAS` in `src/mfilm_tables.h`): camera RGB → linear sRGB matrix and daylight balance in Q12, computed from the Adobe XYZ → camera matrices LibRaw carries, exactly as LibRaw's `cam_xyz_coeff()` does. An unknown model gets an identity matrix and a generic balance.
+
+### 3.2 Film table (`LOOKnn.LUT`)
+- The real M-Film table format: `"FOL1"` + `u32` look hash + `33³ × 3` bytes (red fastest), indexed by Cineon log code, 107,819 bytes in total. `mf_dev_load_lut()` reads it from the card into the 107,811-byte table buffer and refuses a wrong magic or size with `E-DEV`.
+- Lookup is the same integer tetrahedral interpolation as `fos_dev.c` `lut_apply()` and Darkrooms' `_through_table()`, at grid places in 1/256 of a step from `MF_CIN_PLACE` (Cineon `685 + 300 log10(x)` precomputed for linear light up to 16.0).
+- With no table path, a neutral print over Cineon code (`MF_PLAIN_PRINT`) is used.
+
+### 3.3 Integer exposure, tone and JPEG
+- Scanner metering uses `log2` / `exp2` tables in Q16 (`MF_LOG2_Q16`, `MF_EXP2_Q16`); all light values are Q12 (`4096 = 1.0`), cut at 16.0 like Darkrooms.
+- The JPEG encoder uses the IJG `jfdctint` "islow" integer DCT (13-bit constants) and 16-bit fixed-point YCbCr. Its work blocks live in `jpg_writer_t` on the tracked heap, not on the CHDK task stack.
+
+### 3.4 Checks that there is no floating point
+`tests/run_pc_tests.py` (1) links the tests **without `-lm`**, (2) compiles every `src/*.c` with `gcc -mgeneral-regs-only` (any `float`/`double` is a compile error), and (3) compiles every `src/*.c` with `arm-none-eabi-gcc -mcpu=cortex-r4 -mthumb -mfloat-abi=soft -Os` and fails if `nm -u` lists a soft-float helper (`__aeabi_f*`, `__aeabi_d*`) or a `libm` function. The only runtime helpers left are the 64-bit integer divisions `__aeabi_ldivmod` / `__aeabi_uldivmod` from `libgcc` (once per develop, for the metering mean).
+
+Camera object code size (`arm-none-eabi-size`, `-Os`, text): `mfilm_dev_s.o` **24,493 B** (of which ~17 KB are the generated tables), `mfilm_cr2.o` **4,549 B**, `mfilm_menu.o` 2,844 B, `mfilm_roll.o` 533 B, `mfilm_mem.o` 122 B.
+
+### 3.5 Not in v0 (documented differences from Darkrooms)
+- **Halation** (the glow round highlights), **grain** and **frame clip** are skipped.
+- **Orientation** is read but ignored: prints are landscape.
+- Darkrooms prints its half-size base (`2736 × 1824`) through the table and then scales; the camera bins to `720 × 480` first and prints that. On the CC0 samples with Portra 400 the mean colour agrees within about 1 level per channel and the mean absolute difference is 2.1 (G7 X) and 5.6 (G5 X) levels out of 255 (see section 8).
+- No lens correction: the G7 X wide-angle corners are as dark in the print as in the RAW.
 
 ---
 
@@ -65,25 +99,30 @@ CHDK `malloc` allocates in the order `ARAM → EXMEM → system`. The **400 KB**
 
 ### 4.2 Mode B RAM budget (`720 × 480`, `BAND_H = 16`, real sensor width `5472 px`)
 
-| Component / stage | Data structure and size | Bytes (B) | KB (KiB) |
+All numbers below are tracked allocations measured on the PC while developing the real CC0 `.CR2` samples (G7 X 12-bit and G5 X 14-bit give the same figures). Every buffer is allocated once per develop and freed on every path.
+
+| Component / stage | Data structure and size | Mode B bytes | Mode C bytes |
 |---|---|---:|---:|
-| 1. One RAW row (`raw_row`) | `5472 × uint16_t` (real width of G7 X / G5 X) | 10,944 | **10.7 KB** |
-| 2a. Demosaic band accumulator (`band_sums`) | `720 × 16 × 3 × uint32_t` | 138,240 | **135.0 KB** |
-| 2b. Per-channel pixel counters (`band_cnts`) | `720 × 16 × 3 × uint16_t` | 69,120 | **67.5 KB** |
-| 2c. Metering/halation grid (`glow_grid`) | `180 × 120 × float` | 86,400 | **84.4 KB** |
-| 3. Film color table (`LOOKnn.LUT`) | `33³ × 3 B` | 107,811 | **105.3 KB** |
-| 4a. Per-band RGB buffer (`band_rgb`) | `720 × 16 × 3 × uint8_t` | 34,560 | **33.8 KB** |
-| 4b. JPEG write buffer + `jpg_writer_t` (moved from the stack to the heap tracker) | `16,384 B` + `sizeof(jpg_writer_t)` (`1,912 B`) | 18,296 | **17.9 KB** |
-| **Total working RAM measured in the PC core at width 5472 (CR2 decoder not included)** | *(measured in `test_mfilm_core`: `465,371 B`)* | **465,371** | **454.5 KB** |
-| 5. CR2 Lossless JPEG stream decoder (added when porting to the camera) | `io_buf` 32 KB + Huffman/slice 12 KB + previous scanline 11 KB + overhead 12 KB | ~68,608 | **~67.0 KB** |
-| **Target working RAM on the real camera (Mode B)** | `PC core (454.5 KB) + CR2 decoder (~67 KB)` | **~533,979** | **~521.5 KB (budgeted as 534 KB)** |
+| 1a. CR2 decoder file buffer (`io`) | 32 KB | 32,768 | 32,768 |
+| 1b. CR2 decoder sensor row (`raw_row`) | `5632 × uint16_t` | 11,264 | 11,264 |
+| 1c. CR2 decoder state + 4 Huffman tables | `struct mf_cr2_reader` | 6,088 | 6,088 |
+| 2a. Active row (`row`) | `5472 × uint16_t` | 10,944 | 10,944 |
+| 2b. Band accumulator (`band_sums`), the largest block in Mode B | `out_w × BAND_H × 3 × uint32_t` | 138,240 | 51,840 |
+| 2c. Metering row, cell starts, vignette | `180 × 3 × uint32_t` + `721 × uint16_t` + `out_w × uint16_t` | 5,042 | 4,682 |
+| 3. Film table (`LOOKnn.LUT`), the largest block in Mode C | `33³ × 3 B` | 107,811 | 107,811 |
+| 4a. Band RGB (`band_rgb`) | `out_w × BAND_H × 3 × uint8_t` | 34,560 | 12,960 |
+| 4b. JPEG write buffer + `jpg_writer_t` (with its integer DCT blocks) | `16,384 B` + `2,424 B` | 18,808 | 18,808 |
+| **Measured peak working RAM (real CR2, decoder included)** | | **365,525 (357 KB)** | **257,165 (251 KB)** |
+| Budget | | 534 KB | 300 KB |
+
+The pixel counters (`band_cnts`, 67.5 KB) and the float halation grid (84.4 KB) of the earlier prototype are gone: counts follow from the block geometry, and halation is not in v0. The whole process (code, C library and buffers) peaked at a resident size of about 2.2 MB on the PC, which confirms that no full-frame buffer exists.
 
 ### 4.3 One RAM threshold formula for all three places (`docs` / `mfilm_config.h` / `mfilm_probe.lua`)
 
 | Mode (in v0) | Working RAM (incl. CR2 decoder) | System heap floor | Fragmentation margin | Threshold **inside the module** (`mfilm_config.h` / `mfilm_dev_s.c`) | Threshold **before loading the 120 KB `.flt` module** (`mfilm_probe.lua`) | Largest contiguous block (`max_block`) |
 |---|---:|---:|---:|---:|---:|---:|
-| **Mode B (`720 × 480`, `BAND_H=16`)** | 534 KB | 400 KB (`sys_free`) | 90 KB | **`≥ 1,024 KB`** | **`≥ 1,144 KB`** (`+120 KB`) | **≥ 140 KB** |
-| **Mode C fallback (`540 × 360`, `BAND_H=8`, halation off)** | 300 KB *(PC core at 5472: ~229 KB)* | 400 KB (`sys_free`) | 68 KB | **`≥ 768 KB`** | **`≥ 888 KB`** (`+120 KB`) | **≥ 110 KB** |
+| **Mode B (`720 × 480`, `BAND_H=16`)** | 534 KB *(measured: 357 KB)* | 400 KB (`sys_free`) | 90 KB | **`≥ 1,024 KB`** | **`≥ 1,144 KB`** (`+120 KB`) | **≥ 140 KB** |
+| **Mode C fallback (`540 × 360`, `BAND_H=8`, halation off)** | 300 KB *(measured: 251 KB)* | 400 KB (`sys_free`) | 68 KB | **`≥ 768 KB`** | **`≥ 888 KB`** (`+120 KB`) | **≥ 110 KB** |
 | Safe refusal (`E-MEM`) | 0 KB | `< 400 KB` or total not reached | — | `< 768 KB` | `< 888 KB` | `< 110 KB` |
 
 *(Note: single-pass Mode A for `720×480`, ~2.3 MB, has been removed from v0. If it is developed in a later build for the G5 X, it must require `max_block >= 2,048 KB` and `free_total >= 2,867 KB`.)*
@@ -103,8 +142,8 @@ CHDK `malloc` allocates in the order `ARAM → EXMEM → system`. The **400 KB**
 
 ## 6. File handling and data safety
 
-1. **`ROLL_nnn.TXT` (overwrite protection with `O_CREAT | O_EXCL`):** `src/mfilm_roll.c` always uses `O_EXCL`. If a log with the same roll number already exists, it returns `MF_ERR_LOG` (`E-LOG`) and leaves the old roll untouched. `scripts/mfilm_probe.lua` checks for the file first with `os.stat` / `io.open("rb")` and skips immediately if `ROLL_001.TXT` already exists.
-2. **8.3 atomic replace for size S JPEGs:** outputs are kept in a separate folder, `A/MFILM/PRINTS/R001/MF_0101S.JPG`, away from the `.CR2` files in `DCIM/100CANON`. Data is written to `MF_0101S.TMP` and swapped in through `MF_0101S.OLD`, so no broken file is left and the old image is not lost if `rename` fails.
+1. **`ROLL_nnn.TXT` (overwrite protection):** `src/mfilm_roll.c` first checks the path with `stat()` (DryOS may not honour `O_EXCL`), then opens with `O_CREAT | O_EXCL` where the platform has it. If a log with the same roll number already exists, it returns `MF_ERR_LOG` (`E-LOG`) and leaves the old roll untouched; a test simulates a platform without `O_EXCL`. `scripts/mfilm_probe.lua` checks for the file first with `os.stat` / `io.open("rb")` and skips immediately if `ROLL_001.TXT` already exists.
+2. **8.3 atomic replace for size S JPEGs:** outputs are kept in a separate folder, `A/MFILM/PRINTS/R001/MF_0101S.JPG`, away from the `.CR2` files in `DCIM/100CANON`. Data is written to `MF_0101S.TMP` and swapped in through `MF_0101S.OLD`, so no broken file is left and the old image is not lost if `rename` fails. If the power goes between the two renames, only `MF_0101S.OLD` is left; the next develop renames it back to `MF_0101S.JPG` before anything else. A test replaces `rename()` with one that fails to prove both paths.
 3. **Zero-leak policy:** every buffer, including `jpg_writer_t`, is allocated through `mf_mem_alloc` / `mf_mem_free` and fully released on every path (success, cancel, RAW read failure, OOM, file write failure).
 
 ---
@@ -114,6 +153,22 @@ CHDK `malloc` allocates in the order `ARAM → EXMEM → system`. The **400 KB**
 Everything in this repository has been tested on a PC only. **None of the following has been tested on a real camera yet:**
 1. **Real RAM values (`CAM-02`):** actual `free_size`, `free_block_max_size`, `ARAM`, `EXMEM` and `system` heap from `scripts/mfilm_probe.lua` in Playback and Record mode on the G7 X / G5 X.
 2. **I/O behavior on DryOS:** `io.open(..., "a")` in CHDK Lua, `O_APPEND` / `O_EXCL`, and `rename()` of 8.3 `.TMP` / `.OLD` files on a real SD card.
-3. **CR2 Lossless JPEG decoder and integer math on the camera:** replace the simulated Bayer data, `powf` and float DCT with a 12/14-bit CR2 decoder + 1D tone table + integer DCT + 3D tetrahedral LUT (and confirm the CHDK `.flt` does not need `libm`).
+3. **CR2 decoder and integer pipeline on the camera:** the decoder, integer pipeline and film table are done and checked on a PC with real CC0 `.CR2` files from raw.pixls.us (G7 X 12-bit, G5 X 14-bit, G15 sliced → `E-RAW`), but not yet run as a CHDK `.flt` module: speed on DIGIC 6 (two passes over the RAW), `fopen`/`fseek` behaviour on DryOS, and linking `libgcc`'s `__aeabi_ldivmod` in the module are still to be checked.
 4. **XIMR `360 × 240` display and buttons (`CAM-03`):** mapping the 7 color tokens into the 32-color palette (contrast ≥ 4.5:1), redraws no more often than every 0.5 seconds, screens `S2–S5` / `S10`, the `MENU` button not clashing with the CHDK menu, and the CHDK task stack size.
 5. **Gate C criteria (`CAM-04`–`CAM-07`):** develop 5 S frames in a row without hangs or RAM leaks, turn the camera off and on and keep shooting, original `.CR2` files unchanged, and the card imported into Darkrooms on the computer matching on every frame.
+
+---
+
+## 8. PC results on real CC0 CR2 files
+
+Samples from raw.pixls.us (CC0): `CANON_G7X_IMG_6738.CR2` (G7 X), `IMG_2240.CR2` (G5 X), `2016-04-28_IMG_1712.CR2` (G15). They are used only for testing and are not stored in the repository. Film table: `LOOK00.LUT` (Portra 400, film EV +0.3 as in Darkrooms `films.py`). Run with `MF_CR2_DIR` and `MF_LUT_PATH` set (see the README).
+
+| File | Mode | Output | Peak working RAM | Black | Exposure (scanner + film) | Mean RGB (camera) | Mean RGB (Darkrooms, same scale) | JPEG |
+|---|---|---|---:|---:|---:|---|---|---:|
+| G7X 12-bit | B | 720 × 480 | 365,525 B | 511.1 | +0.848 EV (Darkrooms +0.843) | 112, 114, 104 | 111.8, 113.6, 104.1 | 35,244 B |
+| G7X 12-bit | C | 540 × 360 | 257,165 B | 511.1 | +0.848 EV | 112, 114, 104 | 111.6, 113.4, 103.9 | 21,617 B |
+| G5X 14-bit | B | 720 × 480 | 365,525 B | 2048.9 | +1.098 EV (Darkrooms +1.093) | 100, 113, 109 | 99.7, 112.1, 108.2 | 100,909 B |
+| G5X 14-bit | C | 540 × 360 | 257,165 B | 2048.9 | +1.098 EV | 101, 113, 109 | 99.5, 111.9, 108.0 | 62,045 B |
+| G15 (sliced) | — | `E-RAW` | 0 B (refused before any allocation) | — | — | — | — | none |
+
+Every JPEG opens in Pillow at the expected size, and its decoded mean matches the develop's own mean within 3 levels. The Darkrooms column is Darkrooms' `--no-grain --half` print scaled down with a box filter; it still includes halation, which the camera skips.

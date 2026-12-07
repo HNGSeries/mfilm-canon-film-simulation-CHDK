@@ -1,42 +1,42 @@
 #include "mfilm_dev_s.h"
 
-#include <math.h>
+#include "mfilm_cr2.h"
+#include "mfilm_tables.h"
+
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
-/* -------------------------------------------------------------------------
- * Tracked Allocator (enforces budget & proves zero leaks)
- * ------------------------------------------------------------------------- */
+/* =========================================================================
+ * Size S develop: integer pipeline (no float, no libm)
+ *
+ *   pass 1  Step 1 "Reading RAW"   meter a 720 x 480 virtual print (every 4th row and column,
+ *                                  as Darkrooms' scanner_ev) and measure the black level
+ *   pass 2  Steps 2-3              2 x 2 Bayer blocks -> box mean per output pixel -> white balance
+ *                                  -> camera matrix -> exposure -> vignette -> Cineon place
+ *                                  -> tetrahedral 33^3 film table -> integer DCT JPEG, band by band
+ *   Step 4  Saving                 .JPG -> .OLD, .TMP -> .JPG, remove .OLD
+ * ========================================================================= */
 
-void mf_mem_init(mf_mem_tracker_t *tr, size_t budget_bytes) {
-    if (!tr) return;
-    memset(tr, 0, sizeof(*tr));
-    tr->budget_bytes = budget_bytes;
-}
+#define METER_W         720         /* Darkrooms' PRINT: the scanner meters this print */
+#define METER_H         480
+#define METER_STEP      4           /* small()[::4, ::4] */
+#define LOG2_KEY_Q16    (-208694)   /* log2(0.11): SCAN_KEY */
+#define SCAN_EV_MIN     (-2 * 65536)
+#define SCAN_EV_MAX     (229376)    /* 3.5 EV */
+#define SLIDE_EV_Q16    65536       /* slide film: nothing is measured, +1 EV */
+#define TOTAL_EV_MIN    (-8 * 65536)
+#define TOTAL_EV_MAX    (7 * 65536 - 1)
+#define LOG_FLOOR_Q16   7           /* 1e-4 in Q16 (log of black stays finite) */
+#define LUMA_R_Q16      13933       /* 0.2126 */
+#define LUMA_G_Q16      46871       /* 0.7152 */
+#define LUMA_B_Q16      4732        /* 0.0722 */
+#define VIGNETTE_Q12    2458        /* 0.06 * 4096 * 10 (one decimal kept) */
+#define LIGHT_MAX       65535       /* 16.0 in Q12: Darkrooms cuts light above 16 */
 
-void *mf_mem_alloc(mf_mem_tracker_t *tr, size_t bytes) {
-    if (bytes == 0) return NULL;
-    if (tr && tr->budget_bytes > 0 && (tr->live_bytes + bytes) > tr->budget_bytes) {
-        return NULL;
-    }
-    void *p = calloc(1, bytes);
-    if (!p) return NULL;
-    if (tr) {
-        tr->live_bytes += bytes;
-        if (tr->live_bytes > tr->peak_bytes) tr->peak_bytes = tr->live_bytes;
-        tr->alloc_count++;
-    }
-    return p;
-}
+static int (*g_rename)(const char *, const char *) = rename;
 
-void mf_mem_free(mf_mem_tracker_t *tr, void *ptr, size_t bytes) {
-    if (!ptr) return;
-    free(ptr);
-    if (tr) {
-        tr->live_bytes = (tr->live_bytes >= bytes) ? (tr->live_bytes - bytes) : 0;
-        tr->free_count++;
-    }
+void mf_dev_set_rename_hook(int (*fn)(const char *from, const char *to)) {
+    g_rename = fn ? fn : rename;
 }
 
 mf_dev_mode_t mf_dev_pick_mode(size_t free_ram_bytes, size_t max_block_bytes, size_t sys_free_bytes) {
@@ -95,9 +95,78 @@ static int file_exists_rb(const char *path) {
 }
 
 /* -------------------------------------------------------------------------
- * Minimal Streaming Baseline JPEG Encoder (4:4:4, Annex K standard tables)
- * Uses only a 16 KB output buffer; jpg_writer_t is allocated via tracker
- * instead of living on CHDK's limited task stack.
+ * Film table (LOOKnn.LUT)
+ * ------------------------------------------------------------------------- */
+
+mf_err_t mf_dev_load_lut(const char *lut_path, uint8_t *lut) {
+    if (!lut) return MF_ERR_DEV;
+    if (!lut_path || !lut_path[0]) {
+        /* Neutral print: each colour through the same plain curve over Cineon code */
+        size_t off = 0;
+        for (int b = 0; b < MF_LUT_GRID; ++b)
+            for (int g = 0; g < MF_LUT_GRID; ++g)
+                for (int r = 0; r < MF_LUT_GRID; ++r) {
+                    lut[off++] = MF_PLAIN_PRINT[r];
+                    lut[off++] = MF_PLAIN_PRINT[g];
+                    lut[off++] = MF_PLAIN_PRINT[b];
+                }
+        return MF_ERR_NONE;
+    }
+    FILE *f = fopen(lut_path, "rb");
+    if (!f) return MF_ERR_DEV;
+    uint8_t hdr[8];
+    int ok = fread(hdr, 1, sizeof(hdr), f) == sizeof(hdr) && memcmp(hdr, "FOL1", 4) == 0 &&
+             fread(lut, 1, MF_LUT_BYTES, f) == (size_t)MF_LUT_BYTES && fgetc(f) == EOF;
+    fclose(f);
+    return ok ? MF_ERR_NONE : MF_ERR_DEV;
+}
+
+/* Tetrahedral lookup at grid places in 1/256 (fos_dev.c lut_apply, Darkrooms _through_table) */
+static void lut_apply(const uint8_t *lut, int pr, int pg, int pb, uint8_t out[3]) {
+    int fr = pr & 255, fg = pg & 255, fb = pb & 255;
+    const uint8_t *p = lut + ((size_t)(((pb >> 8) * MF_LUT_GRID + (pg >> 8)) * MF_LUT_GRID + (pr >> 8))) * 3u;
+    const int R = 3, G = 3 * MF_LUT_GRID, B = 3 * MF_LUT_GRID * MF_LUT_GRID;
+    int o1, o2, w0, w1, w2, w3;
+    if (fr >= fg) {
+        if (fg >= fb)      { o1 = R; o2 = R + G; w0 = 256 - fr; w1 = fr - fg; w2 = fg - fb; w3 = fb; }
+        else if (fr >= fb) { o1 = R; o2 = R + B; w0 = 256 - fr; w1 = fr - fb; w2 = fb - fg; w3 = fg; }
+        else               { o1 = B; o2 = R + B; w0 = 256 - fb; w1 = fb - fr; w2 = fr - fg; w3 = fg; }
+    } else {
+        if (fb >= fg)      { o1 = B; o2 = G + B; w0 = 256 - fb; w1 = fb - fg; w2 = fg - fr; w3 = fr; }
+        else if (fb >= fr) { o1 = G; o2 = G + B; w0 = 256 - fg; w1 = fg - fb; w2 = fb - fr; w3 = fr; }
+        else               { o1 = G; o2 = R + G; w0 = 256 - fg; w1 = fg - fr; w2 = fr - fb; w3 = fb; }
+    }
+    const int o3 = R + G + B;
+    for (int c = 0; c < 3; ++c, ++p)
+        out[c] = (uint8_t)((w0 * p[0] + w1 * p[o1] + w2 * p[o2] + w3 * p[o3] + 128) >> 8);
+}
+
+/* -------------------------------------------------------------------------
+ * Fixed-point log2 / exp2 (tables from tools/gen_tables.py)
+ * ------------------------------------------------------------------------- */
+
+/* log2(x) in Q16 for x >= 1 */
+static int32_t ilog2_q16(uint32_t x) {
+    int n = 0;
+    while ((x >> n) > 1u) n++;
+    uint32_t y = (n >= 16) ? (x >> (n - 16)) : (x << (16 - n));     /* 65536 .. 131071 */
+    uint32_t idx = (y >> 8) & 255u, f = y & 255u;
+    uint32_t a = MF_LOG2_Q16[idx], b = MF_LOG2_Q16[idx + 1];
+    return (int32_t)(n * 65536) + (int32_t)(a + (((b - a) * f + 128u) >> 8));
+}
+
+/* 2^(ev) as a Q12 gain, ev in Q16 within [TOTAL_EV_MIN, TOTAL_EV_MAX] */
+static uint32_t exp2_gain_q12(int32_t ev) {
+    int32_t n = (ev >= 0) ? (ev / 65536) : -((-ev + 65535) / 65536);
+    uint32_t frac = (uint32_t)(ev - n * 65536);                         /* 0 .. 65535 */
+    uint32_t idx = frac >> 8, f = frac & 255u;
+    uint32_t a = MF_EXP2_Q16[idx], b = MF_EXP2_Q16[idx + 1];
+    uint32_t e = a + (((b - a) * f + 128u) >> 8);                        /* Q16, 1.0 .. 2.0 */
+    return (n >= 4) ? (e << (n - 4)) : (e >> (4 - n));
+}
+
+/* -------------------------------------------------------------------------
+ * Streaming Baseline JPEG encoder (4:4:4, integer DCT)
  * ------------------------------------------------------------------------- */
 
 #define JPG_BUF_SIZE 16384
@@ -179,8 +248,8 @@ typedef struct {
     int bitcnt;
     uint16_t dc_y_code[12], dc_c_code[12], ac_y_code[256], ac_c_code[256];
     uint8_t  dc_y_len[12],  dc_c_len[12],  ac_y_len[256],  ac_c_len[256];
-    float cos_tbl[8][8];
     int prev_dc[3];
+    int32_t blk[3][64];         /* Y, Cb, Cr work blocks (kept off the CHDK task stack) */
 } jpg_writer_t;
 
 static void build_huff(const uint8_t *bits, const uint8_t *vals, uint16_t *codes, uint8_t *lens) {
@@ -192,7 +261,7 @@ static void build_huff(const uint8_t *bits, const uint8_t *vals, uint16_t *codes
             codes[sym] = code++;
             lens[sym] = (uint8_t)len;
         }
-        code <<= 1;
+        code = (uint16_t)(code << 1);
     }
 }
 
@@ -252,12 +321,6 @@ static void jpg_start(jpg_writer_t *w, FILE *fp, uint8_t *io_buf, int width, int
     build_huff(DC_C_BITS, DC_C_VALS, w->dc_c_code, w->dc_c_len);
     build_huff(AC_Y_BITS, AC_Y_VALS, w->ac_y_code, w->ac_y_len);
     build_huff(AC_C_BITS, AC_C_VALS, w->ac_c_code, w->ac_c_len);
-    for (int u = 0; u < 8; ++u) {
-        float alpha = (u == 0) ? 0.35355339f : 0.5f;
-        for (int x = 0; x < 8; ++x) {
-            w->cos_tbl[u][x] = alpha * cosf((float)((2 * x + 1) * u) * 3.14159265f / 16.0f);
-        }
-    }
     /* SOI + APP0 JFIF */
     static const uint8_t app0[] = {
         0xFF,0xD8, 0xFF,0xE0, 0x00,0x10, 'J','F','I','F',0x00, 0x01,0x01, 0x00, 0x00,0x01, 0x00,0x01, 0x00,0x00
@@ -294,31 +357,94 @@ static int bit_size(int v) {
     return n;
 }
 
-static void jpg_encode_block(jpg_writer_t *w, const float blk[64], int comp) {
+/* Forward DCT: the IJG "islow" integer algorithm (jfdctint.c, Loeffler-Ligtenberg-Moschytz),
+ * 13-bit constants. The result is 8x the orthonormal JPEG DCT; quantization divides it out. */
+#define DCT_CONST_BITS  13
+#define DCT_PASS1_BITS  2
+#define FIX_0_298631336 2446
+#define FIX_0_390180644 3196
+#define FIX_0_541196100 4433
+#define FIX_0_765366865 6270
+#define FIX_0_899976223 7373
+#define FIX_1_175875602 9633
+#define FIX_1_501321110 12299
+#define FIX_1_847759065 15137
+#define FIX_1_961570560 16069
+#define FIX_2_053119869 16819
+#define FIX_2_562915447 20995
+#define FIX_3_072711026 25172
+#define DESCALE(x, n)   (((x) + ((int32_t)1 << ((n) - 1))) >> (n))
+
+static void fdct_islow(int32_t *d) {
+    int32_t tmp0, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7;
+    int32_t tmp10, tmp11, tmp12, tmp13, z1, z2, z3, z4, z5;
+
+    for (int r = 0; r < 8; ++r) {
+        int32_t *p = d + 8 * r;
+        tmp0 = p[0] + p[7]; tmp7 = p[0] - p[7];
+        tmp1 = p[1] + p[6]; tmp6 = p[1] - p[6];
+        tmp2 = p[2] + p[5]; tmp5 = p[2] - p[5];
+        tmp3 = p[3] + p[4]; tmp4 = p[3] - p[4];
+        tmp10 = tmp0 + tmp3; tmp13 = tmp0 - tmp3;
+        tmp11 = tmp1 + tmp2; tmp12 = tmp1 - tmp2;
+        p[0] = (tmp10 + tmp11) * (1 << DCT_PASS1_BITS);
+        p[4] = (tmp10 - tmp11) * (1 << DCT_PASS1_BITS);
+        z1 = (tmp12 + tmp13) * FIX_0_541196100;
+        p[2] = DESCALE(z1 + tmp13 * FIX_0_765366865, DCT_CONST_BITS - DCT_PASS1_BITS);
+        p[6] = DESCALE(z1 - tmp12 * FIX_1_847759065, DCT_CONST_BITS - DCT_PASS1_BITS);
+        z1 = tmp4 + tmp7; z2 = tmp5 + tmp6; z3 = tmp4 + tmp6; z4 = tmp5 + tmp7;
+        z5 = (z3 + z4) * FIX_1_175875602;
+        tmp4 *= FIX_0_298631336; tmp5 *= FIX_2_053119869;
+        tmp6 *= FIX_3_072711026; tmp7 *= FIX_1_501321110;
+        z1 *= -FIX_0_899976223; z2 *= -FIX_2_562915447;
+        z3 *= -FIX_1_961570560; z4 *= -FIX_0_390180644;
+        z3 += z5; z4 += z5;
+        p[7] = DESCALE(tmp4 + z1 + z3, DCT_CONST_BITS - DCT_PASS1_BITS);
+        p[5] = DESCALE(tmp5 + z2 + z4, DCT_CONST_BITS - DCT_PASS1_BITS);
+        p[3] = DESCALE(tmp6 + z2 + z3, DCT_CONST_BITS - DCT_PASS1_BITS);
+        p[1] = DESCALE(tmp7 + z1 + z4, DCT_CONST_BITS - DCT_PASS1_BITS);
+    }
+    for (int c = 0; c < 8; ++c) {
+        int32_t *p = d + c;
+        tmp0 = p[0] + p[56]; tmp7 = p[0] - p[56];
+        tmp1 = p[8] + p[48]; tmp6 = p[8] - p[48];
+        tmp2 = p[16] + p[40]; tmp5 = p[16] - p[40];
+        tmp3 = p[24] + p[32]; tmp4 = p[24] - p[32];
+        tmp10 = tmp0 + tmp3; tmp13 = tmp0 - tmp3;
+        tmp11 = tmp1 + tmp2; tmp12 = tmp1 - tmp2;
+        p[0]  = DESCALE(tmp10 + tmp11, DCT_PASS1_BITS);
+        p[32] = DESCALE(tmp10 - tmp11, DCT_PASS1_BITS);
+        z1 = (tmp12 + tmp13) * FIX_0_541196100;
+        p[16] = DESCALE(z1 + tmp13 * FIX_0_765366865, DCT_CONST_BITS + DCT_PASS1_BITS);
+        p[48] = DESCALE(z1 - tmp12 * FIX_1_847759065, DCT_CONST_BITS + DCT_PASS1_BITS);
+        z1 = tmp4 + tmp7; z2 = tmp5 + tmp6; z3 = tmp4 + tmp6; z4 = tmp5 + tmp7;
+        z5 = (z3 + z4) * FIX_1_175875602;
+        tmp4 *= FIX_0_298631336; tmp5 *= FIX_2_053119869;
+        tmp6 *= FIX_3_072711026; tmp7 *= FIX_1_501321110;
+        z1 *= -FIX_0_899976223; z2 *= -FIX_2_562915447;
+        z3 *= -FIX_1_961570560; z4 *= -FIX_0_390180644;
+        z3 += z5; z4 += z5;
+        p[56] = DESCALE(tmp4 + z1 + z3, DCT_CONST_BITS + DCT_PASS1_BITS);
+        p[40] = DESCALE(tmp5 + z2 + z4, DCT_CONST_BITS + DCT_PASS1_BITS);
+        p[24] = DESCALE(tmp6 + z2 + z3, DCT_CONST_BITS + DCT_PASS1_BITS);
+        p[8]  = DESCALE(tmp7 + z1 + z4, DCT_CONST_BITS + DCT_PASS1_BITS);
+    }
+}
+
+static void jpg_encode_block(jpg_writer_t *w, int32_t *blk, int comp) {
     const uint8_t *q = (comp == 0) ? STD_QUANT_Y : STD_QUANT_C;
     const uint16_t *dc_c = (comp == 0) ? w->dc_y_code : w->dc_c_code;
     const uint8_t  *dc_l = (comp == 0) ? w->dc_y_len  : w->dc_c_len;
     const uint16_t *ac_c = (comp == 0) ? w->ac_y_code : w->ac_c_code;
     const uint8_t  *ac_l = (comp == 0) ? w->ac_y_len  : w->ac_c_len;
 
-    /* Separable 2D DCT (8x8) */
-    float tmp[64];
-    for (int y = 0; y < 8; ++y) {
-        for (int u = 0; u < 8; ++u) {
-            float sum = 0.0f;
-            for (int x = 0; x < 8; ++x) sum += blk[y * 8 + x] * w->cos_tbl[u][x];
-            tmp[y * 8 + u] = sum;
-        }
-    }
+    fdct_islow(blk);
     int zz[64];
-    for (int v = 0; v < 8; ++v) {
-        for (int u = 0; u < 8; ++u) {
-            float sum = 0.0f;
-            for (int y = 0; y < 8; ++y) sum += tmp[y * 8 + u] * w->cos_tbl[v][y];
-            float qv = sum / (float)q[v * 8 + u];
-            int iv = (qv >= 0.0f) ? (int)(qv + 0.5f) : (int)(qv - 0.5f);
-            zz[ZIGZAG[v * 8 + u]] = iv;
-        }
+    for (int i = 0; i < 64; ++i) {
+        int32_t div = (int32_t)q[i] * 8;            /* the DCT is 8x scaled */
+        int32_t v = blk[i];
+        int32_t qv = (v >= 0) ? (v + div / 2) / div : -((-v + div / 2) / div);
+        zz[ZIGZAG[i]] = (int)qv;
     }
 
     int diff = zz[0] - w->prev_dc[comp];
@@ -355,7 +481,7 @@ static void jpg_encode_block(jpg_writer_t *w, const float blk[64], int comp) {
 }
 
 static void jpg_encode_band(jpg_writer_t *w, const uint8_t *rgb, int width, int band_rows) {
-    float by[64], bcb[64], bcr[64];
+    int32_t *by = w->blk[0], *bcb = w->blk[1], *bcr = w->blk[2];
     for (int my = 0; my < band_rows; my += 8) {
         for (int mx = 0; mx < width; mx += 8) {
             for (int y = 0; y < 8; ++y) {
@@ -363,10 +489,11 @@ static void jpg_encode_band(jpg_writer_t *w, const uint8_t *rgb, int width, int 
                 for (int x = 0; x < 8; ++x) {
                     int sx = (mx + x < width) ? (mx + x) : (width - 1);
                     const uint8_t *p = rgb + ((size_t)sy * (size_t)width + (size_t)sx) * 3u;
-                    float r = (float)p[0], g = (float)p[1], b = (float)p[2];
-                    by[y * 8 + x]  =  0.29900f * r + 0.58700f * g + 0.11400f * b - 128.0f;
-                    bcb[y * 8 + x] = -0.16874f * r - 0.33126f * g + 0.50000f * b;
-                    bcr[y * 8 + x] =  0.50000f * r - 0.41869f * g - 0.08131f * b;
+                    int32_t r = p[0], g = p[1], b = p[2];
+                    /* JFIF YCbCr in 16-bit fixed point (IJG jccolor.c), centred on 0 for the DCT */
+                    by[y * 8 + x]  = ((19595 * r + 38470 * g + 7471 * b + 32768) >> 16) - 128;
+                    bcb[y * 8 + x] = ((-11059 * r - 21709 * g + 32768 * b + (128 << 16) + 32767) >> 16) - 128;
+                    bcr[y * 8 + x] = ((32768 * r - 27439 * g - 5329 * b + (128 << 16) + 32767) >> 16) - 128;
                 }
             }
             jpg_encode_block(w, by, 0);
@@ -387,39 +514,115 @@ static int jpg_finish(jpg_writer_t *w) {
 }
 
 /* -------------------------------------------------------------------------
- * Band-Buffered S Developing Prototype
+ * Light: Bayer sums -> linear sRGB (Q12)
  * ------------------------------------------------------------------------- */
 
-static int bayer_channel(mf_cfa_t cfa, int y_odd, int x_odd) {
-    /* 0 = R, 1 = G, 2 = B */
-    static const uint8_t CFA_MAP[4][2][2] = {
-        { { 0, 1 }, { 1, 2 } }, /* MF_CFA_RGGB (G7 X, G5 X) */
-        { { 1, 2 }, { 0, 1 } }, /* MF_CFA_GBRG (G15) */
-        { { 1, 0 }, { 2, 1 } }, /* MF_CFA_GRBG */
-        { { 2, 1 }, { 1, 0 } }  /* MF_CFA_BGGR */
-    };
-    int idx = (cfa >= MF_CFA_RGGB && cfa <= MF_CFA_BGGR) ? (int)cfa : 0;
-    return CFA_MAP[idx][y_odd & 1][x_odd & 1];
+static const uint8_t CFA_LAYOUT[4][2][2] = {    /* 0 = R, 1 = G, 2 = B */
+    { { 0, 1 }, { 1, 2 } },     /* MF_CFA_RGGB (G7 X, G5 X) */
+    { { 1, 2 }, { 0, 1 } },     /* MF_CFA_GBRG (G15) */
+    { { 1, 0 }, { 2, 1 } },     /* MF_CFA_GRBG */
+    { { 2, 1 }, { 1, 0 } }      /* MF_CFA_BGGR */
+};
+
+typedef struct {
+    int black_q4;
+    uint32_t f_q16[3];          /* white balance / (white - black), per 1/16 raw unit, Q16 of Q12 */
+    int32_t m[3][3];            /* camera RGB -> linear sRGB, Q12 */
+} light_t;
+
+static void light_setup(light_t *L, const mf_raw_source_t *src, int black_q4) {
+    L->black_q4 = black_q4;
+    uint32_t span_q4 = (uint32_t)(src->white * 16 - black_q4);
+    if (span_q4 < 16u) span_q4 = 16u;
+    int wb_zero = !src->wb_q12[0] && !src->wb_q12[1] && !src->wb_q12[2];
+    for (int c = 0; c < 3; ++c) {
+        uint32_t mul = wb_zero ? 4096u : (uint32_t)src->wb_q12[c];
+        if (mul < 256u) mul = 256u;             /* 1/16 .. 8 */
+        if (mul > 32768u) mul = 32768u;
+        L->f_q16[c] = (mul << 16) / span_q4;     /* mul <= 2^15: fits 32 bits */
+    }
+    int mat_zero = 1;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            if (src->matrix_q12[i][j]) mat_zero = 0;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            L->m[i][j] = mat_zero ? (i == j ? 4096 : 0) : src->matrix_q12[i][j];
 }
 
-static uint8_t apply_tone_lut(float lin, const uint8_t *lut, int channel) {
-    /* Prototype note: samples LUT diagonal only; full 3D tetrahedral interpolation + 1D integer
-     * tone table (avoiding soft-float powf / libm) will replace this for the camera .flt build. */
-    if (lin < 0.0f) lin = 0.0f;
-    float s = powf(lin / (lin + 0.35f) * 1.35f, 1.0f / 2.2f);
-    if (s > 1.0f) s = 1.0f;
-    int idx = (int)(s * (float)(MF_LUT_GRID - 1) + 0.5f);
-    if (idx < 0) idx = 0;
-    if (idx >= MF_LUT_GRID) idx = MF_LUT_GRID - 1;
-    size_t off = ((size_t)idx * MF_LUT_GRID * MF_LUT_GRID + (size_t)idx * MF_LUT_GRID + (size_t)idx) * 3u + (size_t)channel;
-    return lut[off];
+/* Mean of the Bayer sums of nb 2 x 2 blocks -> white-balanced camera RGB clipped at 1.0 -> matrix
+ * -> linear sRGB in Q12, clamped to [0, 4096] (Darkrooms: LibRaw's output, clipped). */
+static void light_px(const light_t *L, const uint32_t sums[3], uint32_t nb, int32_t out[3]) {
+    int32_t cam[3];
+    for (int c = 0; c < 3; ++c) {
+        uint32_t cnt = (c == 1) ? 2u * nb : nb;
+        uint32_t s = sums[c];
+        uint32_t avg_q4 = (s / cnt) * 16u + ((s % cnt) * 16u + cnt / 2u) / cnt;
+        int32_t v = (int32_t)avg_q4 - L->black_q4;
+        if (v <= 0) { cam[c] = 0; continue; }
+        uint64_t lin = ((uint64_t)(uint32_t)v * L->f_q16[c]) >> 16;
+        cam[c] = lin > 4096u ? 4096 : (int32_t)lin;
+    }
+    for (int i = 0; i < 3; ++i) {
+        int32_t s = L->m[i][0] * cam[0] + L->m[i][1] * cam[1] + L->m[i][2] * cam[2];
+        int32_t v = s <= 0 ? 0 : (s + 2048) >> 12;
+        out[i] = v > 4096 ? 4096 : v;
+    }
+}
+
+/* 0.06 t^2 in Q12 for t = 2i / (n - 1) - 1 (Darkrooms step 6); n <= 720 keeps it in 32 bits */
+static uint32_t vignette_q12(int i, int n) {
+    uint32_t a = (uint32_t)(2 * i > n - 1 ? 2 * i - (n - 1) : (n - 1) - 2 * i);
+    uint32_t den = (uint32_t)(n - 1) * (uint32_t)(n - 1);
+    return (VIGNETTE_Q12 * a * a + 5u * den) / (10u * den);
+}
+
+/* First block (row or column) of each output cell: o -> ceil(o * nblocks / nout), o = 0..nout */
+static void cell_starts(uint16_t *start, int nout, int nblocks) {
+    for (int o = 0; o <= nout; ++o)
+        start[o] = (uint16_t)(((uint32_t)o * (uint32_t)nblocks + (uint32_t)nout - 1u) / (uint32_t)nout);
+}
+
+/* Add one RAW row's 2 x 2 block columns into the cell sums of one output row */
+static void add_row(uint32_t *acc, const uint16_t *row, const uint16_t *cs, int nout, int step,
+                    const uint8_t layout_row[2]) {
+    const int c0 = layout_row[0], c1 = layout_row[1];
+    for (int o = 0; o < nout; o += step) {
+        uint32_t s0 = 0, s1 = 0;
+        for (int bx = cs[o]; bx < cs[o + 1]; ++bx) {
+            s0 += row[2 * bx];
+            s1 += row[2 * bx + 1];
+        }
+        uint32_t *a = acc + (size_t)(o / step) * 3u;
+        a[c0] += s0;
+        a[c1] += s1;
+    }
+}
+
+/* -------------------------------------------------------------------------
+ * The develop
+ * ------------------------------------------------------------------------- */
+
+static int canceled(const mf_dev_request_t *req) {
+    return req->should_cancel && req->should_cancel(req->cb_ctx);
+}
+
+static void progress(const mf_dev_request_t *req, int step, int pct) {
+    if (req->on_progress) req->on_progress(req->cb_ctx, step, pct);
+}
+
+/* Power loss between ".JPG -> .OLD" and ".TMP -> .JPG" leaves only .OLD: put it back. */
+static void recover_old(const char *jpg_path, const char *old_path) {
+    if (!file_exists_rb(jpg_path) && file_exists_rb(old_path)) {
+        g_rename(old_path, jpg_path);
+    }
 }
 
 mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *tracker) {
     mf_dev_result_t res;
     memset(&res, 0, sizeof(res));
 
-    if (!req || !req->raw_src || !req->raw_src->read_row || !req->out_jpg_path) {
+    if (!req || !req->out_jpg_path || (req->raw_src && !req->raw_src->read_row)) {
         res.err = MF_ERR_DEV;
         return res;
     }
@@ -430,14 +633,39 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         return res;
     }
 
-    /* Pre-flight order matching Mina ux-spec.md §6: 1) CR2 -> 2) RAM -> 3) Card -> 4) Battery */
-    mf_err_t hdr_err = mf_validate_cr2_header(req->cr2_path);
-    if (hdr_err != MF_ERR_NONE) {
-        res.err = hdr_err;
+    char tmp_path[512];
+    char old_path[512];
+    if (!mf_make_sibling_path(tmp_path, sizeof(tmp_path), req->out_jpg_path, ".TMP") ||
+        !mf_make_sibling_path(old_path, sizeof(old_path), req->out_jpg_path, ".OLD")) {
+        res.err = MF_ERR_SAVE;
         return res;
     }
+    recover_old(req->out_jpg_path, old_path);
+    /* A stale .TMP from an earlier power loss is never a finished print */
+    remove(tmp_path);
+
+    /* Pre-flight order matching Mina ux-spec.md section 6: 1) CR2 -> 2) RAM -> 3) Card -> 4) Battery */
+    mf_cr2_info_t info;
+    mf_raw_source_t cr2_src;
     const mf_raw_source_t *src = req->raw_src;
-    if (src->cr2_sliced || src->width < 4 || src->height < 4 || src->white <= src->black) {
+    if (src) {
+        mf_err_t hdr_err = mf_validate_cr2_header(req->cr2_path);
+        if (hdr_err != MF_ERR_NONE) {
+            res.err = hdr_err;
+            return res;
+        }
+    } else {
+        mf_err_t perr = mf_cr2_probe(req->cr2_path, &info);
+        if (perr != MF_ERR_NONE) {
+            res.err = perr;
+            return res;
+        }
+        /* The source is bound after the reader is open; this one only carries the sizes */
+        mf_cr2_bind_source(&cr2_src, NULL, &info);
+        src = &cr2_src;
+    }
+    if (src->cr2_sliced || src->width < 2 * MF_S_FALLBACK_WIDTH || src->height < 2 * MF_S_FALLBACK_HEIGHT ||
+        src->bits < 8 || src->bits > 16 || src->white <= src->black || src->black < 0 || src->width > 2 * 65535) {
         res.err = MF_ERR_RAW;
         return res;
     }
@@ -460,70 +688,154 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
     int out_w = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? MF_S_FALLBACK_WIDTH : MF_S_WIDTH;
     int out_h = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? MF_S_FALLBACK_HEIGHT : MF_S_HEIGHT;
     int band_h = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? MF_S_FALLBACK_BAND_H : MF_S_BAND_H;
-    if (band_h <= 0 || (band_h % 8) != 0) {
-        res.err = MF_ERR_DEV;
+    const int bw = src->width / 2, bh = src->height / 2;       /* 2 x 2 Bayer blocks */
+    if (bw < out_w || bh < out_h) {
+        res.err = MF_ERR_RAW;
         return res;
     }
+    /* The scanner meters Darkrooms' 720 x 480 print whenever the RAW is big enough */
+    const int meter_w = (bw >= METER_W && bh >= METER_H) ? METER_W : out_w;
+    const int meter_h = (bw >= METER_W && bh >= METER_H) ? METER_H : out_h;
+    const int meter_cells = (meter_w + METER_STEP - 1) / METER_STEP;
     res.mode_used = mode;
     res.out_width = out_w;
     res.out_height = out_h;
 
-    char tmp_path[512];
-    char old_path[512];
-    if (!mf_make_sibling_path(tmp_path, sizeof(tmp_path), req->out_jpg_path, ".TMP") ||
-        !mf_make_sibling_path(old_path, sizeof(old_path), req->out_jpg_path, ".OLD")) {
-        res.err = MF_ERR_SAVE;
-        return res;
-    }
-    /* Clean up any stale .TMP left by an earlier power loss before starting */
-    remove(tmp_path);
-
-    /* Allocate band-streaming working buffers (all freed unconditionally at cleanup) */
+    /* Working buffers (all freed unconditionally at cleanup) */
+    int cs_n = (meter_w > out_w ? meter_w : out_w) + 1;
     size_t sz_row   = (size_t)src->width * sizeof(uint16_t);
     size_t sz_sums  = (size_t)out_w * (size_t)band_h * 3u * sizeof(uint32_t);
-    size_t sz_cnts  = (size_t)out_w * (size_t)band_h * 3u * sizeof(uint16_t);
+    size_t sz_meter = (size_t)meter_cells * 3u * sizeof(uint32_t);
+    size_t sz_cs    = (size_t)cs_n * sizeof(uint16_t);
+    size_t sz_vx    = (size_t)out_w * sizeof(uint16_t);
     size_t sz_lut   = (size_t)MF_LUT_BYTES;
     size_t sz_rgb   = (size_t)out_w * (size_t)band_h * 3u;
     size_t sz_jbuf  = (size_t)JPG_BUF_SIZE;
     size_t sz_jw    = sizeof(jpg_writer_t);
-    size_t sz_glow  = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? 0u : (180u * 120u * sizeof(float));
 
-    uint16_t     *raw_row   = (uint16_t     *)mf_mem_alloc(tracker, sz_row);
-    uint32_t     *band_sums = (uint32_t     *)mf_mem_alloc(tracker, sz_sums);
-    uint16_t     *band_cnts = (uint16_t     *)mf_mem_alloc(tracker, sz_cnts);
-    uint8_t      *lut       = (uint8_t      *)mf_mem_alloc(tracker, sz_lut);
-    uint8_t      *band_rgb  = (uint8_t      *)mf_mem_alloc(tracker, sz_rgb);
-    uint8_t      *jpg_buf   = (uint8_t      *)mf_mem_alloc(tracker, sz_jbuf);
-    jpg_writer_t *jw        = (jpg_writer_t *)mf_mem_alloc(tracker, sz_jw);
-    float        *glow_grid = sz_glow ? (float *)mf_mem_alloc(tracker, sz_glow) : NULL;
-
+    mf_cr2_reader_t *reader = NULL;
+    uint16_t     *raw_row   = NULL;
+    uint32_t     *band_sums = NULL;
+    uint32_t     *meter     = NULL;
+    uint16_t     *cs        = NULL;
+    uint16_t     *vx        = NULL;
+    uint8_t      *lut       = NULL;
+    uint8_t      *band_rgb  = NULL;
+    uint8_t      *jpg_buf   = NULL;
+    jpg_writer_t *jw        = NULL;
     int tmp_created = 0;
     FILE *fp = NULL;
 
-    if (!raw_row || !band_sums || !band_cnts || !lut || !band_rgb || !jpg_buf || !jw || (sz_glow && !glow_grid)) {
+    if (!req->raw_src) {
+        mf_err_t oerr = mf_cr2_reader_open(&reader, req->cr2_path, &info, tracker);
+        if (oerr != MF_ERR_NONE) {
+            res.err = oerr;
+            goto cleanup;
+        }
+        mf_cr2_bind_source(&cr2_src, reader, &info);
+    }
+
+    raw_row   = (uint16_t     *)mf_mem_alloc(tracker, sz_row);
+    band_sums = (uint32_t     *)mf_mem_alloc(tracker, sz_sums);
+    meter     = (uint32_t     *)mf_mem_alloc(tracker, sz_meter);
+    cs        = (uint16_t     *)mf_mem_alloc(tracker, sz_cs);
+    vx        = (uint16_t     *)mf_mem_alloc(tracker, sz_vx);
+    lut       = (uint8_t      *)mf_mem_alloc(tracker, sz_lut);
+    band_rgb  = (uint8_t      *)mf_mem_alloc(tracker, sz_rgb);
+    jpg_buf   = (uint8_t      *)mf_mem_alloc(tracker, sz_jbuf);
+    jw        = (jpg_writer_t *)mf_mem_alloc(tracker, sz_jw);
+    if (!raw_row || !band_sums || !meter || !cs || !vx || !lut || !band_rgb || !jpg_buf || !jw) {
         res.err = MF_ERR_MEM;
         goto cleanup;
     }
 
-    /* Populate identity 33^3 film LUT (placeholder until LOOKnn.LUT loader is wired on camera) */
-    for (int b = 0; b < MF_LUT_GRID; ++b) {
-        for (int g = 0; g < MF_LUT_GRID; ++g) {
-            for (int r = 0; r < MF_LUT_GRID; ++r) {
-                size_t off = ((size_t)b * MF_LUT_GRID * MF_LUT_GRID + (size_t)g * MF_LUT_GRID + (size_t)r) * 3u;
-                lut[off + 0] = (uint8_t)((r * 255 + (MF_LUT_GRID - 1) / 2) / (MF_LUT_GRID - 1));
-                lut[off + 1] = (uint8_t)((g * 255 + (MF_LUT_GRID - 1) / 2) / (MF_LUT_GRID - 1));
-                lut[off + 2] = (uint8_t)((b * 255 + (MF_LUT_GRID - 1) / 2) / (MF_LUT_GRID - 1));
-            }
-        }
-    }
-
-    /* Step 1: Reading RAW (0 -> 25%) */
-    if (req->on_progress) req->on_progress(req->cb_ctx, 1, 5);
-    if (req->should_cancel && req->should_cancel(req->cb_ctx)) {
-        res.canceled = 1;
-        res.err = MF_ERR_NONE;
+    if (mf_dev_load_lut(req->lut_path, lut) != MF_ERR_NONE) {
+        res.err = MF_ERR_DEV;
         goto cleanup;
     }
+    res.lut_loaded = (req->lut_path && req->lut_path[0]) ? 1 : 0;
+
+    const uint8_t (*layout)[2] = CFA_LAYOUT[((unsigned)src->cfa <= 3u) ? (int)src->cfa : 0];
+
+    /* ---- Step 1: Reading RAW (5 -> 25%): pass 1, metering + black level ---- */
+    progress(req, 1, 5);
+    if (canceled(req)) {
+        res.canceled = 1;
+        goto cleanup;
+    }
+    int32_t ev = SLIDE_EV_Q16;
+    {
+        light_t L;
+        int have_black = 0;
+        int64_t log_sum = 0;
+        int32_t log_n = 0;
+        cell_starts(cs, meter_w, bw);
+        uint16_t rs_lo, rs_hi;
+        for (int oy = 0; oy < meter_h; oy += METER_STEP) {
+            if (canceled(req)) {
+                res.canceled = 1;
+                goto cleanup;
+            }
+            rs_lo = (uint16_t)(((uint32_t)oy * (uint32_t)bh + (uint32_t)meter_h - 1u) / (uint32_t)meter_h);
+            rs_hi = (uint16_t)(((uint32_t)(oy + 1) * (uint32_t)bh + (uint32_t)meter_h - 1u) / (uint32_t)meter_h);
+            memset(meter, 0, sz_meter);
+            for (int by = rs_lo; by < rs_hi; ++by) {
+                for (int k = 0; k < 2; ++k) {
+                    if (!src->read_row(src->ctx, 2 * by + k, raw_row)) {
+                        res.err = MF_ERR_RAW;
+                        goto cleanup;
+                    }
+                    add_row(meter, raw_row, cs, meter_w, METER_STEP, layout[k]);
+                }
+                if (!have_black) {
+                    /* First estimate: rows above the picture, or the source's own default */
+                    light_setup(&L, src, src->black_q4 ? src->black_q4(src->ctx) : src->black * 16);
+                    have_black = 1;
+                }
+            }
+            if (!req->film_slide) {
+                for (int ox = 0, i = 0; ox < meter_w; ox += METER_STEP, ++i) {
+                    uint32_t nb = (uint32_t)(rs_hi - rs_lo) * (uint32_t)(cs[ox + 1] - cs[ox]);
+                    int32_t lin[3];
+                    light_px(&L, meter + (size_t)i * 3u, nb, lin);
+                    uint32_t l = (uint32_t)(LUMA_R_Q16 * lin[0] + LUMA_G_Q16 * lin[1] + LUMA_B_Q16 * lin[2]) >> 12;
+                    if (l > 65536u) l = 65536u;
+                    log_sum += ilog2_q16(l + LOG_FLOOR_Q16) - 16 * 65536;
+                    log_n++;
+                }
+            }
+            int pct1 = 5 + (20 * (oy + METER_STEP)) / meter_h;
+            progress(req, 1, pct1 > 25 ? 25 : pct1);
+        }
+        if (!req->film_slide && log_n > 0) {
+            int64_t mean = log_sum / log_n;
+            int64_t e = (int64_t)LOG2_KEY_Q16 - mean;
+            if (e < SCAN_EV_MIN) e = SCAN_EV_MIN;
+            if (e > SCAN_EV_MAX) e = SCAN_EV_MAX;
+            ev = (int32_t)e;
+        }
+    }
+    {
+        int64_t total = (int64_t)ev + req->film_ev_q16;
+        if (total < TOTAL_EV_MIN) total = TOTAL_EV_MIN;
+        if (total > TOTAL_EV_MAX) total = TOTAL_EV_MAX;
+        ev = (int32_t)total;
+    }
+    res.ev_q16 = ev;
+    const uint32_t k_q12 = exp2_gain_q12(ev);
+
+    /* Final black: the masked columns beside the whole picture */
+    light_t L;
+    res.black_q4 = src->black_q4 ? src->black_q4(src->ctx) : src->black * 16;
+    light_setup(&L, src, res.black_q4);
+    if (src->rewind && !src->rewind(src->ctx)) {
+        res.err = MF_ERR_RAW;
+        goto cleanup;
+    }
+
+    /* Vignette over columns: 0.06 x^2 in Q12, x from -1 to 1 */
+    for (int x = 0; x < out_w; ++x) vx[x] = (uint16_t)vignette_q12(x, out_w);
+    cell_starts(cs, out_w, bw);
 
     fp = fopen(tmp_path, "wb");
     if (!fp) {
@@ -531,61 +843,55 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         goto cleanup;
     }
     tmp_created = 1;
-
     jpg_start(jw, fp, jpg_buf, out_w, out_h);
-    if (req->on_progress) req->on_progress(req->cb_ctx, 1, 25);
+    progress(req, 1, 25);
 
-    /* Steps 2 & 3: Developing + Streaming JPEG band by band (25% -> 85%) */
-    float inv_span = 1.0f / (float)(src->white - src->black);
-    float wb_r = (src->wb_r > 0.1f) ? src->wb_r : 1.0f;
-    float wb_b = (src->wb_b > 0.1f) ? src->wb_b : 1.0f;
+    /* ---- Steps 2 & 3: Developing + Streaming JPEG band by band (25% -> 85%) ---- */
+    uint32_t mean_acc[3] = { 0, 0, 0 };
     int nbands = (out_h + band_h - 1) / band_h;
-
     for (int bi = 0; bi < nbands; ++bi) {
-        if (req->should_cancel && req->should_cancel(req->cb_ctx)) {
+        if (canceled(req)) {
             res.canceled = 1;
-            res.err = MF_ERR_NONE;
             goto cleanup;
         }
         int oy0 = bi * band_h;
         int cur_h = (oy0 + band_h <= out_h) ? band_h : (out_h - oy0);
         memset(band_sums, 0, sz_sums);
-        memset(band_cnts, 0, sz_cnts);
-
-        int sy0 = (int)((int64_t)oy0 * src->height / out_h);
-        int sy1 = (int)((int64_t)(oy0 + cur_h) * src->height / out_h);
-        if (sy1 > src->height) sy1 = src->height;
-
-        for (int sy = sy0; sy < sy1; ++sy) {
-            if (!src->read_row(src->ctx, sy, raw_row)) {
-                res.err = MF_ERR_RAW;
-                goto cleanup;
-            }
-            int oy = (int)((int64_t)sy * out_h / src->height) - oy0;
-            if (oy < 0) oy = 0;
-            if (oy >= cur_h) oy = cur_h - 1;
-            int row_odd = sy & 1;
-            for (int sx = 0; sx < src->width; ++sx) {
-                int ox = (int)((int64_t)sx * out_w / src->width);
-                if (ox >= out_w) ox = out_w - 1;
-                int ch = bayer_channel(src->cfa, row_odd, sx & 1);
-                int v = (int)raw_row[sx] - src->black;
-                if (v < 0) v = 0;
-                size_t idx = ((size_t)oy * (size_t)out_w + (size_t)ox) * 3u + (size_t)ch;
-                band_sums[idx] += (uint32_t)v;
-                band_cnts[idx]++;
-            }
-        }
 
         for (int y = 0; y < cur_h; ++y) {
+            int oy = oy0 + y;
+            int r0 = (int)(((uint32_t)oy * (uint32_t)bh + (uint32_t)out_h - 1u) / (uint32_t)out_h);
+            int r1 = (int)(((uint32_t)(oy + 1) * (uint32_t)bh + (uint32_t)out_h - 1u) / (uint32_t)out_h);
+            uint32_t *acc = band_sums + (size_t)y * (size_t)out_w * 3u;
+            for (int by = r0; by < r1; ++by) {
+                for (int k = 0; k < 2; ++k) {
+                    if (!src->read_row(src->ctx, 2 * by + k, raw_row)) {
+                        res.err = MF_ERR_RAW;
+                        goto cleanup;
+                    }
+                    add_row(acc, raw_row, cs, out_w, 1, layout[k]);
+                }
+            }
+            /* Row y of the print */
+            int32_t vy = (int32_t)vignette_q12(oy, out_h);
+            uint8_t *dst = band_rgb + (size_t)y * (size_t)out_w * 3u;
             for (int x = 0; x < out_w; ++x) {
-                size_t base = ((size_t)y * (size_t)out_w + (size_t)x) * 3u;
-                float r = band_cnts[base + 0] ? ((float)band_sums[base + 0] / (float)band_cnts[base + 0]) * inv_span * wb_r : 0.0f;
-                float g = band_cnts[base + 1] ? ((float)band_sums[base + 1] / (float)band_cnts[base + 1]) * inv_span        : 0.0f;
-                float b = band_cnts[base + 2] ? ((float)band_sums[base + 2] / (float)band_cnts[base + 2]) * inv_span * wb_b : 0.0f;
-                band_rgb[base + 0] = apply_tone_lut(r, lut, 0);
-                band_rgb[base + 1] = apply_tone_lut(g, lut, 1);
-                band_rgb[base + 2] = apply_tone_lut(b, lut, 2);
+                uint32_t nb = (uint32_t)(r1 - r0) * (uint32_t)(cs[x + 1] - cs[x]);
+                int32_t lin[3];
+                light_px(&L, acc + (size_t)x * 3u, nb, lin);
+                uint32_t vf = (uint32_t)(4096 - vy - (int32_t)vx[x]);
+                int place[3];
+                for (int c = 0; c < 3; ++c) {
+                    uint32_t l = ((uint32_t)lin[c] * k_q12) >> 12;              /* 5. exposure */
+                    if (l > LIGHT_MAX) l = LIGHT_MAX;                           /*    cut at 16 */
+                    l = (l * vf) >> 12;                                         /* 6. vignette */
+                    uint32_t idx = l < 4096u ? l : 4096u + ((l - 4096u) >> 4);
+                    place[c] = MF_CIN_PLACE[idx];                               /* 8. Cineon place */
+                }
+                lut_apply(lut, place[0], place[1], place[2], dst + (size_t)x * 3u);
+                mean_acc[0] += dst[x * 3 + 0];
+                mean_acc[1] += dst[x * 3 + 1];
+                mean_acc[2] += dst[x * 3 + 2];
             }
         }
 
@@ -594,22 +900,21 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
             res.err = MF_ERR_SAVE;
             goto cleanup;
         }
-
-        if (req->on_progress) {
-            int pct = 25 + ((bi + 1) * 60) / nbands;
-            int step = (pct < 65) ? 2 : 3;
-            req->on_progress(req->cb_ctx, step, pct);
-        }
+        int pct = 25 + ((bi + 1) * 60) / nbands;
+        progress(req, (pct < 65) ? 2 : 3, pct);
+    }
+    {
+        uint32_t npx = (uint32_t)out_w * (uint32_t)out_h;
+        for (int c = 0; c < 3; ++c) res.mean_rgb[c] = (int)((mean_acc[c] + npx / 2u) / npx);
     }
 
     /* Final cancel check BEFORE entering Step 4 Saving ("Nothing is saved" guarantee) */
-    if (req->should_cancel && req->should_cancel(req->cb_ctx)) {
+    if (canceled(req)) {
         res.canceled = 1;
-        res.err = MF_ERR_NONE;
         goto cleanup;
     }
 
-    /* Step 4: Saving (85% -> 100%, keys locked, safe .JPG -> .OLD, .TMP -> .JPG, remove .OLD) */
+    /* ---- Step 4: Saving (85% -> 100%, keys locked, .JPG -> .OLD, .TMP -> .JPG, remove .OLD) ---- */
     if (req->on_enter_saving) req->on_enter_saving(req->cb_ctx, 90);
     int ok_finish = jpg_finish(jw);
     int ok_close = (fclose(fp) == 0);
@@ -622,17 +927,18 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
     int had_old = 0;
     if (file_exists_rb(req->out_jpg_path)) {
         remove(old_path);
-        if (rename(req->out_jpg_path, old_path) != 0) {
+        if (g_rename(req->out_jpg_path, old_path) != 0) {
             res.err = MF_ERR_SAVE;
             goto cleanup;
         }
         had_old = 1;
     }
 
-    if (rename(tmp_path, req->out_jpg_path) != 0) {
+    if (g_rename(tmp_path, req->out_jpg_path) != 0) {
         if (had_old) {
-            /* Restore previous JPEG so neither old nor new is lost */
-            rename(old_path, req->out_jpg_path);
+            /* Restore the previous JPEG so neither old nor new is lost; if this fails too, the .OLD
+             * stays and recover_old() puts it back at the start of the next develop. */
+            g_rename(old_path, req->out_jpg_path);
         }
         res.err = MF_ERR_SAVE;
         goto cleanup;
@@ -642,20 +948,23 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         remove(old_path);
     }
 
-    if (req->on_progress) req->on_progress(req->cb_ctx, 4, 100);
+    progress(req, 4, 100);
     res.err = MF_ERR_NONE;
 
 cleanup:
+    if (res.canceled) res.err = MF_ERR_NONE;
     if (fp) fclose(fp);
     if (tmp_created) remove(tmp_path);
-    mf_mem_free(tracker, glow_grid, sz_glow);
     mf_mem_free(tracker, jw, sz_jw);
     mf_mem_free(tracker, jpg_buf, sz_jbuf);
     mf_mem_free(tracker, band_rgb, sz_rgb);
     mf_mem_free(tracker, lut, sz_lut);
-    mf_mem_free(tracker, band_cnts, sz_cnts);
+    mf_mem_free(tracker, vx, sz_vx);
+    mf_mem_free(tracker, cs, sz_cs);
+    mf_mem_free(tracker, meter, sz_meter);
     mf_mem_free(tracker, band_sums, sz_sums);
     mf_mem_free(tracker, raw_row, sz_row);
+    mf_cr2_reader_close(reader, tracker);
     res.peak_ram_bytes = tracker ? tracker->peak_bytes : 0;
     return res;
 }

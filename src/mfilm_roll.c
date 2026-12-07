@@ -11,14 +11,26 @@
 #define MF_WRITE(fd, b, n) _write((fd), (b), (unsigned int)(n))
 #define MF_CLOSE(fd) _close(fd)
 #define MF_CREAT_MODE (_S_IREAD | _S_IWRITE)
+#define MF_STAT_T struct _stat
+#define MF_STAT(p, st) _stat((p), (st))
 #else
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #define MF_OPEN(p, f, m) open((p), (f), (m))
 #define MF_WRITE(fd, b, n) write((fd), (b), (n))
 #define MF_CLOSE(fd) close(fd)
 #define MF_CREAT_MODE 0644
+#define MF_STAT_T struct stat
+#define MF_STAT(p, st) stat((p), (st))
 #endif
+
+/* DryOS file systems may ignore O_EXCL; the header writer then relies on its stat() check alone. */
+static int g_excl_supported = 1;
+
+void mf_roll_set_excl_supported(int supported) {
+    g_excl_supported = supported ? 1 : 0;
+}
 
 static mf_err_t write_all(const char *path, int flags, const char *buf, size_t len) {
     if (!path || !buf) {
@@ -58,8 +70,14 @@ mf_err_t mf_roll_write_header(const char *log_path, const mf_roll_header_t *hdr)
     if (n <= 0 || (size_t)n >= sizeof(buf)) {
         return MF_ERR_LOG;
     }
-    /* O_EXCL prevents overwriting an existing real roll log on the card */
-    return write_all(log_path, O_WRONLY | O_CREAT | O_EXCL, buf, (size_t)n);
+    /* Never overwrite an existing real roll log on the card: stat() first (DryOS may not honour
+     * O_EXCL), then O_EXCL where the platform has it, for a file created in between. */
+    MF_STAT_T st;
+    if (MF_STAT(log_path, &st) == 0) {
+        return MF_ERR_LOG;
+    }
+    int flags = O_WRONLY | O_CREAT | (g_excl_supported ? O_EXCL : 0);
+    return write_all(log_path, flags, buf, (size_t)n);
 }
 
 mf_err_t mf_roll_append_frame(const char *log_path, int frame_no, const char *filename,
