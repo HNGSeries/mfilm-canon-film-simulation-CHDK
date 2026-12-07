@@ -1,0 +1,39 @@
+# Build outputs (PC test harness & future CHDK .flt builds)
+build/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.o
+*.a
+*.flt
+*.bin
+
+# Python & test artifacts
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/out/
+*.tmp
+*.TMP
+
+# Never commit RAW camera files or large binary dumps
+*.CR2
+*.cr2
+*.CR3
+*.cr3
+*.DNG
+*.dng
+*.RAW
+*.raw
+*.LUT
+*.lut
+*.JPG
+*.jpg
+*.LOG
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
