@@ -1,119 +1,119 @@
-# สถาปัตยกรรมและงบประมาณหน่วยความจำ — ตัวต้นแบบล้างขนาด S (`mfilm-chdk` v0)
+# Architecture and Memory Budget: Size S Development Prototype (`mfilm-chdk` v0)
 
-- **วันที่:** 7 ธ.ค. 2569 · **ผู้เขียน:** Ken (Camera Engineer — MFilm)
-- **สถานะ:** ออกแบบและตรวจงบประมาณบน PC (ผ่าน C test harness + ASan/UBSan) — **ยังไม่ได้วัด RAM หรือรันบนกล้อง PowerShot จริง**
-- **อ้างอิงร่วมกับทีม:** สเปก UX/UI ของ Mina (`ux-spec.md` v0.1) · แผน QA ของ Bugy (`test-plan.md` v0.1)
-
----
-
-## 1. เป้าหมายและข้อบังคับของรุ่นทดสอบแรก (v0)
-
-1. **แยกขาดจาก EOS / Magic Lantern:** โค้ดและ repo นี้สร้างสำหรับ CHDK บน Canon PowerShot โดยไม่ผูกกับ header หรือ memory allocator ของ Magic Lantern
-2. **เน้นเสถียร ไม่มีอนิเมชั่น:** หน้าจอเปลี่ยนทันทีในครั้งเดียว ใช้กริดข้อความ `45 × 15` (ฟอนต์ `8 × 16` พิกเซลบนจอ CHDK XIMR `360 × 240`), จานสี 7 token จากจาน 32 สี, แสดงตัวเลขความคืบหน้า (`Step x of 4` และ `%`) เฉพาะหน้ารอล้าง (`S7`) และหน้ากำลังบันทึก (`S7b`)
-3. **ล้างบนกล้องได้เฉพาะขนาด S เท่านั้น:** หน้า `S6` แสดงความละเอียดตามโหมด RAM จริง (`720 × 480` ใน Mode B หรือ `540 × 360` ใน Mode C fallback) ส่วน `M` และ `L` แสดงป้าย `IN DEV` (กำลังพัฒนา) เคอร์เซอร์ข้ามและกด `SET` เลือกไม่ได้
-4. **ไม่แตะไฟล์ RAW ต้นฉบับและไม่ทิ้งไฟล์เสีย:** เปิด `.CR2` แบบ read-only เท่านั้น ลบ `.TMP` ค้างก่อนเริ่ม เขียนลงไฟล์ชั่วคราวแบบชื่อ 8.3 (`MF_0101S.TMP`) แล้วสลับทับแบบปลอดภัย (`MF_0101S.JPG → .OLD`, `.TMP → .JPG`, ลบ `.OLD`; หากล้มเหลวคืน `.OLD` กลับ) พร้อมล็อกทุกปุ่มระหว่างขั้นบันทึก (`Step 4 of 4`)
-5. **ลำดับตรวจ Pre-flight ตรงตาม `ux-spec.md` §6:** `1) CR2 (E-NOCR2 / E-RAW) → 2) RAM (E-MEM) → 3) การ์ด (E-CARD) → 4) แบตเตอรี่ (E-BATT)`
+- **Date:** 7 Dec 2026 · **Author:** Ken (Camera Engineer, MFilm)
+- **Status:** designed and budget-checked on a PC (C test harness + ASan/UBSan). **RAM has not been measured and nothing has run on a real PowerShot camera yet.**
+- **Team references:** Mina's UX/UI spec (`ux-spec.md` v0.1) · Bugy's QA plan (`test-plan.md` v0.1)
 
 ---
 
-## 2. ทำไมตัวล้าง EOS เดิม (`fos_dev.c`) ยกมาตรงๆ ไม่ได้
+## 1. Goals and constraints of the first test build (v0)
 
-ใน `mfilm-canon-film-simulation` (`fos_dev.c` บน Magic Lantern) ตัวล้างขนาด S (`720 × 480`) จองบัฟเฟอร์ทั้งภาพพร้อมกันใน RAM เพราะกล้อง EOS มี shoot buffer ว่าง 15–30 MB:
+1. **Fully separate from EOS / Magic Lantern:** this code and repository target CHDK on Canon PowerShot cameras and do not depend on Magic Lantern headers or its memory allocator.
+2. **Stability first, no animations:** screens change instantly in a single redraw. The UI uses a `45 × 15` text grid (`8 × 16` px font on the CHDK XIMR `360 × 240` display) and 7 color tokens from the 32-color palette. A progress number (`Step x of 4` and `%`) is shown only on the develop wait screen (`S7`) and the saving screen (`S7b`).
+3. **On-camera development is size S only:** screen `S6` shows the resolution of the actual RAM mode (`720 × 480` in Mode B, or `540 × 360` in the Mode C fallback). `M` and `L` show an `IN DEV` (in development) label; the cursor skips them and `SET` cannot select them.
+4. **Never touch the original RAW and never leave a broken file:** the `.CR2` is opened read-only. A stale `.TMP` is deleted before starting. Output goes to an 8.3 temporary file (`MF_0101S.TMP`) and is then swapped in safely (`MF_0101S.JPG → .OLD`, `.TMP → .JPG`, delete `.OLD`; on failure `.OLD` is restored). All buttons are locked during the save step (`Step 4 of 4`).
+5. **Pre-flight check order follows `ux-spec.md` §6:** `1) CR2 (E-NOCR2 / E-RAW) → 2) RAM (E-MEM) → 3) card (E-CARD) → 4) battery (E-BATT)`.
+
+---
+
+## 2. Why the existing EOS developer (`fos_dev.c`) cannot be ported as is
+
+In `mfilm-canon-film-simulation` (`fos_dev.c` on Magic Lantern), the size S developer (`720 × 480`) allocates whole-image buffers at once, because EOS cameras have 15–30 MB of free shoot buffer:
 - `sums` (`720 × 480 × 3 × uint32_t`): **4,147,200 B (4.05 MB)**
 - `rgb` (`720 × 480 × 3 × uint8_t`): **1,036,800 B (1.01 MB)**
-- โมดูล + บัฟเฟอร์หน้าจอ UI หลายชุด + พรีวิว/plate: **~1.5 – 2.1 MB**
-- **รวมของเดิม:** **~5.6 – 7.2 MB** → **เกินงบทั้ง G7 X (ไม่มี EXMEM) และเกิน EXMEM 4 MB ของ G5 X**
+- Module + several UI screen buffers + preview/plate: **~1.5 – 2.1 MB**
+- **Original total:** **~5.6 – 7.2 MB** → **over budget on the G7 X (no EXMEM) and over the 4 MB EXMEM of the G5 X**
 
 ---
 
-## 3. สถาปัตยกรรมไปป์ไลน์ขนาด S แบบประหยัด RAM (Streaming Band-Buffered)
+## 3. RAM-saving size S pipeline (Streaming Band-Buffered)
 
-รุ่นทดสอบแรก (v0) ใช้ **Mode B (Streaming Band-Buffered)** เป็นโหมดหลักทั้งบน G7 X และ G5 X โดยประมวลผลทีละแถบ (**band**) สูง **`BAND_H = 16` แถวเอาต์พุต** (หาร 8 ลงตัว ตรงกับ MCU ของ Baseline JPEG) ส่งเข้าตัวเข้ารหัส JPEG เขียนลง SD ทันที แล้วรีไซเคิลบัฟเฟอร์แถบเดิม *(Mode A แบบ single-pass ~2.3 MB ถูกตัดออกจาก v0 เพื่อลดความซับซ้อน หากจะเพิ่มภายหลังสำหรับ G5 X ต้องบังคับ `max_block >= 2 MB` จริง)*
+v0 uses **Mode B (Streaming Band-Buffered)** as the main mode on both the G7 X and G5 X. It processes one **band** of **`BAND_H = 16` output rows** at a time (a multiple of 8, matching the Baseline JPEG MCU), feeds it to the JPEG encoder, writes it to SD immediately, and then reuses the same band buffers. *(Single-pass Mode A, ~2.3 MB, was removed from v0 to reduce complexity. If it is added later for the G5 X, it must require a real `max_block >= 2 MB`.)*
 
 ```text
-[CR2 บน SD (read-only)]
+[CR2 on SD (read-only)]
    │
    ├─ Step 1: Reading RAW (0% → 25%)
-   │    ตรวจหัวไฟล์ CR2 + ตรวจ cr2_sliced (คืน E-RAW ถ้าเป็นไฟล์แบ่ง slice) + ลบ .TMP ค้าง
-   │    เปิดไฟล์ชั่วคราวแบบ 8.3 (เช่น MF_0101S.TMP)
+   │    Check the CR2 header + check cr2_sliced (return E-RAW for a sliced file) + delete stale .TMP
+   │    Open the 8.3 temporary file (e.g. MF_0101S.TMP)
    │
-   ├─ Step 2: Developing (25% → 65%)  [วนทีละแถบ BAND_H = 16 แถว, รวม 30 แถบสำหรับสูง 480]
-   │    ถอดแถว RAW ที่ตกในแถบ → box-filter demosaic ตาม cfa (RGGB/GBRG) ลง band_sums
-   │    → หัก black, คูณ WB/gain → LUT → band_rgb (ตรวจ should_cancel ทุกแถบ)
+   ├─ Step 2: Developing (25% → 65%)  [loop per band, BAND_H = 16 rows, 30 bands for a height of 480]
+   │    Decode the RAW rows that fall in the band → box-filter demosaic by cfa (RGGB/GBRG) into band_sums
+   │    → subtract black, apply WB/gain → LUT → band_rgb (should_cancel checked on every band)
    │
-   ├─ Step 3: Making JPEG (65% → 85%) [ทำต่อเนื่องในลูปเดียวกับแต่ละแถบ]
-   │    แปลง band_rgb เป็น YCbCr → DCT 8x8 → Quantize → Huffman → ใส่ out_buf (16 KB)
-   │    → ตรวจ should_cancel รอบสุดท้ายก่อนเข้า Step 4 (ถ้ากด Stop ลบ .TMP และกลับหน้า S5)
+   ├─ Step 3: Making JPEG (65% → 85%) [runs in the same loop, band by band]
+   │    Convert band_rgb to YCbCr → 8x8 DCT → Quantize → Huffman → out_buf (16 KB)
+   │    → final should_cancel check before Step 4 (on Stop: delete .TMP and return to S5)
    │
-   └─ Step 4: Saving (85% → 100%, ล็อกทุกปุ่ม)
-        เขียน EOI, flush + close MF_0101S.TMP
-        → ถ้ามี MF_0101S.JPG เดิม: rename เป็น MF_0101S.OLD
-        → rename MF_0101S.TMP เป็น MF_0101S.JPG (ถ้าพลาด rename .OLD กลับคืน)
-        → ลบ MF_0101S.OLD
+   └─ Step 4: Saving (85% → 100%, all buttons locked)
+        Write EOI, flush + close MF_0101S.TMP
+        → if MF_0101S.JPG already exists: rename it to MF_0101S.OLD
+        → rename MF_0101S.TMP to MF_0101S.JPG (on failure, rename .OLD back)
+        → delete MF_0101S.OLD
 ```
 
-### ข้อจำกัดเฉพาะของต้นแบบ PC (ก่อนพอร์ตเป็น `.flt` บนกล้องจริง)
-- **`cr2_slice` และรูปแบบ Bayer (`cfa`):** จากการตรวจไฟล์ `.CR2` จริง พบว่า **G7 X และ G5 X ไม่แบ่ง slice (`cr2_slice = [0, 0, 5632]`)** และมี Bayer แบบ **RGGB** จึงอ่านสตรีมทีละแถวได้ตรงๆ ส่วน **G15 แบ่ง slice (`[1, 2128, 2032]`)** และมี Bayer แบบ **GBRG** โค้ดจึงเพิ่มฟิลด์ `cfa` และ `cr2_sliced` ใน `mf_raw_source_t` โดยใน v0 จะคืน **`E-RAW`** สำหรับไฟล์ที่แบ่ง slice ไปก่อนจนกว่าจะเพิ่มตัวถอด slice
-- **การคำนวณ LUT และคณิตศาสตร์ soft-float:** ในต้นแบบ PC ฟังก์ชัน `apply_tone_lut()` อ่านเฉพาะแนวทแยงของตาราง LUT (`33³`) เพื่อยืนยันโครงสร้างหน่วยความจำ (สีจึงยังไม่ตรงกับ Darkrooms เต็มรูป) และยังใช้ `powf`/DCT แบบ float — ก่อนคอมไพล์เป็นโมดูล CHDK `.flt` บน DIGIC 6 (Cortex-R4 soft-float และอาจลิงก์ `libm` ไม่ได้) จะเปลี่ยนเป็นตารางโทน 1D จำนวนเต็ม + 3D tetrahedral LUT + DCT แบบจำนวนเต็ม
+### PC prototype limitations (before porting to a `.flt` module on a real camera)
+- **`cr2_slice` and Bayer pattern (`cfa`):** checks of real `.CR2` files show that **the G7 X and G5 X are unsliced (`cr2_slice = [0, 0, 5632]`)** with an **RGGB** Bayer pattern, so they can be streamed row by row directly. **The G15 is sliced (`[1, 2128, 2032]`)** with a **GBRG** Bayer pattern. The code therefore has `cfa` and `cr2_sliced` fields in `mf_raw_source_t`, and in v0 it returns **`E-RAW`** for sliced files until a slice decoder is added.
+- **LUT math and soft-float:** in the PC prototype, `apply_tone_lut()` reads only the diagonal of the LUT table (`33³`) to validate the memory layout (so colors do not yet fully match Darkrooms), and it still uses `powf` and a float DCT. Before compiling as a CHDK `.flt` module on DIGIC 6 (Cortex-R4, soft-float, and `libm` may not be linkable), these will be replaced with an integer 1D tone table + 3D tetrahedral LUT + integer DCT.
 
 ---
 
-## 4. งบประมาณหน่วยความจำรายขั้น (สูตรเดียวตรงกันทั้งเอกสาร, `mfilm_config.h` และ `mfilm_probe.lua`)
+## 4. Memory budget per stage (one formula, shared by this document, `mfilm_config.h` and `mfilm_probe.lua`)
 
-### 4.1 หลักการแยก System Heap Floor ของ CHDK
-`malloc` ของ CHDK จองจากลำดับ `ARAM → EXMEM → system` ดังนั้นกันชนความปลอดภัย **400 KB** ต้องบังคับกับ **`system` heap โดยเฉพาะ** (`sys_free >= 400 KB`) ส่วนบัฟเฟอร์ทำงานสามารถใช้จาก `ARAM`/`EXMEM`/`system` รวมกันได้
+### 4.1 CHDK system heap floor
+CHDK `malloc` allocates in the order `ARAM → EXMEM → system`. The **400 KB** safety floor must therefore be enforced on the **`system` heap only** (`sys_free >= 400 KB`). Working buffers may come from `ARAM`, `EXMEM` and `system` combined.
 
-### 4.2 ตารางงบประมาณ RAM โหมด B (`720 × 480`, `BAND_H = 16`, กว้างเซนเซอร์จริง `5472 px`)
+### 4.2 Mode B RAM budget (`720 × 480`, `BAND_H = 16`, real sensor width `5472 px`)
 
-| ส่วนประกอบ / ขั้นตอน | โครงสร้างข้อมูลและขนาด | ไบต์ (B) | KB (KiB) |
+| Component / stage | Data structure and size | Bytes (B) | KB (KiB) |
 |---|---|---:|---:|
-| 1. อ่าน 1 แถว RAW (`raw_row`) | `5472 × uint16_t` (ความกว้างจริงของ G7 X / G5 X) | 10,944 | **10.7 KB** |
-| 2a. สะสมแถบ Demosaic (`band_sums`) | `720 × 16 × 3 × uint32_t` | 138,240 | **135.0 KB** |
-| 2b. ตัวนับพิกเซลต่อช่องสี (`band_cnts`) | `720 × 16 × 3 × uint16_t` | 69,120 | **67.5 KB** |
-| 2c. ตารางมิเตอร์/Halation (`glow_grid`) | `180 × 120 × float` | 86,400 | **84.4 KB** |
-| 3. ตารางสีฟิล์ม (`LOOKnn.LUT`) | `33³ × 3 B` | 107,811 | **105.3 KB** |
-| 4a. บัฟเฟอร์ RGB ประจำแถบ (`band_rgb`) | `720 × 16 × 3 × uint8_t` | 34,560 | **33.8 KB** |
-| 4b. บัฟเฟอร์เขียน JPEG + `jpg_writer_t` (ย้ายจาก stack มาอยู่บน heap tracker) | `16,384 B` + `sizeof(jpg_writer_t)` (`1,912 B`) | 18,296 | **17.9 KB** |
-| **รวม Working RAM ที่วัดได้จริงใน PC core ที่กว้าง 5472 (ยังไม่รวมตัวถอด CR2)** | *(วัดจริงใน `test_mfilm_core`: `465,371 B`)* | **465,371** | **454.5 KB** |
-| 5. ตัวถอดสตรีม CR2 Lossless JPEG (เพิ่มเมื่อพอร์ตขึ้นกล้อง) | `io_buf` 32 KB + Huffman/slice 12 KB + prev scanline 11 KB + overhead 12 KB | ~68,608 | **~67.0 KB** |
-| **รวม Working RAM เป้าหมายบนกล้องจริง (Mode B)** | `PC core (454.5 KB) + CR2 decoder (~67 KB)` | **~533,979** | **~521.5 KB (เผื่อเป็น 534 KB)** |
+| 1. One RAW row (`raw_row`) | `5472 × uint16_t` (real width of G7 X / G5 X) | 10,944 | **10.7 KB** |
+| 2a. Demosaic band accumulator (`band_sums`) | `720 × 16 × 3 × uint32_t` | 138,240 | **135.0 KB** |
+| 2b. Per-channel pixel counters (`band_cnts`) | `720 × 16 × 3 × uint16_t` | 69,120 | **67.5 KB** |
+| 2c. Metering/halation grid (`glow_grid`) | `180 × 120 × float` | 86,400 | **84.4 KB** |
+| 3. Film color table (`LOOKnn.LUT`) | `33³ × 3 B` | 107,811 | **105.3 KB** |
+| 4a. Per-band RGB buffer (`band_rgb`) | `720 × 16 × 3 × uint8_t` | 34,560 | **33.8 KB** |
+| 4b. JPEG write buffer + `jpg_writer_t` (moved from the stack to the heap tracker) | `16,384 B` + `sizeof(jpg_writer_t)` (`1,912 B`) | 18,296 | **17.9 KB** |
+| **Total working RAM measured in the PC core at width 5472 (CR2 decoder not included)** | *(measured in `test_mfilm_core`: `465,371 B`)* | **465,371** | **454.5 KB** |
+| 5. CR2 Lossless JPEG stream decoder (added when porting to the camera) | `io_buf` 32 KB + Huffman/slice 12 KB + previous scanline 11 KB + overhead 12 KB | ~68,608 | **~67.0 KB** |
+| **Target working RAM on the real camera (Mode B)** | `PC core (454.5 KB) + CR2 decoder (~67 KB)` | **~533,979** | **~521.5 KB (budgeted as 534 KB)** |
 
-### 4.3 สูตรเกณฑ์ RAM เดียวกันทั้ง 3 จุด (`docs` / `mfilm_config.h` / `mfilm_probe.lua`)
+### 4.3 One RAM threshold formula for all three places (`docs` / `mfilm_config.h` / `mfilm_probe.lua`)
 
-| โหมด (ใน v0) | Working RAM (รวม CR2 decoder) | System Heap Floor | ส่วนเผื่อ fragmentation | เกณฑ์ **ในโมดูล** (`mfilm_config.h` / `mfilm_dev_s.c`) | เกณฑ์ **ก่อนโหลดโมดูล `.flt` 120 KB** (`mfilm_probe.lua`) | ก้อนต่อเนื่องใหญ่สุด (`max_block`) |
+| Mode (in v0) | Working RAM (incl. CR2 decoder) | System heap floor | Fragmentation margin | Threshold **inside the module** (`mfilm_config.h` / `mfilm_dev_s.c`) | Threshold **before loading the 120 KB `.flt` module** (`mfilm_probe.lua`) | Largest contiguous block (`max_block`) |
 |---|---:|---:|---:|---:|---:|---:|
 | **Mode B (`720 × 480`, `BAND_H=16`)** | 534 KB | 400 KB (`sys_free`) | 90 KB | **`≥ 1,024 KB`** | **`≥ 1,144 KB`** (`+120 KB`) | **≥ 140 KB** |
-| **Mode C Fallback (`540 × 360`, `BAND_H=8`, ปิด halation)** | 300 KB *(PC core 5472: ~229 KB)* | 400 KB (`sys_free`) | 68 KB | **`≥ 768 KB`** | **`≥ 888 KB`** (`+120 KB`) | **≥ 110 KB** |
-| ปฏิเสธปลอดภัย (`E-MEM`) | 0 KB | `< 400 KB` หรือรวมไม่ถึง | — | `< 768 KB` | `< 888 KB` | `< 110 KB` |
+| **Mode C fallback (`540 × 360`, `BAND_H=8`, halation off)** | 300 KB *(PC core at 5472: ~229 KB)* | 400 KB (`sys_free`) | 68 KB | **`≥ 768 KB`** | **`≥ 888 KB`** (`+120 KB`) | **≥ 110 KB** |
+| Safe refusal (`E-MEM`) | 0 KB | `< 400 KB` or total not reached | — | `< 768 KB` | `< 888 KB` | `< 110 KB` |
 
-*(หมายเหตุ: Mode A แบบ single-pass `720×480` ~2.3 MB ถูกตัดออกจาก v0 แล้ว หากพัฒนาในรุ่นถัดไปสำหรับ G5 X ต้องกำหนด `max_block >= 2,048 KB` และ `free_total >= 2,867 KB`)*
+*(Note: single-pass Mode A for `720×480`, ~2.3 MB, has been removed from v0. If it is developed in a later build for the G5 X, it must require `max_block >= 2,048 KB` and `free_total >= 2,867 KB`.)*
 
 ---
 
-## 5. เปรียบเทียบความเป็นไปได้: PowerShot G7 X vs PowerShot G5 X
+## 5. Feasibility comparison: PowerShot G7 X vs PowerShot G5 X
 
-| หัวข้อ | PowerShot G7 X (`g7x`) | PowerShot G5 X (`g5x`) | ผลต่อตัวต้นแบบขนาด S (v0) |
+| Topic | PowerShot G7 X (`g7x`) | PowerShot G5 X (`g5x`) | Impact on the size S prototype (v0) |
 |---|---|---|---|
-| **ชิป / เซนเซอร์ / CR2** | DIGIC 6 · 1" 20 MP (`5632×3710`, active `5472×3648`) · **12-bit CR2 unsliced, RGGB** | DIGIC 6 · 1" 20 MP (`5632×3710`, active `5472×3648`) · **14-bit CR2 unsliced, RGGB** | ไม่แบ่ง slice ทั้งคู่ ใช้สตรีมทีละแถวได้เหมือนกัน |
-| **หน่วยความจำใน CHDK** | **ไม่มี EXMEM** · `ARAM` **136 KB** · Canon `system` heap คาด ~1.5–2.5 MB *(ยังไม่เคยวัดจริง)* | **`EXMEM` 4 MB** + `ARAM` **136 KB** | ทั้งสองรุ่นใช้ **Mode B (`1,024 KB` in-module / `1,144 KB` probe)** ร่วมกัน; G5 X มี headroom เหลือเฟือกว่ามาก |
-| **สถานะพอร์ต CHDK 1.7.0** | **STABLE** 3 FW (`100b, 100c, 100d`) · ผ่านชุดเทสต์ชุมชนมากสุด | **STABLE** 7 FW (`100c..110a`) · กระพริบมากขึ้นถ้าเปิด Face+Tracking AF | G7 X นิ่งกว่าเรื่องพอร์ต; G5 X ปลอดภัยกว่าเรื่อง RAM |
-| **การบูต / ปุ่ม ALT** | การ์ดบูต `DISKBOOT.BIN` (FAT32), ALT=PLAY (`VIDEO`/`WIFI` แทนได้) | รองรับ `PS.FI2` + `DISKBOOT.BIN`, ปุ่ม `CONNECT` แยกเป็น ALT | G5 X ลองวันแรกสะดวกกว่าไม่แย่งปุ่ม `PLAY` |
+| **Chip / sensor / CR2** | DIGIC 6 · 1" 20 MP (`5632×3710`, active `5472×3648`) · **12-bit CR2, unsliced, RGGB** | DIGIC 6 · 1" 20 MP (`5632×3710`, active `5472×3648`) · **14-bit CR2, unsliced, RGGB** | Both unsliced; both can be streamed row by row the same way |
+| **Memory in CHDK** | **No EXMEM** · `ARAM` **136 KB** · Canon `system` heap expected ~1.5–2.5 MB *(never measured)* | **`EXMEM` 4 MB** + `ARAM` **136 KB** | Both use **Mode B (`1,024 KB` in-module / `1,144 KB` probe)**; the G5 X has much more headroom |
+| **CHDK 1.7.0 port status** | **STABLE**, 3 firmware versions (`100b, 100c, 100d`) · most community testing | **STABLE**, 7 firmware versions (`100c..110a`) · more flicker with Face+Tracking AF enabled | The G7 X port is more mature; the G5 X is safer on RAM |
+| **Boot / ALT button** | Boot card with `DISKBOOT.BIN` (FAT32), ALT = PLAY (`VIDEO`/`WIFI` can be used instead) | Supports `PS.FI2` + `DISKBOOT.BIN`, separate `CONNECT` button as ALT | The G5 X is easier for day-one testing and does not take over `PLAY` |
 
 ---
 
-## 6. การจัดการไฟล์และความปลอดภัยข้อมูล
+## 6. File handling and data safety
 
-1. **`ROLL_nnn.TXT` (กันเขียนทับด้วย `O_CREAT | O_EXCL`):** `src/mfilm_roll.c` ใช้ `O_EXCL` เสมอ หากมีไฟล์เลขม้วนเดิมอยู่แล้วจะคืน `MF_ERR_LOG` (`E-LOG`) โดยไม่ล้างม้วนเก่า และใน `scripts/mfilm_probe.lua` ตรวจไฟล์ก่อนเปิดด้วย `os.stat`/`io.open("rb")` หากมี `ROLL_001.TXT` อยู่แล้วจะข้ามทันที
-2. **JPEG ขนาด S แบบ 8.3 Atomic Replace:** แยกโฟลเดอร์เก็บไว้ใน `A/MFILM/PRINTS/R001/MF_0101S.JPG` ไม่ปะปนกับ `.CR2` ใน `DCIM/100CANON` เขียนลง `MF_0101S.TMP` แล้วสลับชื่อผ่าน `MF_0101S.OLD` เพื่อรับประกันว่าไม่มีไฟล์เสียและภาพเก่าไม่หายหาก `rename` ล้มเหลว
-3. **Zero-Leak Policy:** ทุกบัฟเฟอร์รวมถึง `jpg_writer_t` จองผ่าน `mf_mem_alloc`/`mf_mem_free` คืนครบ 100% ทุกเส้นทาง (สำเร็จ, ยกเลิก, อ่าน RAW พัง, OOM, เขียนไฟล์พัง)
+1. **`ROLL_nnn.TXT` (overwrite protection with `O_CREAT | O_EXCL`):** `src/mfilm_roll.c` always uses `O_EXCL`. If a log with the same roll number already exists, it returns `MF_ERR_LOG` (`E-LOG`) and leaves the old roll untouched. `scripts/mfilm_probe.lua` checks for the file first with `os.stat` / `io.open("rb")` and skips immediately if `ROLL_001.TXT` already exists.
+2. **8.3 atomic replace for size S JPEGs:** outputs are kept in a separate folder, `A/MFILM/PRINTS/R001/MF_0101S.JPG`, away from the `.CR2` files in `DCIM/100CANON`. Data is written to `MF_0101S.TMP` and swapped in through `MF_0101S.OLD`, so no broken file is left and the old image is not lost if `rename` fails.
+3. **Zero-leak policy:** every buffer, including `jpg_writer_t`, is allocated through `mf_mem_alloc` / `mf_mem_free` and fully released on every path (success, cancel, RAW read failure, OOM, file write failure).
 
 ---
 
-## 7. รายการที่ยังไม่ได้ทดสอบบนกล้องจริง (ต้องรอเครื่อง PowerShot)
+## 7. Not yet tested on a real camera
 
-ทุกส่วนใน repo นี้ถูกทดสอบเฉพาะบน PC เท่านั้น **รายการต่อไปนี้ยังไม่ได้ทดสอบบนกล้องจริงแม้แต่ข้อเดียว:**
-1. **ค่า RAM จริง (`CAM-02`):** ค่า `free_size`, `free_block_max_size`, `ARAM`, `EXMEM`, `system` heap จริงจาก `scripts/mfilm_probe.lua` ในโหมด Playback และ Rec บน G7 X / G5 X
-2. **พฤติกรรม I/O บน DryOS:** `io.open(..., "a")` ใน CHDK Lua, `O_APPEND` / `O_EXCL`, และ `rename()` ไฟล์ 8.3 `.TMP`/`.OLD` บนการ์ด SD จริง
-3. **ตัวถอด CR2 Lossless JPEG และคณิตศาสตร์จำนวนเต็มบนกล้องจริง:** แทนที่ Bayer จำลอง, `powf` และ float DCT ด้วยตัวถอด CR2 12/14-bit + 1D tone table + integer DCT + 3D tetrahedral LUT (และตรวจสอบว่า CHDK `.flt` ไม่ต้องพึ่ง `libm`)
-4. **การแสดงผล XIMR `360 × 240` และปุ่ม (`CAM-03`):** แมปสี 7 token เข้าจาน 32 สี (คอนทราสต์ ≥ 4.5:1), ระยะเวลาวาดซ้ำไม่ถี่กว่า 0.5 วินาที, หน้าจอ `S2–S5`/`S10`, ปุ่ม `MENU` ไม่ชนเมนู CHDK และขนาด stack ของ task ใน CHDK
-5. **เกณฑ์ Gate C (`CAM-04`–`CAM-07`):** ล้าง S ติดต่อกัน 5 ภาพไม่ค้าง/RAM ไม่รั่ว, ปิดเปิดกล้องถ่ายต่อได้, `.CR2` เดิมไม่เปลี่ยน และนำการ์ดเข้า Darkrooms บนคอมตรงทุกใบ
+Everything in this repository has been tested on a PC only. **None of the following has been tested on a real camera yet:**
+1. **Real RAM values (`CAM-02`):** actual `free_size`, `free_block_max_size`, `ARAM`, `EXMEM` and `system` heap from `scripts/mfilm_probe.lua` in Playback and Record mode on the G7 X / G5 X.
+2. **I/O behavior on DryOS:** `io.open(..., "a")` in CHDK Lua, `O_APPEND` / `O_EXCL`, and `rename()` of 8.3 `.TMP` / `.OLD` files on a real SD card.
+3. **CR2 Lossless JPEG decoder and integer math on the camera:** replace the simulated Bayer data, `powf` and float DCT with a 12/14-bit CR2 decoder + 1D tone table + integer DCT + 3D tetrahedral LUT (and confirm the CHDK `.flt` does not need `libm`).
+4. **XIMR `360 × 240` display and buttons (`CAM-03`):** mapping the 7 color tokens into the 32-color palette (contrast ≥ 4.5:1), redraws no more often than every 0.5 seconds, screens `S2–S5` / `S10`, the `MENU` button not clashing with the CHDK menu, and the CHDK task stack size.
+5. **Gate C criteria (`CAM-04`–`CAM-07`):** develop 5 S frames in a row without hangs or RAM leaks, turn the camera off and on and keep shooting, original `.CR2` files unchanged, and the card imported into Darkrooms on the computer matching on every frame.

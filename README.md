@@ -1,51 +1,111 @@
-# M-Film CHDK (Darkrooms Compact — v0 Prototype)
+# M-Film CHDK (Darkrooms Compact, v0 prototype)
 
-ซอฟต์แวร์และต้นแบบฝั่งกล้อง **Canon PowerShot (CHDK)** สำหรับโปรเจกต์ M-Film แยก repository และโค้ดออกจาก Canon EOS / Magic Lantern และ Darkrooms Desktop อย่างชัดเจน
+Camera-side software for **Canon PowerShot cameras running CHDK**, part of the M-Film project, by M-Film.
+This repository is kept separate from the Canon EOS / Magic Lantern code and from Darkrooms Desktop.
 
-> **สถานะปัจจุบัน (เฟส 1 — บน PC เท่านั้น):**
-> ยังเป็นโครงสร้างตั้งต้น เอกสารสถาปัตยกรรม สคริปต์ CHDK Lua และต้นแบบ C core ที่คอมไพล์และทดสอบบน PC แล้ว **ยังไม่ได้ทดสอบบนกล้อง PowerShot จริงแม้แต่ข้อเดียว** และยังไม่ได้สร้าง repository บน GitHub หรือออก release
+> **Status: PC prototype only. Not tested on a camera.**
+>
+> - This private repository (`HNGSeries/mfilm-chdk`) holds the prototype: an architecture document, a CHDK Lua probe script, and a C core that has been compiled and tested on a PC.
+> - **No test has been run on a real PowerShot camera yet.**
+> - There is no release, tag, or downloadable build.
+> - No license has been chosen yet.
 
-## เป้าหมายฮาร์ดแวร์แรก (เปรียบเทียบ 2 รุ่น)
-- **ตัวเลือกหลัก:** Canon PowerShot **G7 X** — DIGIC 6, 12-bit `.CR2` (unsliced, RGGB), ไม่มี `EXMEM`, มี `ARAM` 136 KB, บูตผ่าน SD bootable (`DISKBOOT.BIN`, FAT32)
-- **ตัวเลือกคู่เทียบ:** Canon PowerShot **G5 X** — DIGIC 6, 14-bit `.CR2` (unsliced, RGGB), เปิด `EXMEM` 4 MB + `ARAM` 136 KB, บูตได้ทั้ง `PS.FI2` และ `DISKBOOT.BIN`
+## Goal
 
-## ขอบเขตรุ่นทดสอบแรก (v0)
-- เน้นความเสถียรเป็นหลัก **ไม่มีอนิเมชั่น** เมนูเปลี่ยนหน้าทันที ใช้ตัวเลขความคืบหน้า (`Step x of 4` + `%`) เฉพาะตอนล้างและบันทึกภาพ
-- ล้างภาพบนกล้องได้เฉพาะขนาด **S (`720 × 480` ใน Mode B หรือ `540 × 360` ใน Mode C fallback)** — ขนาด **M** และ **L** แสดงป้าย `IN DEV` (กำลังพัฒนา) และล็อกกดเลือกไม่ได้
-- บันทึกข้อมูลม้วน `ROLL_nnn.TXT` ลงโฟลเดอร์ `DCIM` ตามรูปแบบที่ Darkrooms บนคอมพิวเตอร์อ่านได้ตรงกันทุกเฟรม (ป้องกันการเขียนทับม้วนเดิมด้วย `O_CREAT | O_EXCL`)
+Let a PowerShot user pick a film on the camera, shoot and count frames, keep a roll log, and develop the roll later in Darkrooms on a computer.
 
-## โครงสร้างโฟลเดอร์
+## v0 scope
+
+- **Stability first.**
+  - No animations, and menus switch screens immediately.
+  - A progress number (`Step x of 4` and `%`) is shown only while developing and saving.
+  - All buttons are locked during the save step.
+- **On-camera development is limited to size S.**
+  - Mode B gives `720 x 480`.
+  - Mode C is a fallback that gives `540 x 360` when memory is short.
+  - Sizes **M** and **L** are shown as `IN DEV` and cannot be selected.
+- **Roll log.** The camera writes `ROLL_nnn.TXT` next to the photos in `DCIM`, in the format Darkrooms reads.
+  - An existing roll file is never overwritten (`O_CREAT | O_EXCL`).
+- **The original RAW file is never modified.**
+  - The `.CR2` is opened read-only.
+  - The developed JPEG is written to a temporary 8.3 file (`MF_0101S.TMP`), then swapped in through `.OLD` so that a failed rename does not lose the previous file.
+
+## Target cameras (two candidates)
+
+| | PowerShot G7 X | PowerShot G5 X |
+|---|---|---|
+| Processor | DIGIC 6 | DIGIC 6 |
+| RAW | 12-bit `.CR2`, unsliced, RGGB | 14-bit `.CR2`, unsliced, RGGB |
+| CHDK memory | No `EXMEM`; `ARAM` 136 KB | `EXMEM` 4 MB + `ARAM` 136 KB |
+| Boot | `DISKBOOT.BIN` (FAT32 card) | `PS.FI2` or `DISKBOOT.BIN` |
+
+Both cameras use the same Mode B memory budget. The G5 X has more spare memory. Free memory on either camera has not been measured yet.
+
+Memory thresholds (one formula, shared by the docs, `src/mfilm_config.h` and `scripts/mfilm_probe.lua`):
+
+| Mode | Free RAM inside the module | Free RAM in the probe (before the 120 KB module loads) | Largest free block | `system` heap |
+|---|---:|---:|---:|---:|
+| B (`720 x 480`) | >= 1,024 KB | >= 1,144 KB | >= 140 KB | >= 400 KB |
+| C (`540 x 360`) | >= 768 KB | >= 888 KB | >= 110 KB | >= 400 KB |
+
+Anything below Mode C is refused with `E-MEM`. Measured on a PC, the Mode B core peaks at 454.5 KB (465,371 B) with a real 5472 px sensor width, not counting the CR2 decoder.
+
+Sliced `.CR2` files (for example from the G15) are rejected with `E-RAW` in v0.
+
+## Repository layout
+
 ```text
-D:\Claude\mfilm-chdk\
+.
 ├── docs/
-│   └── architecture-s-prototype.md   # สถาปัตยกรรมไปป์ไลน์ล้าง S และงบประมาณ RAM สูตรเดียว (G7 X vs G5 X)
+│   └── architecture-s-prototype.md   # S development pipeline and the single RAM budget formula (G7 X vs G5 X)
 ├── scripts/
-│   └── mfilm_probe.lua               # สคริปต์ CHDK Lua ชุดแรก: วัดรุ่น/FW/RAM/ARAM/EXMEM + ทดสอบ ROLL_001.TXT
+│   └── mfilm_probe.lua               # First CHDK Lua script: model / firmware / RAM / ARAM / EXMEM probe + optional ROLL_001.TXT test
 ├── src/
-│   ├── mfilm_config.h                # ค่าคงที่ฮาร์ดแวร์ งบ RAM (Mode B/C), CFA, สี 7 token และรหัส E-*
-│   ├── mfilm_menu.h / .c             # State machine หน้าจอ v0 (S0–S11), ล็อก M/L (IN DEV), ยกเลิกกลับ S5, ล็อกปุ่ม S7b
-│   ├── mfilm_dev_s.h / .c            # ต้นแบบล้าง S แบบ band-streaming + Baseline JPEG + atomic save 8.3 (.TMP/.OLD)
-│   └── mfilm_roll.h / .c             # ตัวเขียน ROLL_nnn.TXT แบบ low-level I/O + O_EXCL กันเขียนทับ
+│   ├── mfilm_config.h                # Hardware constants, RAM budgets (Mode B/C), CFA, 7 color tokens, E-* error codes
+│   ├── mfilm_menu.h / .c             # v0 screen state machine (S0-S11), M/L locked as IN DEV, cancel returns to S5, button lock on S7b
+│   ├── mfilm_dev_s.h / .c            # Size S development prototype: band streaming, baseline JPEG, atomic 8.3 save (.TMP/.OLD)
+│   └── mfilm_roll.h / .c             # ROLL_nnn.TXT writer with low-level I/O and O_EXCL overwrite protection
 ├── tests/
-│   ├── test_mfilm_core.c             # C test harness (RAM/5472px/leak/O_EXCL/atomic overwrite/cancel/CFA/slice/S6 lock)
-│   ├── test_pc_integration.py        # ตรวจ JPEG + Darkrooms rolls.py + ตรวจ CHDK Lua (ห้าม math.floor)
-│   └── run_pc_tests.py               # คอมไพล์ (WSL GCC + ASan/UBSan / GCC / Clang / MSVC), รันเทสต์ และล้าง build/tests/out
+│   ├── test_mfilm_core.c             # C test harness (RAM, 5472 px width, leaks, O_EXCL, safe overwrite, cancel, CFA, slices, S6 lock)
+│   ├── test_pc_integration.py        # JPEG check, Darkrooms rolls.py read-back, CHDK Lua check (no math.floor)
+│   └── run_pc_tests.py               # Builds with WSL GCC (plus an ASan/UBSan pass), native GCC/Clang or MSVC, runs the tests, cleans up
 └── .gitignore
 ```
 
-## วิธีรันชุดทดสอบบน PC
+## Running the PC tests
+
 ```powershell
 python tests/run_pc_tests.py
 ```
-- กำหนดพาธ Darkrooms เองได้ผ่านตัวแปรแวดล้อม `DARKROOMS_APP_DIR` (หากไม่ตั้ง สคริปต์จะค้นหาพาธมาตรฐานในเครื่อง และจะ **fail ทันที** หากไม่พบ `rolls.py` แทนการข้ามเงียบ)
-- หลังรันเสร็จ สคริปต์จะลบโฟลเดอร์ชั่วคราว `build/` และ `tests/out/` อัตโนมัติ (ส่ง `--keep-artifacts` หากต้องการเก็บไฟล์ผลลัพธ์ไว้ตรวจดู)
 
-## คำเตือนสำคัญสำหรับผู้ทดสอบเมื่อรัน `scripts/mfilm_probe.lua` บนกล้องจริง
-- สคริปต์จะตรวจก่อนเสมอและ **ไม่เขียนทับ** หากมี `ROLL_001.TXT` อยู่บนการ์ดแล้ว
-- หากเปิดพารามิเตอร์ `t=1` เพื่อทดสอบสร้าง `ROLL_001.TXT` สคริปต์จะสร้างม้วนจำลองที่มีเฟรม 1 (`f/2.8` จำลอง) — **กรุณาลบไฟล์ `ROLL_001.TXT` ทดสอบนี้ออกจากการ์ดหลังตรวจสอบเสร็จ** เพื่อไม่ให้ปนกับม้วนถ่ายจริง
+- **Darkrooms location:** set `DARKROOMS_APP_DIR` to point at your Darkrooms app folder. If it is not set, the script looks in the default local location. If `rolls.py` cannot be found, the test **fails** and is not skipped silently.
+- **Cleanup:** the script deletes `build/` and `tests/out/` when it finishes. Pass `--keep-artifacts` to keep them for inspection.
 
-## สิ่งที่ยังต้องรอทดสอบบนกล้องจริง
-ดูรายละเอียดครบถ้วนใน [docs/architecture-s-prototype.md](docs/architecture-s-prototype.md) **§7**:
-- บูต CHDK 1.7.0 และรัน `scripts/mfilm_probe.lua` วัด `Free Memory / system / ARAM / EXMEM` จริงในโหมด Playback และ Rec
-- ยืนยันการเขียน `ROLL_001.TXT` (`O_EXCL`/`O_APPEND`) และ atomic `.TMP → .JPG` ใน FAT32 บน G7 X / G5 X
-- ตรวจจอ XIMR `360×240` / จาน 32 สี, ปุ่มกด (`ALT`, `MENU`, `SET`, วงแหวน), ตัวถอด CR2 Lossless JPEG บนกล้องจริง และเกณฑ์ Gate C ล้าง S ติดต่อกัน 5 ภาพ + ปิดเปิดกล้องแล้วถ่ายต่อได้
+These tests run only on a PC. They use simulated Bayer data and an identity LUT, not a real `.CR2` decoder or real film colors.
+
+## Warning for testers running `scripts/mfilm_probe.lua` on a camera
+
+- **Default:** with the default `t=0`, the script only measures and logs to `A/MFILM/PROBE.LOG`. It does not write a roll file.
+- **`t=1`:** the script creates a **dummy** `ROLL_001.TXT` with one test frame in the current image folder reported by `get_image_dir()` (it falls back to `A/DCIM/100CANON` if that call is unavailable).
+  - If a `ROLL_001.TXT` already exists there, the script skips this step and does not overwrite it.
+  - **Delete the dummy `ROLL_001.TXT` from the card after testing**, so it does not get mixed up with a real roll.
+- Run the probe once in Playback mode and once in Record mode.
+
+## Not yet tested on a camera
+
+None of the following has been tested on real hardware. See the full list in [docs/architecture-s-prototype.md, section 7](docs/architecture-s-prototype.md#7-not-yet-tested-on-a-real-camera).
+
+- Booting CHDK 1.7.0 and running `scripts/mfilm_probe.lua` to measure real free memory (`system`, `ARAM`, `EXMEM`) in Playback and Record mode.
+- File behavior on DryOS: `O_EXCL` / `O_APPEND` and renaming `.TMP` / `.OLD` 8.3 files on a real SD card.
+- A real `.CR2` lossless JPEG decoder, integer-only math, and the full 3D film LUT on the camera.
+- The XIMR `360 x 240` display with the 32-color palette, button mapping (`ALT`, `MENU`, `SET`, dial), and task stack size.
+- Gate C:
+  - Develop five S frames in a row with no hang or memory leak.
+  - Turn the camera off and on, then keep shooting.
+  - Confirm the original `.CR2` files are unchanged.
+  - Confirm Darkrooms shows the correct film name, frame number and image for every frame.
+
+## Rules for this repository
+
+- All project content is in English.
+- No push to `main`, merge, or release without approval from the project owner.

@@ -15,7 +15,8 @@
 --      System heap safety floor      : system_free >= 400 KB (Canon heap must never drop below floor)
 --      Mode B (streaming 720x480)    : total_free >= 1144 KB (534 working + 120 module + 400 floor + 90 margin), maxblk >= 140 KB
 --      Mode C (fallback 540x360)     : total_free >=  888 KB (300 working + 120 module + 400 floor + 68 margin), maxblk >= 110 KB
--- 4. Optionally tests writing ROLL_001.TXT in the active DCIM folder (Darkrooms-compatible format).
+-- 4. Optionally tests writing ROLL_001.TXT in the active DCIM folder from get_image_dir()
+--    (falls back to A/DCIM/100CANON if unavailable; Darkrooms-compatible format).
 --    NEVER overwrites an existing ROLL_001.TXT; skips safely if already present.
 --    Tester: delete the dummy ROLL_001.TXT after verifying read-back in Darkrooms.
 
