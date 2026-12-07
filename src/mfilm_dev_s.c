@@ -39,9 +39,10 @@ void mf_mem_free(mf_mem_tracker_t *tr, void *ptr, size_t bytes) {
     }
 }
 
-mf_dev_mode_t mf_dev_pick_mode(size_t free_ram_bytes, size_t max_block_bytes) {
-    if (free_ram_bytes >= MF_RAM_MODE_A_MIN && max_block_bytes >= MF_RAM_MODE_B_MAXBLK) {
-        return MF_DEV_MODE_A_SINGLE_PASS;
+mf_dev_mode_t mf_dev_pick_mode(size_t free_ram_bytes, size_t max_block_bytes, size_t sys_free_bytes) {
+    /* Canon system heap alone must stay above the 400 KB safety floor. */
+    if (sys_free_bytes < MF_RAM_SYS_FLOOR) {
+        return MF_DEV_MODE_NONE;
     }
     if (free_ram_bytes >= MF_RAM_MODE_B_MIN && max_block_bytes >= MF_RAM_MODE_B_MAXBLK) {
         return MF_DEV_MODE_B_STREAMING_S;
@@ -68,9 +69,35 @@ mf_err_t mf_validate_cr2_header(const char *cr2_path) {
     return MF_ERR_NONE;
 }
 
+int mf_make_sibling_path(char *dst, size_t cap, const char *base_path, const char *new_ext) {
+    if (!dst || cap == 0 || !base_path || !base_path[0] || !new_ext || !new_ext[0]) {
+        return 0;
+    }
+    const char *slash = strrchr(base_path, '/');
+    const char *bslash = strrchr(base_path, '\\');
+    const char *sep = (slash > bslash) ? slash : bslash;
+    const char *dot = strrchr(base_path, '.');
+    size_t stem_len = (dot && (!sep || dot > sep)) ? (size_t)(dot - base_path) : strlen(base_path);
+    size_t ext_len = strlen(new_ext);
+    if (stem_len + ext_len + 1 > cap) {
+        return 0;
+    }
+    memcpy(dst, base_path, stem_len);
+    memcpy(dst + stem_len, new_ext, ext_len + 1);
+    return 1;
+}
+
+static int file_exists_rb(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+
 /* -------------------------------------------------------------------------
  * Minimal Streaming Baseline JPEG Encoder (4:4:4, Annex K standard tables)
- * Uses only a 16 KB output buffer so full-frame RGB is never held in RAM.
+ * Uses only a 16 KB output buffer; jpg_writer_t is allocated via tracker
+ * instead of living on CHDK's limited task stack.
  * ------------------------------------------------------------------------- */
 
 #define JPG_BUF_SIZE 16384
@@ -363,8 +390,21 @@ static int jpg_finish(jpg_writer_t *w) {
  * Band-Buffered S Developing Prototype
  * ------------------------------------------------------------------------- */
 
+static int bayer_channel(mf_cfa_t cfa, int y_odd, int x_odd) {
+    /* 0 = R, 1 = G, 2 = B */
+    static const uint8_t CFA_MAP[4][2][2] = {
+        { { 0, 1 }, { 1, 2 } }, /* MF_CFA_RGGB (G7 X, G5 X) */
+        { { 1, 2 }, { 0, 1 } }, /* MF_CFA_GBRG (G15) */
+        { { 1, 0 }, { 2, 1 } }, /* MF_CFA_GRBG */
+        { { 2, 1 }, { 1, 0 } }  /* MF_CFA_BGGR */
+    };
+    int idx = (cfa >= MF_CFA_RGGB && cfa <= MF_CFA_BGGR) ? (int)cfa : 0;
+    return CFA_MAP[idx][y_odd & 1][x_odd & 1];
+}
+
 static uint8_t apply_tone_lut(float lin, const uint8_t *lut, int channel) {
-    /* Simplified film curve + 1D slice from 33^3 LUT for prototype validation */
+    /* Prototype note: samples LUT diagonal only; full 3D tetrahedral interpolation + 1D integer
+     * tone table (avoiding soft-float powf / libm) will replace this for the camera .flt build. */
     if (lin < 0.0f) lin = 0.0f;
     float s = powf(lin / (lin + 0.35f) * 1.35f, 1.0f / 2.2f);
     if (s > 1.0f) s = 1.0f;
@@ -390,38 +430,53 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         return res;
     }
 
-    /* Pre-flight checks (Mina ux-spec.md §6; Bugy CAM-06) */
-    if (req->battery_pct >= 0 && req->battery_pct < MF_BATT_MIN_PCT) {
-        res.err = MF_ERR_BATT;
+    /* Pre-flight order matching Mina ux-spec.md §6: 1) CR2 -> 2) RAM -> 3) Card -> 4) Battery */
+    mf_err_t hdr_err = mf_validate_cr2_header(req->cr2_path);
+    if (hdr_err != MF_ERR_NONE) {
+        res.err = hdr_err;
+        return res;
+    }
+    const mf_raw_source_t *src = req->raw_src;
+    if (src->cr2_sliced || src->width < 4 || src->height < 4 || src->white <= src->black) {
+        res.err = MF_ERR_RAW;
+        return res;
+    }
+
+    size_t sys_free = (req->sys_free_bytes > 0) ? req->sys_free_bytes : req->free_ram_bytes;
+    mf_dev_mode_t mode = mf_dev_pick_mode(req->free_ram_bytes, req->max_block_bytes, sys_free);
+    if (mode == MF_DEV_MODE_NONE) {
+        res.err = MF_ERR_MEM;
         return res;
     }
     if (req->free_card_kb < MF_CARD_MIN_FREE_KB) {
         res.err = MF_ERR_CARD;
         return res;
     }
-    mf_dev_mode_t mode = mf_dev_pick_mode(req->free_ram_bytes, req->max_block_bytes);
-    if (mode == MF_DEV_MODE_NONE) {
-        res.err = MF_ERR_MEM;
-        return res;
-    }
-    mf_err_t hdr_err = mf_validate_cr2_header(req->cr2_path);
-    if (hdr_err != MF_ERR_NONE) {
-        res.err = hdr_err;
-        return res;
-    }
-
-    const mf_raw_source_t *src = req->raw_src;
-    if (src->width < 4 || src->height < 4 || src->white <= src->black) {
-        res.err = MF_ERR_RAW;
+    if (req->battery_pct >= 0 && req->battery_pct < MF_BATT_MIN_PCT) {
+        res.err = MF_ERR_BATT;
         return res;
     }
 
     int out_w = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? MF_S_FALLBACK_WIDTH : MF_S_WIDTH;
     int out_h = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? MF_S_FALLBACK_HEIGHT : MF_S_HEIGHT;
     int band_h = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? MF_S_FALLBACK_BAND_H : MF_S_BAND_H;
+    if (band_h <= 0 || (band_h % 8) != 0) {
+        res.err = MF_ERR_DEV;
+        return res;
+    }
     res.mode_used = mode;
     res.out_width = out_w;
     res.out_height = out_h;
+
+    char tmp_path[512];
+    char old_path[512];
+    if (!mf_make_sibling_path(tmp_path, sizeof(tmp_path), req->out_jpg_path, ".TMP") ||
+        !mf_make_sibling_path(old_path, sizeof(old_path), req->out_jpg_path, ".OLD")) {
+        res.err = MF_ERR_SAVE;
+        return res;
+    }
+    /* Clean up any stale .TMP left by an earlier power loss before starting */
+    remove(tmp_path);
 
     /* Allocate band-streaming working buffers (all freed unconditionally at cleanup) */
     size_t sz_row   = (size_t)src->width * sizeof(uint16_t);
@@ -430,21 +485,22 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
     size_t sz_lut   = (size_t)MF_LUT_BYTES;
     size_t sz_rgb   = (size_t)out_w * (size_t)band_h * 3u;
     size_t sz_jbuf  = (size_t)JPG_BUF_SIZE;
+    size_t sz_jw    = sizeof(jpg_writer_t);
     size_t sz_glow  = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? 0u : (180u * 120u * sizeof(float));
 
-    uint16_t *raw_row   = (uint16_t *)mf_mem_alloc(tracker, sz_row);
-    uint32_t *band_sums = (uint32_t *)mf_mem_alloc(tracker, sz_sums);
-    uint16_t *band_cnts = (uint16_t *)mf_mem_alloc(tracker, sz_cnts);
-    uint8_t  *lut       = (uint8_t  *)mf_mem_alloc(tracker, sz_lut);
-    uint8_t  *band_rgb  = (uint8_t  *)mf_mem_alloc(tracker, sz_rgb);
-    uint8_t  *jpg_buf   = (uint8_t  *)mf_mem_alloc(tracker, sz_jbuf);
-    float    *glow_grid = sz_glow ? (float *)mf_mem_alloc(tracker, sz_glow) : NULL;
+    uint16_t     *raw_row   = (uint16_t     *)mf_mem_alloc(tracker, sz_row);
+    uint32_t     *band_sums = (uint32_t     *)mf_mem_alloc(tracker, sz_sums);
+    uint16_t     *band_cnts = (uint16_t     *)mf_mem_alloc(tracker, sz_cnts);
+    uint8_t      *lut       = (uint8_t      *)mf_mem_alloc(tracker, sz_lut);
+    uint8_t      *band_rgb  = (uint8_t      *)mf_mem_alloc(tracker, sz_rgb);
+    uint8_t      *jpg_buf   = (uint8_t      *)mf_mem_alloc(tracker, sz_jbuf);
+    jpg_writer_t *jw        = (jpg_writer_t *)mf_mem_alloc(tracker, sz_jw);
+    float        *glow_grid = sz_glow ? (float *)mf_mem_alloc(tracker, sz_glow) : NULL;
 
-    char tmp_path[512];
     int tmp_created = 0;
     FILE *fp = NULL;
 
-    if (!raw_row || !band_sums || !band_cnts || !lut || !band_rgb || !jpg_buf || (sz_glow && !glow_grid)) {
+    if (!raw_row || !band_sums || !band_cnts || !lut || !band_rgb || !jpg_buf || !jw || (sz_glow && !glow_grid)) {
         res.err = MF_ERR_MEM;
         goto cleanup;
     }
@@ -469,11 +525,6 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         goto cleanup;
     }
 
-    /* Prepare temporary output file for atomic save (.TMP -> rename to .JPG) */
-    if (snprintf(tmp_path, sizeof(tmp_path), "%s.TMP", req->out_jpg_path) >= (int)sizeof(tmp_path)) {
-        res.err = MF_ERR_SAVE;
-        goto cleanup;
-    }
     fp = fopen(tmp_path, "wb");
     if (!fp) {
         res.err = MF_ERR_SAVE;
@@ -481,8 +532,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
     }
     tmp_created = 1;
 
-    jpg_writer_t jw;
-    jpg_start(&jw, fp, jpg_buf, out_w, out_h);
+    jpg_start(jw, fp, jpg_buf, out_w, out_h);
     if (req->on_progress) req->on_progress(req->cb_ctx, 1, 25);
 
     /* Steps 2 & 3: Developing + Streaming JPEG band by band (25% -> 85%) */
@@ -518,8 +568,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
             for (int sx = 0; sx < src->width; ++sx) {
                 int ox = (int)((int64_t)sx * out_w / src->width);
                 if (ox >= out_w) ox = out_w - 1;
-                /* RGGB Bayer channel: (0,0)=R(0), (0,1)=G(1), (1,0)=G(1), (1,1)=B(2) */
-                int ch = row_odd ? ((sx & 1) ? 2 : 1) : ((sx & 1) ? 1 : 0);
+                int ch = bayer_channel(src->cfa, row_odd, sx & 1);
                 int v = (int)raw_row[sx] - src->black;
                 if (v < 0) v = 0;
                 size_t idx = ((size_t)oy * (size_t)out_w + (size_t)ox) * 3u + (size_t)ch;
@@ -540,8 +589,8 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
             }
         }
 
-        jpg_encode_band(&jw, band_rgb, out_w, cur_h);
-        if (jw.io_err) {
+        jpg_encode_band(jw, band_rgb, out_w, cur_h);
+        if (jw->io_err) {
             res.err = MF_ERR_SAVE;
             goto cleanup;
         }
@@ -553,9 +602,16 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         }
     }
 
-    /* Step 4: Saving (85% -> 100%, keys locked, atomic .TMP -> .JPG) */
+    /* Final cancel check BEFORE entering Step 4 Saving ("Nothing is saved" guarantee) */
+    if (req->should_cancel && req->should_cancel(req->cb_ctx)) {
+        res.canceled = 1;
+        res.err = MF_ERR_NONE;
+        goto cleanup;
+    }
+
+    /* Step 4: Saving (85% -> 100%, keys locked, safe .JPG -> .OLD, .TMP -> .JPG, remove .OLD) */
     if (req->on_enter_saving) req->on_enter_saving(req->cb_ctx, 90);
-    int ok_finish = jpg_finish(&jw);
+    int ok_finish = jpg_finish(jw);
     int ok_close = (fclose(fp) == 0);
     fp = NULL;
     if (!ok_finish || !ok_close) {
@@ -563,12 +619,29 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         goto cleanup;
     }
 
-    remove(req->out_jpg_path);
+    int had_old = 0;
+    if (file_exists_rb(req->out_jpg_path)) {
+        remove(old_path);
+        if (rename(req->out_jpg_path, old_path) != 0) {
+            res.err = MF_ERR_SAVE;
+            goto cleanup;
+        }
+        had_old = 1;
+    }
+
     if (rename(tmp_path, req->out_jpg_path) != 0) {
+        if (had_old) {
+            /* Restore previous JPEG so neither old nor new is lost */
+            rename(old_path, req->out_jpg_path);
+        }
         res.err = MF_ERR_SAVE;
         goto cleanup;
     }
     tmp_created = 0;
+    if (had_old) {
+        remove(old_path);
+    }
+
     if (req->on_progress) req->on_progress(req->cb_ctx, 4, 100);
     res.err = MF_ERR_NONE;
 
@@ -576,6 +649,7 @@ cleanup:
     if (fp) fclose(fp);
     if (tmp_created) remove(tmp_path);
     mf_mem_free(tracker, glow_grid, sz_glow);
+    mf_mem_free(tracker, jw, sz_jw);
     mf_mem_free(tracker, jpg_buf, sz_jbuf);
     mf_mem_free(tracker, band_rgb, sz_rgb);
     mf_mem_free(tracker, lut, sz_lut);

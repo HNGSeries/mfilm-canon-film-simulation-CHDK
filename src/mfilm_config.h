@@ -27,21 +27,35 @@ typedef enum {
 
 #define MF_S_WIDTH              720
 #define MF_S_HEIGHT             480
-#define MF_S_BAND_H             16      /* Matches Baseline JPEG MCU multiple */
+#define MF_S_BAND_H             16      /* Multiple of 8 (Baseline JPEG MCU) */
 
 #define MF_S_FALLBACK_WIDTH     540
 #define MF_S_FALLBACK_HEIGHT    360
-#define MF_S_FALLBACK_BAND_H    8
+#define MF_S_FALLBACK_BAND_H    8       /* Multiple of 8 (Baseline JPEG MCU) */
+
+/* Bayer CFA pattern at crop origin */
+typedef enum {
+    MF_CFA_RGGB = 0,        /* PowerShot G7 X, G5 X */
+    MF_CFA_GBRG = 1,        /* PowerShot G15 */
+    MF_CFA_GRBG = 2,
+    MF_CFA_BGGR = 3
+} mf_cfa_t;
 
 /* Film 3D LUT dimensions (compatible with M-Film FOL1 33^3 LOOKnn.LUT) */
 #define MF_LUT_GRID             33
 #define MF_LUT_BYTES            (MF_LUT_GRID * MF_LUT_GRID * MF_LUT_GRID * 3) /* 107,811 B */
 
-/* Memory budget thresholds in bytes (see docs/architecture-s-prototype.md) */
-#define MF_RAM_SAFETY_FLOOR     (400u * 1024u)      /* CHDK Canon heap safety floor */
-#define MF_RAM_MODE_A_MIN       (2867u * 1024u)     /* >= 2.80 MB: single-pass 720x480 (G5 X EXMEM) */
-#define MF_RAM_MODE_B_MIN       (1126u * 1024u)     /* >= 1.10 MB: streaming 720x480 (G7 X primary) */
-#define MF_RAM_MODE_C_MIN       (870u * 1024u)      /* >= 0.85 MB: low-RAM fallback 540x360 */
+/* Unified v0 RAM budget formula (see docs/architecture-s-prototype.md §4):
+ * - Canon system heap floor: 400 KB (CHDK malloc draws ARAM -> EXMEM -> system).
+ * - Mode B (streaming 720x480): 534 KB working + 400 KB floor + 90 KB margin = 1024 KB in-module
+ *   (pre-load probe adds +120 KB for unloaded .flt -> 1144 KB).
+ * - Mode C (fallback 540x360):  300 KB working + 400 KB floor + 68 KB margin =  768 KB in-module
+ *   (pre-load probe adds +120 KB for unloaded .flt ->  888 KB).
+ * Mode A (single-pass ~2.3 MB) is deferred out of v0; v0 runs Mode B on both G7 X and G5 X. */
+#define MF_RAM_MODULE_BYTES     (120u * 1024u)
+#define MF_RAM_SYS_FLOOR        (400u * 1024u)
+#define MF_RAM_MODE_B_MIN       (1024u * 1024u)
+#define MF_RAM_MODE_C_MIN       (768u * 1024u)
 #define MF_RAM_MODE_B_MAXBLK    (140u * 1024u)      /* Largest single buffer in Mode B (~135 KB) */
 #define MF_RAM_MODE_C_MAXBLK    (110u * 1024u)      /* Largest single buffer in Mode C (~106 KB LUT) */
 
@@ -49,12 +63,11 @@ typedef enum {
 #define MF_CARD_MIN_FREE_KB     2048u               /* >= 2 MB free on SD before developing S */
 #define MF_BATT_MIN_PCT         10                  /* < 10% refuses develop with E-BATT */
 
-/* Developing RAM execution mode */
+/* Developing RAM execution mode (v0: Mode B primary, Mode C fallback) */
 typedef enum {
     MF_DEV_MODE_NONE = 0,
-    MF_DEV_MODE_A_SINGLE_PASS = 1,
-    MF_DEV_MODE_B_STREAMING_S = 2,
-    MF_DEV_MODE_C_FALLBACK_S_LITE = 3
+    MF_DEV_MODE_B_STREAMING_S = 1,
+    MF_DEV_MODE_C_FALLBACK_S_LITE = 2
 } mf_dev_mode_t;
 
 /* 7-color palette tokens (Mina ux-spec.md §2.3, mapped to CHDK 32-color palette on camera) */

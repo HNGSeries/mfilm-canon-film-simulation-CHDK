@@ -53,8 +53,8 @@ typedef struct {
     int selected_frame;
     int frame_count;
     mf_size_t selected_size;    /* Always MF_SIZE_S in v0 */
-    int s_width;                /* 720 (Mode A/B) or 540 (Mode C fallback) */
-    int s_height;               /* 480 (Mode A/B) or 360 (Mode C fallback) */
+    int s_width;                /* 720 (Mode B) or 540 (Mode C fallback) */
+    int s_height;               /* 480 (Mode B) or 360 (Mode C fallback) */
     int dev_step;               /* 1..4 */
     int dev_percent;            /* 0..100 monotonic non-decreasing */
     mf_err_t last_err;
@@ -65,6 +65,9 @@ typedef struct {
 
 void mf_menu_init(mf_menu_state_t *st, int film_count);
 
+/* Update S display resolution on S6 according to selected RAM execution mode (Mode B vs Mode C). */
+void mf_menu_set_dev_mode(mf_menu_state_t *st, mf_dev_mode_t mode);
+
 /* Process one key press. Instant state transition; no animations. */
 mf_action_t mf_menu_key(mf_menu_state_t *st, mf_key_t key);
 
@@ -74,8 +77,11 @@ void mf_menu_set_progress(mf_menu_state_t *st, int step, int percent);
 /* Enter saving state (Step 4 of 4, locks all keys until finish/error). */
 void mf_menu_enter_saving(mf_menu_state_t *st, int percent);
 
-/* Finish developing -> S9 Done, or show S11 Error on failure. */
-void mf_menu_finish_dev(mf_menu_state_t *st, mf_err_t err, const char *out_name);
+/* Finish developing:
+ * - canceled != 0 -> returns cleanly to S5 (Frames), never S9 Done
+ * - err == MF_ERR_NONE -> S9 Done with out_name
+ * - err != MF_ERR_NONE -> S11 Error with error code */
+void mf_menu_finish_dev(mf_menu_state_t *st, mf_err_t err, int canceled, const char *out_name);
 
 /* Render current screen to a 45x15 ASCII grid (each row 45 chars + '\0'). */
 void mf_menu_render(const mf_menu_state_t *st, char grid[MF_GRID_ROWS][MF_GRID_COLS + 1]);

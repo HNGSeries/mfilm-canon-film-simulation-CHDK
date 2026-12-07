@@ -8,22 +8,36 @@
 --]]
 
 -- M-Film CHDK Day-1 Hardware Probe (untested on real camera hardware yet).
+-- NOTE: CHDK Lua uses integer LUA_NUMBER and disables math.floor; never call math.floor here.
 -- 1. Detects camera model, firmware sub, CHDK version, propset, battery, disk free space.
 -- 2. Measures Free Memory / ARAM / EXMEM in current mode (run once in Play, once in Rec).
--- 3. Evaluates measured RAM against M-Film S (720x480) prototype budgets:
---      Mode A (single-pass 720x480) : >= 2867 KB free
---      Mode B (streaming 720x480)   : >= 1126 KB free  (524 KB working + 400 KB floor + margin)
---      Mode C (fallback 540x360)    : >=  870 KB free  (300 KB working + 400 KB floor + margin)
--- 4. Optionally writes ROLL_001.TXT in the active DCIM folder (Darkrooms-compatible format)
---    without modifying or deleting any .CR2 files.
+-- 3. Evaluates measured RAM against unified M-Film v0 S budgets (pre-load adds +120 KB for .flt):
+--      System heap safety floor      : system_free >= 400 KB (Canon heap must never drop below floor)
+--      Mode B (streaming 720x480)    : total_free >= 1144 KB (534 working + 120 module + 400 floor + 90 margin), maxblk >= 140 KB
+--      Mode C (fallback 540x360)     : total_free >=  888 KB (300 working + 120 module + 400 floor + 68 margin), maxblk >= 110 KB
+-- 4. Optionally tests writing ROLL_001.TXT in the active DCIM folder (Darkrooms-compatible format).
+--    NEVER overwrites an existing ROLL_001.TXT; skips safely if already present.
+--    Tester: delete the dummy ROLL_001.TXT after verifying read-back in Darkrooms.
 
 local FILMS = { [0] = "portra400", [1] = "gold200", [2] = "hp5" }
 local LOG_DIR = "A/MFILM"
 local LOG_PATH = LOG_DIR .. "/PROBE.LOG"
 
+local SYS_FLOOR_KB   = 400
+local MODE_B_MIN_KB  = 1144
+local MODE_B_BLK_KB  = 140
+local MODE_C_MIN_KB  = 888
+local MODE_C_BLK_KB  = 110
+
+-- Integer KB conversion without math.floor (works on both CHDK int Lua and desktop float Lua)
+local function to_kb(bytes)
+    if not bytes then return nil end
+    return (bytes - (bytes % 1024)) / 1024
+end
+
 local function fmt_kb(bytes)
     if not bytes then return "N/A" end
-    return string.format("%d KB (%d B)", math.floor(bytes / 1024), bytes)
+    return string.format("%d KB (%d B)", to_kb(bytes), bytes)
 end
 
 local function read_mem(pool)
@@ -53,6 +67,21 @@ local function ensure_dir(path)
     end
 end
 
+local function file_exists(path)
+    if type(os.stat) == "function" then
+        local ok, st = pcall(os.stat, path)
+        if ok and st then
+            return true
+        end
+    end
+    local rf = io.open(path, "rb")
+    if rf then
+        rf:close()
+        return true
+    end
+    return false
+end
+
 local function append_log(lines)
     ensure_dir(LOG_DIR)
     local fh = io.open(LOG_PATH, "a")
@@ -68,6 +97,7 @@ local function append_log(lines)
 end
 
 local function assess_ram(sys_m, exm_m, comb_m)
+    local sys_free_kb = (sys_m and sys_m.free_size) and to_kb(sys_m.free_size) or 0
     local best_free = 0
     local best_blk = 0
     if comb_m and comb_m.free_size then
@@ -88,16 +118,16 @@ local function assess_ram(sys_m, exm_m, comb_m)
         end
     end
 
-    local free_kb = math.floor(best_free / 1024)
-    local blk_kb = math.floor(best_blk / 1024)
-    if free_kb >= 2867 and blk_kb >= 140 then
-        return "MODE_A_SINGLE_PASS_720x480", free_kb, blk_kb
-    elseif free_kb >= 1126 and blk_kb >= 140 then
-        return "MODE_B_STREAMING_720x480", free_kb, blk_kb
-    elseif free_kb >= 870 and blk_kb >= 110 then
-        return "MODE_C_FALLBACK_540x360", free_kb, blk_kb
+    local free_kb = to_kb(best_free) or 0
+    local blk_kb = to_kb(best_blk) or 0
+    if sys_free_kb < SYS_FLOOR_KB then
+        return "E-MEM_SYS_HEAP_BELOW_400KB_FLOOR", free_kb, blk_kb, sys_free_kb
+    elseif free_kb >= MODE_B_MIN_KB and blk_kb >= MODE_B_BLK_KB then
+        return "MODE_B_STREAMING_720x480", free_kb, blk_kb, sys_free_kb
+    elseif free_kb >= MODE_C_MIN_KB and blk_kb >= MODE_C_BLK_KB then
+        return "MODE_C_FALLBACK_540x360", free_kb, blk_kb, sys_free_kb
     else
-        return "E-MEM_INSUFFICIENT_FOR_ONCAM_S", free_kb, blk_kb
+        return "E-MEM_INSUFFICIENT_FOR_ONCAM_S", free_kb, blk_kb, sys_free_kb
     end
 end
 
@@ -125,6 +155,12 @@ local function test_write_roll_log(film_key)
         end
     end
     local roll_path = img_dir .. "/ROLL_001.TXT"
+
+    -- Never overwrite an existing roll log on the card
+    if file_exists(roll_path) then
+        return "SKIP", roll_path .. " already exists (not overwritten)"
+    end
+
     local ts = now_iso()
     local frame_name = "IMG_0001.CR2"
     if type(get_exp_count) == "function" then
@@ -137,7 +173,7 @@ local function test_write_roll_log(film_key)
     local content = format_roll_log(1, film_key, 36, ts, frame_name, ts)
     local fh = io.open(roll_path, "wb")
     if not fh then
-        return false, "E-LOG: open failed for " .. roll_path
+        return "FAIL", "E-LOG: open failed for " .. roll_path
     end
     fh:write(content)
     fh:close()
@@ -145,14 +181,14 @@ local function test_write_roll_log(film_key)
     -- Read-back verification (must not touch any .CR2 files)
     local rf = io.open(roll_path, "rb")
     if not rf then
-        return false, "E-LOG: read-back failed for " .. roll_path
+        return "FAIL", "E-LOG: read-back failed for " .. roll_path
     end
     local got = rf:read("*a")
     rf:close()
     if got ~= content then
-        return false, "E-LOG: content mismatch on " .. roll_path
+        return "FAIL", "E-LOG: content mismatch on " .. roll_path
     end
-    return true, roll_path .. " (" .. tostring(#got) .. " B)"
+    return "PASS", roll_path .. " (" .. tostring(#got) .. " B - delete after verifying)"
 end
 
 -- Main execution
@@ -171,7 +207,7 @@ local sys_m = read_mem("system")
 local aram_m = read_mem("aram")
 local exm_m = read_mem("exmem")
 local comb_m = read_mem("combined")
-local verdict, free_kb, blk_kb = assess_ram(sys_m, exm_m, comb_m)
+local verdict, free_kb, blk_kb, sys_free_kb = assess_ram(sys_m, exm_m, comb_m)
 
 local report = {
     "=== M-Film CHDK Probe v0 ===",
@@ -187,14 +223,14 @@ local report = {
     "mem_system  = free " .. fmt_kb(sys_m and sys_m.free_size) .. " | maxblk " .. fmt_kb(sys_m and sys_m.free_block_max_size),
     "mem_aram    = free " .. fmt_kb(aram_m and aram_m.free_size) .. " | maxblk " .. fmt_kb(aram_m and aram_m.free_block_max_size),
     "mem_exmem   = free " .. fmt_kb(exm_m and exm_m.free_size) .. " | maxblk " .. fmt_kb(exm_m and exm_m.free_block_max_size),
-    "mem_total   = free " .. tostring(free_kb) .. " KB | maxblk " .. tostring(blk_kb) .. " KB",
+    "mem_total   = free " .. tostring(free_kb) .. " KB | maxblk " .. tostring(blk_kb) .. " KB | sys_free " .. tostring(sys_free_kb) .. " KB",
     "s_verdict   = " .. verdict,
 }
 
 if t == 1 then
     local film_key = FILMS[f] or "portra400"
-    local ok, msg = test_write_roll_log(film_key)
-    table.insert(report, "roll_test   = " .. (ok and "PASS " or "FAIL ") .. msg)
+    local status, msg = test_write_roll_log(film_key)
+    table.insert(report, "roll_test   = " .. status .. " " .. msg)
 else
     table.insert(report, "roll_test   = SKIPPED (set t=1 to test ROLL_001.TXT)")
 end

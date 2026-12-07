@@ -58,7 +58,8 @@ mf_err_t mf_roll_write_header(const char *log_path, const mf_roll_header_t *hdr)
     if (n <= 0 || (size_t)n >= sizeof(buf)) {
         return MF_ERR_LOG;
     }
-    return write_all(log_path, O_WRONLY | O_CREAT | O_TRUNC, buf, (size_t)n);
+    /* O_EXCL prevents overwriting an existing real roll log on the card */
+    return write_all(log_path, O_WRONLY | O_CREAT | O_EXCL, buf, (size_t)n);
 }
 
 mf_err_t mf_roll_append_frame(const char *log_path, int frame_no, const char *filename,

@@ -1,12 +1,11 @@
-"""Compile and run the mfilm-chdk C core test harness and Python integration tests on PC.
+"""Compile and run the mfilm-chdk C core test harness (including ASan/UBSan on GCC/WSL)
+and Python integration tests on PC, then clean build/ and tests/out/ by default.
 
 Usage:
-    python tests/run_pc_tests.py
-
-On Windows, uses WSL GCC when available (matching the host's M-Film C test setup and avoiding
-unsigned Windows .exe blocks under Windows Application Control), otherwise native GCC/Clang/MSVC.
+    python tests/run_pc_tests.py [--keep-artifacts]
 """
 
+import argparse
 import os
 import shutil
 import subprocess
@@ -51,7 +50,11 @@ def compile_and_run_c():
         cmd = (
             f"cd '{wsl_root}' && "
             f"gcc -Wall -Wextra -Werror -std=c99 -O2 -Isrc {srcs} -lm -o build/test_mfilm_core && "
-            f"./build/test_mfilm_core"
+            f"./build/test_mfilm_core && "
+            f"echo '=== Running ASan + UBSan pass via WSL GCC ===' && "
+            f"gcc -Wall -Wextra -Werror -std=c99 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer "
+            f"-Isrc {srcs} -lm -o build/test_mfilm_core_san && "
+            f"./build/test_mfilm_core_san"
         )
         run(["wsl", "-e", "bash", "-lc", cmd])
         return
@@ -76,11 +79,25 @@ def compile_and_run_c():
     run([str(exe)])
 
 
+def cleanup():
+    for d in (BUILD, OUT):
+        if d.exists():
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
-    compile_and_run_c()
-    print("=== Running Python PC integration tests (JPEG + Darkrooms ROLL_001.TXT) ===")
-    py = str(DARKROOMS_VENV_PY) if DARKROOMS_VENV_PY.is_file() else sys.executable
-    run([py, "-m", "unittest", "discover", "-s", "tests", "-p", "test_pc_integration.py", "-v"])
+    ap = argparse.ArgumentParser(description="Compile and run mfilm-chdk PC tests.")
+    ap.add_argument("--keep-artifacts", action="store_true", help="Keep build/ and tests/out/ after tests finish.")
+    args = ap.parse_args()
+
+    try:
+        compile_and_run_c()
+        print("=== Running Python PC integration tests (JPEG + Darkrooms ROLL_001.TXT + CHDK Lua check) ===")
+        py = str(DARKROOMS_VENV_PY) if DARKROOMS_VENV_PY.is_file() else sys.executable
+        run([py, "-m", "unittest", "discover", "-s", "tests", "-p", "test_pc_integration.py", "-v"])
+    finally:
+        if not args.keep_artifacts:
+            cleanup()
 
 
 if __name__ == "__main__":

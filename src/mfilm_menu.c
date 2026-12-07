@@ -42,6 +42,17 @@ void mf_menu_init(mf_menu_state_t *st, int film_count) {
     copy_str(st->frame_name, sizeof(st->frame_name), "IMG_0001.CR2");
 }
 
+void mf_menu_set_dev_mode(mf_menu_state_t *st, mf_dev_mode_t mode) {
+    if (!st) return;
+    int w = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? MF_S_FALLBACK_WIDTH : MF_S_WIDTH;
+    int h = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? MF_S_FALLBACK_HEIGHT : MF_S_HEIGHT;
+    if (st->s_width != w || st->s_height != h) {
+        st->s_width = w;
+        st->s_height = h;
+        st->dirty = 1;
+    }
+}
+
 static void go_screen(mf_menu_state_t *st, mf_screen_t next, int cursor) {
     st->screen = next;
     st->cursor = cursor;
@@ -75,13 +86,19 @@ mf_action_t mf_menu_key(mf_menu_state_t *st, mf_key_t key) {
             return MF_ACT_NONE;
 
         case MF_SCR_HOME:
+            /* ux-spec.md §5: when roll_open=1 -> 0:Continue shooting, 1:Darkroom, 2:Load film;
+             * when roll_open=0 -> 0:Load film, 1:Darkroom, 2:Continue shooting. */
             if (is_up && st->cursor > 0) { st->cursor--; st->dirty = 1; }
             else if (is_dn && st->cursor < 2) { st->cursor++; st->dirty = 1; }
             else if (key == MF_KEY_MENU) { go_screen(st, MF_SCR_SHOOT, 0); }
             else if (key == MF_KEY_SET) {
-                if (st->cursor == 0) go_screen(st, MF_SCR_LOAD, st->selected_film);
-                else if (st->cursor == 1) go_screen(st, MF_SCR_ROLLS, 0);
-                else go_screen(st, MF_SCR_SHOOT, 0);
+                if (st->cursor == 1) {
+                    go_screen(st, MF_SCR_ROLLS, 0);
+                } else if ((st->roll_open && st->cursor == 0) || (!st->roll_open && st->cursor == 2)) {
+                    go_screen(st, MF_SCR_SHOOT, 0);
+                } else {
+                    go_screen(st, MF_SCR_LOAD, st->selected_film);
+                }
             }
             return MF_ACT_NONE;
 
@@ -118,7 +135,7 @@ mf_action_t mf_menu_key(mf_menu_state_t *st, mf_key_t key) {
 
         case MF_SCR_ROLLS:
             if (key == MF_KEY_MENU) go_screen(st, MF_SCR_HOME, 1);
-            else if (key == MF_KEY_SET) go_screen(st, MF_SCR_FRAMES, 0);
+            else if (key == MF_KEY_SET) go_screen(st, MF_SCR_FRAMES, st->selected_frame);
             return MF_ACT_NONE;
 
         case MF_SCR_FRAMES:
@@ -166,9 +183,17 @@ mf_action_t mf_menu_key(mf_menu_state_t *st, mf_key_t key) {
             else if (is_dn && st->cursor < 2) { st->cursor++; st->dirty = 1; }
             else if (key == MF_KEY_MENU) { go_screen(st, MF_SCR_FRAMES, st->selected_frame); }
             else if (key == MF_KEY_SET) {
-                if (st->cursor == 0) go_screen(st, MF_SCR_VIEW, 0);
-                else if (st->cursor == 1) go_screen(st, MF_SCR_FRAMES, st->selected_frame);
-                else go_screen(st, MF_SCR_SHOOT, 0);
+                if (st->cursor == 0) {
+                    go_screen(st, MF_SCR_VIEW, 0);
+                } else if (st->cursor == 1) {
+                    /* Advance to next frame when developing another frame (ux-spec.md §5) */
+                    if (st->selected_frame + 1 < st->frame_count) {
+                        st->selected_frame++;
+                    }
+                    go_screen(st, MF_SCR_FRAMES, st->selected_frame);
+                } else {
+                    go_screen(st, MF_SCR_SHOOT, 0);
+                }
             }
             return MF_ACT_NONE;
 
@@ -179,8 +204,13 @@ mf_action_t mf_menu_key(mf_menu_state_t *st, mf_key_t key) {
             return MF_ACT_NONE;
 
         case MF_SCR_ERROR:
+            /* ux-spec.md §6: E-LOG returns to S1 Home; all other errors return to S5 Frames. */
             if (key == MF_KEY_SET || key == MF_KEY_MENU) {
-                go_screen(st, MF_SCR_FRAMES, st->selected_frame);
+                if (st->last_err == MF_ERR_LOG) {
+                    go_screen(st, MF_SCR_HOME, 0);
+                } else {
+                    go_screen(st, MF_SCR_FRAMES, st->selected_frame);
+                }
             }
             return MF_ACT_NONE;
 
@@ -212,15 +242,22 @@ void mf_menu_enter_saving(mf_menu_state_t *st, int percent) {
     st->dirty = 1;
 }
 
-void mf_menu_finish_dev(mf_menu_state_t *st, mf_err_t err, const char *out_name) {
+void mf_menu_finish_dev(mf_menu_state_t *st, mf_err_t err, int canceled, const char *out_name) {
     if (!st) return;
     st->last_err = err;
+    if (canceled) {
+        /* Canceled: never show S9 DONE; return cleanly to S5 Frames */
+        st->out_name[0] = '\0';
+        go_screen(st, MF_SCR_FRAMES, st->selected_frame);
+        return;
+    }
     if (err == MF_ERR_NONE) {
         st->dev_step = 4;
         st->dev_percent = 100;
         copy_str(st->out_name, sizeof(st->out_name), out_name);
         go_screen(st, MF_SCR_DONE, 0);
     } else {
+        st->out_name[0] = '\0';
         go_screen(st, MF_SCR_ERROR, 0);
     }
 }
@@ -247,9 +284,15 @@ void mf_menu_render(const mf_menu_state_t *st, char grid[MF_GRID_ROWS][MF_GRID_C
 
         case MF_SCR_HOME:
             grid_put(grid, 0, 1, "M-FILM | HOME");
-            grid_put(grid, 3, 2, st->cursor == 0 ? "> Load film" : "  Load film");
-            grid_put(grid, 4, 2, st->cursor == 1 ? "> Darkroom" : "  Darkroom");
-            grid_put(grid, 5, 2, st->cursor == 2 ? "> Continue shooting" : "  Continue shooting");
+            if (st->roll_open) {
+                grid_put(grid, 3, 2, st->cursor == 0 ? "> Continue shooting" : "  Continue shooting");
+                grid_put(grid, 4, 2, st->cursor == 1 ? "> Darkroom" : "  Darkroom");
+                grid_put(grid, 5, 2, st->cursor == 2 ? "> Load film" : "  Load film");
+            } else {
+                grid_put(grid, 3, 2, st->cursor == 0 ? "> Load film" : "  Load film");
+                grid_put(grid, 4, 2, st->cursor == 1 ? "> Darkroom" : "  Darkroom");
+                grid_put(grid, 5, 2, st->cursor == 2 ? "> Continue shooting" : "  Continue shooting");
+            }
             grid_put(grid, 14, 1, "[SET] Open   [MENU] Close");
             break;
 
@@ -285,6 +328,7 @@ void mf_menu_render(const mf_menu_state_t *st, char grid[MF_GRID_ROWS][MF_GRID_C
         case MF_SCR_CONFIRM_STOP:
             grid_put(grid, 0, 1, "M-FILM | STOP?");
             grid_put(grid, 4, 2, "Stop developing this frame?");
+            grid_put(grid, 5, 2, "Nothing is saved.");
             grid_put(grid, 14, 1, "[SET] Stop   [MENU] Keep going");
             break;
 
