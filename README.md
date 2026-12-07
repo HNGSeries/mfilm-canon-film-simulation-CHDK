@@ -8,7 +8,7 @@ This repository is kept separate from the Canon EOS / Magic Lantern code and fro
 > - This private repository (`HNGSeries/mfilm-chdk`) holds the prototype: an architecture document, a CHDK Lua probe script, and a C core that has been compiled and tested on a PC.
 > - **No test has been run on a real PowerShot camera yet.**
 > - There is no release, tag, or downloadable build.
-> - No license has been chosen yet.
+> - Licensed under the GNU General Public License, version 2 (GPLv2). See [LICENSE](LICENSE).
 
 ## Goal
 
@@ -69,7 +69,8 @@ Sliced `.CR2` files (for example from the G15) are rejected with `E-RAW` in v0.
 │   ├── test_mfilm_core.c             # C test harness (RAM, 5472 px width, leaks, O_EXCL, safe overwrite, cancel, CFA, slices, S6 lock)
 │   ├── test_pc_integration.py        # JPEG check, Darkrooms rolls.py read-back, CHDK Lua check (no math.floor)
 │   └── run_pc_tests.py               # Builds with WSL GCC (plus an ASan/UBSan pass), native GCC/Clang or MSVC, runs the tests, cleans up
-└── .gitignore
+├── .gitignore
+└── LICENSE                           # GNU General Public License, version 2 (GPLv2)
 ```
 
 ## Running the PC tests
@@ -109,3 +110,7 @@ None of the following has been tested on real hardware. See the full list in [do
 
 - All project content is in English.
 - No push to `main`, merge, or release without approval from the project owner.
+
+## License
+
+This project is licensed under the GNU General Public License, version 2 (GPLv2), the same license as CHDK. The full text is in [LICENSE](LICENSE).
