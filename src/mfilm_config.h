@@ -48,8 +48,8 @@ typedef enum {
 
 /* Bayer CFA pattern at crop origin */
 typedef enum {
-    MF_CFA_RGGB = 0,        /* PowerShot G7 X, G5 X */
-    MF_CFA_GBRG = 1,        /* PowerShot G15 */
+    MF_CFA_RGGB = 0,        /* PowerShot G7 X, G5 X, G7 X Mark II, G16, G1 X, SX50 HS, G12, S95 */
+    MF_CFA_GBRG = 1,        /* PowerShot G15, S110 */
     MF_CFA_GRBG = 2,
     MF_CFA_BGGR = 3
 } mf_cfa_t;

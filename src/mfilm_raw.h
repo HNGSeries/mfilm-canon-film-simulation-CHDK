@@ -14,8 +14,8 @@ typedef struct {
     int white;              /* White level (4095 on G7 X, 16383 on G5 X) */
     int wb_q12[3];          /* R, G, B white balance multipliers, Q12 (4096 = 1.0); all 0 -> 1.0 */
     int matrix_q12[3][3];   /* Camera RGB -> linear sRGB, Q12; all 0 -> identity */
-    mf_cfa_t cfa;           /* Bayer CFA at the crop origin (RGGB for G7 X/G5 X, GBRG for G15) */
-    int cr2_sliced;         /* 0 = unsliced row-by-row (G7 X/G5 X), 1 = sliced CR2 (G15 -> E-RAW in v0) */
+    mf_cfa_t cfa;           /* Bayer CFA at the crop origin (GBRG on G15 / S110, RGGB on the others) */
+    int cr2_sliced;         /* 0 = unsliced row-by-row (G7 X/G5 X), 1 = sliced CR2 (G15, S110, G12, S95); for reports */
     void *ctx;
     /* Fill row_buf[0..width-1] with active row y (0..height-1). Within one pass rows are requested
      * in increasing order. Returns 1 on OK, 0 on error. */

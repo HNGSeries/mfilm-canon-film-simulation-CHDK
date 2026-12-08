@@ -565,25 +565,49 @@ static const uint8_t MF_PLAIN_PRINT[33] = {
     255,
 };
 
-/* Camera RGB -> linear sRGB (Q12) and daylight balance R, G, B (Q12, G = 4096). */
+/* Camera RGB -> linear sRGB (Q12) and daylight balance R, G, B (Q12, G = 4096);
+ * nominal black level at black_bits precision. */
 typedef struct {
     const char *model;
     int cfa_at_origin;
+    int black;
+    int black_bits;
     int16_t rgb_cam_q12[3][3];
     int16_t daylight_q12[3];
 } mf_camera_color_t;
 
-#define MF_CAMERA_COUNT 3
+#define MF_CAMERA_COUNT 10
 static const mf_camera_color_t MF_CAMERAS[MF_CAMERA_COUNT] = {
-    { "Canon PowerShot G7 X", 0,
+    { "Canon PowerShot G7 X", 0, 512, 12,
       { { 5787, -868, -824 }, { -987, 6480, -1397 }, { 24, -1930, 6002 } },
       { 10025, 4096, 6580 } },
-    { "Canon PowerShot G5 X", 0,
+    { "Canon PowerShot G5 X", 0, 2048, 14,
       { { 5787, -868, -824 }, { -987, 6480, -1397 }, { 24, -1930, 6002 } },
       { 10025, 4096, 6580 } },
-    { "Canon PowerShot G15", 1,
+    { "Canon PowerShot G16", 0, 128, 12,
+      { { 6578, -1655, -827 }, { -968, 6695, -1630 }, { 164, -2122, 6053 } },
+      { 10347, 4096, 6152 } },
+    { "Canon PowerShot G7 X Mark II", 0, 2048, 14,
+      { { 5787, -868, -824 }, { -987, 6480, -1397 }, { 24, -1930, 6002 } },
+      { 10025, 4096, 6580 } },
+    { "Canon PowerShot G15", 1, 128, 12,
       { { 6943, -2268, -579 }, { -776, 7176, -2303 }, { -65, -1596, 5757 } },
       { 10608, 4096, 8780 } },
+    { "Canon PowerShot S110", 1, 128, 12,
+      { { 6688, -2018, -573 }, { -821, 7221, -2304 }, { -50, -1589, 5735 } },
+      { 10345, 4096, 8761 } },
+    { "Canon PowerShot G1 X", 0, 512, 14,
+      { { 7429, -3808, 475 }, { -969, 6814, -1749 }, { 89, -2080, 6086 } },
+      { 9390, 4096, 5838 } },
+    { "Canon PowerShot SX50 HS", 0, 128, 12,
+      { { 5966, -1115, -755 }, { -1229, 6894, -1569 }, { 75, -2272, 6293 } },
+      { 7509, 4096, 6496 } },
+    { "Canon PowerShot G12", 0, 128, 12,
+      { { 5678, -723, -859 }, { -1307, 7252, -1849 }, { 98, -2045, 6042 } },
+      { 7531, 4096, 7731 } },
+    { "Canon PowerShot S95", 0, 128, 12,
+      { { 5388, -385, -906 }, { -1296, 7244, -1851 }, { 74, -1939, 5961 } },
+      { 7859, 4096, 7315 } },
 };
 
 #endif /* MFILM_TABLES_H */

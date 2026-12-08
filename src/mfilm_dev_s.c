@@ -529,8 +529,8 @@ static int jpg_finish(jpg_writer_t *w) {
  * ------------------------------------------------------------------------- */
 
 static const uint8_t CFA_LAYOUT[4][2][2] = {    /* 0 = R, 1 = G, 2 = B */
-    { { 0, 1 }, { 1, 2 } },     /* MF_CFA_RGGB (G7 X, G5 X) */
-    { { 1, 2 }, { 0, 1 } },     /* MF_CFA_GBRG (G15) */
+    { { 0, 1 }, { 1, 2 } },     /* MF_CFA_RGGB (G7 X, G5 X, G16, G1 X, SX50 HS, G12, S95...) */
+    { { 1, 2 }, { 0, 1 } },     /* MF_CFA_GBRG (G15, S110) */
     { { 1, 0 }, { 2, 1 } },     /* MF_CFA_GRBG */
     { { 2, 1 }, { 1, 0 } }      /* MF_CFA_BGGR */
 };
@@ -675,7 +675,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         mf_cr2_bind_source(&cr2_src, NULL, &info);
         src = &cr2_src;
     }
-    if (src->cr2_sliced || src->width < 2 * MF_S_FALLBACK_WIDTH || src->height < 2 * MF_S_FALLBACK_HEIGHT ||
+    if (src->width < 2 * MF_S_FALLBACK_WIDTH || src->height < 2 * MF_S_FALLBACK_HEIGHT ||
         src->bits < 8 || src->bits > 16 || src->white <= src->black || src->black < 0 || src->width > 2 * 65535) {
         res.err = MF_ERR_RAW;
         return res;
@@ -704,7 +704,19 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
     int out_w = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? MF_S_FALLBACK_WIDTH : MF_S_WIDTH;
     int out_h = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? MF_S_FALLBACK_HEIGHT : MF_S_HEIGHT;
     int band_h = (mode == MF_DEV_MODE_C_FALLBACK_S_LITE) ? MF_S_FALLBACK_BAND_H : MF_S_BAND_H;
-    const int bw = src->width / 2, bh = src->height / 2;       /* 2 x 2 Bayer blocks */
+    int bw = src->width / 2, bh = src->height / 2;             /* 2 x 2 Bayer blocks */
+    /* The print is 3:2, like a 35 mm frame. A 4:3 sensor (G1 X, G12, G15, G16, S95, S110, SX50 HS)
+     * gives its centred 3:2 part instead of being squeezed into it; bx0 / by0 are in blocks. */
+    int bx0 = 0, by0 = 0;
+    if ((uint32_t)bw * 2u > (uint32_t)bh * 3u) {
+        int w = (int)(((uint32_t)bh * 3u) / 2u);
+        bx0 = (bw - w) / 2;
+        bw = w;
+    } else if ((uint32_t)bw * 2u < (uint32_t)bh * 3u) {
+        int h = (int)(((uint32_t)bw * 2u) / 3u);
+        by0 = (bh - h) / 2;
+        bh = h;
+    }
     if (bw < out_w || bh < out_h) {
         res.err = MF_ERR_RAW;
         return res;
@@ -797,11 +809,11 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
             memset(meter, 0, sz_meter);
             for (int by = rs_lo; by < rs_hi; ++by) {
                 for (int k = 0; k < 2; ++k) {
-                    if (!src->read_row(src->ctx, 2 * by + k, raw_row)) {
+                    if (!src->read_row(src->ctx, 2 * (by0 + by) + k, raw_row)) {
                         res.err = MF_ERR_RAW;
                         goto cleanup;
                     }
-                    add_row(meter, raw_row, cs, meter_w, METER_STEP, layout[k]);
+                    add_row(meter, raw_row + 2 * bx0, cs, meter_w, METER_STEP, layout[k]);
                 }
                 if (!have_black) {
                     /* First estimate: rows above the picture, or the source's own default */
@@ -837,7 +849,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         if (total > TOTAL_EV_MAX) total = TOTAL_EV_MAX;
         ev = (int32_t)total;
     }
-    /* Second check for a damaged scan: real G7 X / G5 X files clamp no sample at all, so more than
+    /* Second check for a damaged scan: real PowerShot files clamp no sample at all, so more than
      * 0.1% clamped samples in pass 1 means broken data (e.g. a scan cut short), not a picture. */
     if (reader) {
         uint32_t decoded = (uint32_t)info.raw_w * (uint32_t)(info.crop_t + info.crop_h);
@@ -890,11 +902,11 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
             uint32_t *acc = band_sums + (size_t)y * (size_t)out_w * 3u;
             for (int by = r0; by < r1; ++by) {
                 for (int k = 0; k < 2; ++k) {
-                    if (!src->read_row(src->ctx, 2 * by + k, raw_row)) {
+                    if (!src->read_row(src->ctx, 2 * (by0 + by) + k, raw_row)) {
                         res.err = MF_ERR_RAW;
                         goto cleanup;
                     }
-                    add_row(acc, raw_row, cs, out_w, 1, layout[k]);
+                    add_row(acc, raw_row + 2 * bx0, cs, out_w, 1, layout[k]);
                 }
             }
             /* Row y of the print */

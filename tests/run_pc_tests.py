@@ -6,17 +6,19 @@
 2. C core tests with GCC -Wall -Wextra -Werror -std=c99, linked WITHOUT -lm, then again under
    AddressSanitizer + UndefinedBehaviorSanitizer (leak check on, first error is fatal).
 3. No floating point: every src/*.c compiles with -mgeneral-regs-only (x86 GCC rejects any float/double),
-   and, when arm-none-eabi-gcc is installed, as Cortex-R4 Thumb soft-float objects whose undefined
-   symbols must include no soft-float helper (__aeabi_f*, __aeabi_d*, __aeabi_[u]i2f / i2d ...) and
-   no libm function, and whose code has no VFP instruction (objdump).
+   and, when arm-none-eabi-gcc is installed, as soft-float objects for the three camera processor
+   families (DIGIC 4 / 5 armv5te ARM code, DIGIC 6 Cortex-R4 Thumb-2, DIGIC 7 armv7-a Thumb-2) whose
+   undefined symbols must include no soft-float helper (__aeabi_f*, __aeabi_d*, __aeabi_[u]i2f / i2d
+   ...), no libm function and no 64-bit libgcc helper, and whose code has no VFP instruction (objdump).
 4. Optional CHDK module: with CHDK_SRC set to a CHDK 1.7.0 source tree, chdk/build_flt.sh builds the
-   real MFILM.FLT into build/chdk and fails on any symbol CHDK does not export, any 64-bit division
-   helper, soft-float, libm or VFP instruction. Without CHDK_SRC this step prints SKIP.
-5. Optional real CR2 files (CC0 samples, never committed): set MF_CR2_DIR to a folder with G7X.CR2,
-   G5X.CR2 and G15.CR2, and MF_LUT_PATH to a LOOKnn.LUT. Each is developed in Mode B and Mode C by
-   tests/mf_dev_cli.c; results go to tests/out/real/results.json for the Python checks. With
-   MF_DARKROOM_LAB (the Darkrooms lab/ folder with darkroom.py) set or found, the same files are also
-   developed by Darkrooms for a colour comparison. Without MF_CR2_DIR this step prints SKIP.
+   real MFILM.FLT for each family into build/chdk/<family> and fails on any symbol CHDK does not
+   export, any 64-bit helper, soft-float, libm or VFP instruction. Without CHDK_SRC this prints SKIP.
+5. Optional real CR2 files (CC0 samples, never committed): set MF_CR2_DIR to a folder with any of
+   G7X, G5X, G7X2, G16, G15, S110, G1X, SX50, G12, S95 (.CR2), and MF_LUT_PATH to a LOOKnn.LUT. Each
+   is developed in Mode B and Mode C by tests/mf_dev_cli.c; results go to
+   tests/out/real/results.json for the Python checks. With MF_DARKROOM_LAB (the Darkrooms lab/ folder
+   with darkroom.py) set or found, the same files are also developed by Darkrooms for a colour
+   comparison. Without MF_CR2_DIR this step prints SKIP.
 6. Python integration tests (Pillow, Darkrooms rolls.py, CHDK Lua probe).
 
 On Windows the C steps run in WSL.
@@ -49,10 +51,19 @@ SRC = [
 C_SOURCES = SRC + ["tests/test_mfilm_core.c"]
 CLI_SOURCES = ["src/mfilm_mem.c", "src/mfilm_cr2.c", "src/mfilm_dev_s.c", "tests/mf_dev_cli.c"]
 CFLAGS = "-Wall -Wextra -Werror -std=c99"
-ARM_FLAGS = "-mcpu=cortex-r4 -mthumb -mfloat-abi=soft -Os"
+# The camera processor families, with the instruction set chdk/build_flt.sh builds each in
+ARM_TARGETS = {
+    "d45": "-march=armv5te -mtune=arm946e-s -marm -mfloat-abi=soft -Os",    # G12, S95, G15, S110, G1 X, SX50 HS
+    "d6": "-mcpu=cortex-r4 -mthumb -mfloat-abi=soft -Os",                   # G7 X, G5 X, G16
+    "d7": "-march=armv7-a -mthumb -mfloat-abi=soft -Os",                    # G7 X Mark II
+}
+CR2_CAMERAS = ("G7X", "G5X", "G7X2", "G16", "G15", "S110", "G1X", "SX50", "G12", "S95")
 # Soft-float helpers: __aeabi_f*/d* (arithmetic, compares, f2d, f2iz...) and the int -> float
 # conversions __aeabi_i2f, ui2f, i2d, ui2d, l2f, ul2f, l2d, ul2d
 FLOAT_OR_LIBM = re.compile(r"^(__aeabi_[fd]\w*|__aeabi_[iu]?[fd]2\w*|__aeabi_u?[il]2[fd]\w*|(pow|exp|exp2|log|log2|log10|sqrt|cos|sin|tan|floor|ceil|fabs|round|lround)f?)$")
+# libgcc helpers CHDK does not export: 64-bit multiply / divide / shifts, Thumb-1 switch tables
+# (the 32-bit division helpers __aeabi_[u]idiv[mod] are exported and allowed)
+LIBGCC_64 = re.compile(r"^(__aeabi_(u?ldivmod|l\w+)|__(u?(div|mod)di3|mul\w*di3)|__gnu_thumb1_case_\w+)$")
 FILMS_EV_Q16 = {"portra400": 19661}       # Darkrooms films.py: portra400 ev = 0.3
 
 
@@ -115,29 +126,33 @@ def check_no_float():
 
     has_arm = sh("command -v arm-none-eabi-gcc >/dev/null && echo yes || echo no", capture=True).stdout.strip()
     if has_arm != "yes":
-        print("SKIP: arm-none-eabi-gcc not installed (Cortex-R4 soft-float check)")
+        print("SKIP: arm-none-eabi-gcc not installed (camera soft-float check)")
         return
-    print(f"=== ARM camera build check: arm-none-eabi-gcc {ARM_FLAGS} ===")
-    objs = []
-    cmds = ["mkdir -p build/arm"]
-    for s in SRC:
-        o = "build/arm/" + Path(s).stem + ".o"
-        objs.append(o)
-        cmds.append(f"arm-none-eabi-gcc {CFLAGS} {ARM_FLAGS} -Isrc -c {s} -o {o}")
-    sh(" && ".join(cmds))
-    undef = sh(f"arm-none-eabi-nm -u {' '.join(objs)}", capture=True).stdout
-    names = sorted({ln.split()[-1] for ln in undef.splitlines() if ln.strip().startswith("U ")})
-    bad = [n for n in names if FLOAT_OR_LIBM.match(n)]
-    print("undefined symbols:", " ".join(names))
-    if bad:
-        raise SystemExit(f"FAIL: floating point / libm symbols in the camera objects: {bad}")
-    dis = sh(f"arm-none-eabi-objdump -d {' '.join(objs)}", capture=True).stdout
-    vfp = sorted({f[2].split()[0] for f in (ln.split("\t") for ln in dis.splitlines())
-                  if len(f) >= 3 and f[2][:1] == "v" and f[2][1:2].isalpha()})
-    if vfp:
-        raise SystemExit(f"FAIL: VFP instructions in the camera objects: {vfp}")
-    print("OK: no soft-float helper, no libm symbol, no VFP instruction")
-    print(sh(f"arm-none-eabi-size {' '.join(objs)}", capture=True).stdout, end="")
+    for fam, flags in ARM_TARGETS.items():
+        print(f"=== ARM camera build check ({fam}): arm-none-eabi-gcc {flags} ===")
+        objs = []
+        cmds = [f"mkdir -p build/arm/{fam}"]
+        for s in SRC:
+            o = f"build/arm/{fam}/" + Path(s).stem + ".o"
+            objs.append(o)
+            cmds.append(f"arm-none-eabi-gcc {CFLAGS} {flags} -Isrc -c {s} -o {o}")
+        sh(" && ".join(cmds))
+        undef = sh(f"arm-none-eabi-nm -u {' '.join(objs)}", capture=True).stdout
+        names = sorted({ln.split()[-1] for ln in undef.splitlines() if ln.strip().startswith("U ")})
+        print("undefined symbols:", " ".join(names))
+        bad = [n for n in names if FLOAT_OR_LIBM.match(n)]
+        if bad:
+            raise SystemExit(f"FAIL: floating point / libm symbols in the {fam} objects: {bad}")
+        bad = [n for n in names if LIBGCC_64.match(n)]
+        if bad:
+            raise SystemExit(f"FAIL: libgcc helpers CHDK does not export in the {fam} objects: {bad}")
+        dis = sh(f"arm-none-eabi-objdump -d {' '.join(objs)}", capture=True).stdout
+        vfp = sorted({f[2].split()[0] for f in (ln.split("\t") for ln in dis.splitlines())
+                      if len(f) >= 3 and f[2][:1] == "v" and f[2][1:2].isalpha()})
+        if vfp:
+            raise SystemExit(f"FAIL: VFP instructions in the {fam} objects: {vfp}")
+        print(f"OK ({fam}): no soft-float helper, no libm symbol, no 64-bit helper, no VFP instruction")
+        print(sh(f"arm-none-eabi-size {' '.join(objs)}", capture=True).stdout, end="")
 
 
 def chdk_module():
@@ -145,7 +160,7 @@ def chdk_module():
     if not chdk_src:
         print("SKIP: CHDK .flt module build (set CHDK_SRC to a CHDK 1.7.0 source tree, as a WSL path on Windows)")
         return
-    print("=== CHDK 1.7.0 module: chdk/build_flt.sh -> build/chdk/MFILM.FLT ===")
+    print("=== CHDK 1.7.0 module: chdk/build_flt.sh -> build/chdk/{d45,d6,d7}/MFILM.FLT ===")
     sh(f"CHDK_SRC='{chdk_src}' bash chdk/build_flt.sh build/chdk")
 
 
@@ -171,7 +186,7 @@ def real_cr2():
     print("=== Real CR2 develop (tests/mf_dev_cli.c) ===")
     sh(f"gcc {CFLAGS} -O2 -Isrc {' '.join(CLI_SOURCES)} -o build/mf_dev_cli")
     results = []
-    for cam in ("G7X", "G5X", "G15"):
+    for cam in CR2_CAMERAS:
         src = cr2_dir / f"{cam}.CR2"
         if not src.is_file():
             print(f"SKIP: {src} missing")
@@ -193,15 +208,13 @@ def real_cr2():
                   f"black_q4={kv.get('black_q4')} ev_q16={kv.get('ev_q16')} mean_rgb={kv.get('mean_rgb')} "
                   f"jpg={kv['jpg_bytes']} B wall={kv['wall']}")
             results.append(kv)
-            if cam == "G15":
-                break                       # rejected before any mode is chosen
 
     lab = find_darkroom_lab()
     py = str(DARKROOMS_VENV_PY) if DARKROOMS_VENV_PY.is_file() else sys.executable
     tables = lut.parent
     if lab and (tables / "TABLES.txt").is_file():
         print("=== Darkrooms reference develop (no grain, half size) ===")
-        for cam in ("G7X", "G5X"):
+        for cam in CR2_CAMERAS:
             src = cr2_dir / f"{cam}.CR2"
             if src.is_file():
                 ref = REAL / f"{cam}_darkrooms.png"

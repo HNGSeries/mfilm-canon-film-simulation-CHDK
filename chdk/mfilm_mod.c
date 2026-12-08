@@ -1,4 +1,8 @@
-/* M-Film CHDK module glue: a CHDK 1.7.0 tool module (MTYPE_TOOL) for DIGIC 6 (G7 X, G5 X).
+/* M-Film CHDK module glue: a CHDK 1.7.0 tool module (MTYPE_TOOL). The same source builds three
+ * MFILM.FLT files, one per CHDK processor family (chdk/build_flt.sh): DIGIC 4 / 5 (G12, S95, G15,
+ * S110, G1 X, SX50 HS), DIGIC 6 (G7 X, G5 X, G16) and DIGIC 7 (G7 X Mark II). Colours are CHDK's
+ * own colour slots and the frame is drawn in CHDK's 360 x 240 screen space, so the palette screens
+ * of DIGIC 4 / 5 and the RGBA screens of DIGIC 6 / 7 take the same code.
  *
  * The portable core (src/) knows nothing about CHDK. This file connects it to the camera:
  *   - gui_handler: keys -> mf_menu_key, redraw -> mf_menu_render_frame drawn with draw_string
@@ -78,7 +82,7 @@ static int dcim_dir_ok(const char *name) {
 }
 
 /* `file` in an image folder of A/DCIM (roll logs and CR2 files live there, as Darkrooms reads
- * them). Every folder is checked, however many there are (G7 X / G5 X make one per day); when
+ * them). Every folder is checked, however many there are (the PowerShots can make one per day); when
  * the name is in more than one, the newest folder wins (highest name: the folder number leads).
  * Returns 1 with the path in buf, 0 when no folder has it. */
 static int dcim_find(const char *file, char *buf, size_t cap) {

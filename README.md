@@ -30,16 +30,20 @@ Let a PowerShot user pick a film on the camera, shoot and count frames, keep a r
   - The `.CR2` is opened read-only.
   - The developed JPEG is written to a temporary 8.3 file (`MF_0101S.TMP`), then swapped in through `.OLD` so that a failed rename does not lose the previous file.
 
-## Target cameras (two candidates)
+## Target cameras (ten PowerShots, three module builds)
 
-| | PowerShot G7 X | PowerShot G5 X |
-|---|---|---|
-| Processor | DIGIC 6 | DIGIC 6 |
-| RAW | 12-bit `.CR2`, unsliced, RGGB | 14-bit `.CR2`, unsliced, RGGB |
-| CHDK memory | No `EXMEM`; `ARAM` 136 KB | `EXMEM` 4 MB + `ARAM` 136 KB |
-| Boot | `DISKBOOT.BIN` (FAT32 card) | `PS.FI2` or `DISKBOOT.BIN` |
+| Camera | Processor | `MFILM.FLT` build | RAW | Print area |
+|---|---|---|---|---|
+| G7 X | DIGIC 6 | `d6` | 12-bit `.CR2`, unsliced | full 3:2 frame |
+| G5 X | DIGIC 6 | `d6` | 14-bit `.CR2`, unsliced | full 3:2 frame |
+| G16 | DIGIC 6 | `d6` | 12-bit `.CR2`, unsliced | centred 3:2 part of the 4:3 frame |
+| G7 X Mark II | DIGIC 7 | `d7` | 14-bit `.CR2`, unsliced | full 3:2 frame |
+| G15, S110 | DIGIC 5 | `d45` | 12-bit `.CR2`, sliced | centred 3:2 part of the 4:3 frame |
+| G1 X | DIGIC 5 | `d45` | 14-bit `.CR2`, unsliced | centred 3:2 part of the 4:3 frame |
+| SX50 HS | DIGIC 5 | `d45` | 12-bit `.CR2`, unsliced | centred 3:2 part of the 4:3 frame |
+| G12, S95 | DIGIC 4 | `d45` | 12-bit `.CR2`, sliced | centred 3:2 part of the 4:3 frame |
 
-Both cameras use the same Mode B memory budget. The G5 X has more spare memory. Free memory on either camera has not been measured yet.
+All cameras use the same Mode B memory budget. The G7 X and G5 X are the first cameras to test (details in [docs/architecture-s-prototype.md, section 5](docs/architecture-s-prototype.md)). The CHDK port for the G7 X Mark II is not yet stable. Free memory has not been measured on any camera yet; the older DIGIC 4/5 cameras may have less than Mode B needs.
 
 Memory thresholds (one formula, shared by the docs, `src/mfilm_config.h` and `scripts/mfilm_probe.lua`):
 
@@ -48,9 +52,9 @@ Memory thresholds (one formula, shared by the docs, `src/mfilm_config.h` and `sc
 | B (`720 x 480`) | >= 1,024 KB | >= 1,144 KB | >= 140 KB | >= 400 KB |
 | C (`540 x 360`) | >= 768 KB | >= 888 KB | >= 110 KB | >= 400 KB |
 
-Anything below Mode C is refused with `E-MEM`. Measured on a PC with real G7 X and G5 X `.CR2` files (5472 px active width, CR2 decoder included), a develop peaks at 365,533 B (357 KB) in Mode B and 257,173 B (251 KB) in Mode C. The built `MFILM.FLT` takes 51,532 B (about 50 KB) of RAM once loaded, inside the 120 KB the probe reserves for it.
+Anything below Mode C is refused with `E-MEM`. Measured on a PC with real `.CR2` files from all ten cameras (CR2 decoder included), a develop peaks at 366,237 B (358 KB) in Mode B and 257,877 B (252 KB) in Mode C, on the 5472 px wide G7 X, G5 X and G7 X Mark II. The built `MFILM.FLT` takes 52,492 B (DIGIC 6), 52,732 B (DIGIC 7) or 65,580 B (DIGIC 4/5) of RAM once loaded, inside the 120 KB the probe reserves for it.
 
-Sliced `.CR2` files (for example from the G15) are rejected with `E-RAW` in v0.
+The print is always 3:2. A 4:3 sensor gives its centred 3:2 part; the camera's own 1:1 / 16:9 / 4:3 aspect setting is not followed in v0.
 
 ## Repository layout
 
@@ -58,9 +62,9 @@ Sliced `.CR2` files (for example from the G15) are rejected with `E-RAW` in v0.
 .
 ├── chdk/
 │   ├── mfilm_mod.c                   # CHDK 1.7.0 module glue: GUI mode, keys, card scans, develop task, module info
-│   └── build_flt.sh                  # Builds MFILM.FLT against a CHDK source tree (CHDK_SRC) and checks its symbols
+│   └── build_flt.sh                  # Builds the three MFILM.FLT builds (d45, d6, d7) against a CHDK source tree (CHDK_SRC) and checks their symbols
 ├── docs/
-│   ├── architecture-s-prototype.md   # S development pipeline and the single RAM budget formula (G7 X vs G5 X)
+│   ├── architecture-s-prototype.md   # S development pipeline, the single RAM budget formula, target cameras, PC results on all ten
 │   └── chdk-module.md                # MFILM.FLT: build, size, symbols, card layout, screens, camera checks still open
 ├── scripts/
 │   └── mfilm_probe.lua               # First CHDK Lua script: model / firmware / RAM / ARAM / EXMEM probe + optional ROLL_001.TXT test
@@ -94,9 +98,9 @@ python tests/run_pc_tests.py
 
 - **Darkrooms location:** set `DARKROOMS_APP_DIR` to point at your Darkrooms app folder. If it is not set, the script looks in the default local location. If `rolls.py` cannot be found, the test **fails** and is not skipped silently.
 - **Cleanup:** the script deletes `build/` and `tests/out/` when it finishes. Pass `--keep-artifacts` to keep them for inspection.
-- **Real CR2 files (optional):** set `MF_CR2_DIR` to a folder holding `G7X.CR2`, `G5X.CR2` and `G15.CR2` (for example the CC0 samples from raw.pixls.us) and `MF_LUT_PATH` to a `LOOKnn.LUT`. Each file is developed in Mode B and Mode C, checked with Pillow, and compared with a Darkrooms develop when Darkrooms' `lab/darkroom.py` is found (`MF_DARKROOM_LAB`). Without these variables the step prints `SKIP`. Do not commit RAW files.
-- **No floating point:** the tests link without `-lm`, compile `src/` with `-mgeneral-regs-only`, and, when `arm-none-eabi-gcc` is installed, build Cortex-R4 soft-float objects and fail on any soft-float or `libm` symbol.
-- **CHDK module (optional):** set `CHDK_SRC` to a CHDK 1.7.0 source tree (a WSL path on Windows) to build `build/chdk/MFILM.FLT` with `chdk/build_flt.sh`. The step fails on any symbol CHDK does not export to modules, any 64-bit division helper, soft-float or `libm`. Without `CHDK_SRC` it prints `SKIP`. Keep the CHDK source outside this repository; it is never committed.
+- **Real CR2 files (optional):** set `MF_CR2_DIR` to a folder holding `G7X.CR2`, `G5X.CR2`, `G7X2.CR2`, `G16.CR2`, `G15.CR2`, `S110.CR2`, `G1X.CR2`, `SX50.CR2`, `G12.CR2` and `S95.CR2` (for example the CC0 samples from raw.pixls.us) and `MF_LUT_PATH` to a `LOOKnn.LUT`. Each file is developed in Mode B and Mode C, checked with Pillow, and compared with a Darkrooms develop when Darkrooms' `lab/darkroom.py` is found (`MF_DARKROOM_LAB`). Without these variables the step prints `SKIP`. Do not commit RAW files.
+- **No floating point:** the tests link without `-lm`, compile `src/` with `-mgeneral-regs-only`, and, when `arm-none-eabi-gcc` is installed, build soft-float objects for the three camera families (DIGIC 4/5, 6 and 7) and fail on any soft-float or `libm` symbol.
+- **CHDK module (optional):** set `CHDK_SRC` to a CHDK 1.7.0 source tree (a WSL path on Windows) to build `build/chdk/d45/MFILM.FLT`, `build/chdk/d6/MFILM.FLT` and `build/chdk/d7/MFILM.FLT` with `chdk/build_flt.sh`. The step fails on any symbol CHDK does not export to modules, any 64-bit division helper, soft-float or `libm`. Without `CHDK_SRC` it prints `SKIP`. Keep the CHDK source outside this repository; it is never committed.
 
 These tests run only on a PC.
 
@@ -114,8 +118,8 @@ None of the following has been tested on real hardware. See the full list in [do
 
 - Booting CHDK 1.7.0 and running `scripts/mfilm_probe.lua` to measure real free memory (`system`, `ARAM`, `EXMEM`) in Playback and Record mode.
 - File behavior on DryOS: `O_EXCL` / `O_APPEND` and renaming `.TMP` / `.OLD` 8.3 files on a real SD card.
-- Loading `MFILM.FLT` on a camera: the module builds and every import is on CHDK's export list, but it has never run. The `.CR2` decoder, integer pipeline and 3D film table are checked on a PC with real CC0 `.CR2` files only.
-- The XIMR `360 x 240` display with the 32-color palette (the colour token mapping is provisional), button mapping (`ALT`, `MENU`, `SET`, dial), the develop task's priority and stack size, and the S0 frame counter outside `ALT` mode (not part of the module yet). See [docs/chdk-module.md](docs/chdk-module.md#not-yet-checked-on-a-camera).
+- Loading `MFILM.FLT` on a camera: all three builds link and every import is on CHDK's export list, but none has run. The `.CR2` decoder, integer pipeline and 3D film table are checked on a PC with real CC0 `.CR2` files only. Speed on the older DIGIC 4/5 cameras is unknown.
+- The `360 x 240` display on the 8-bit palette screens (DIGIC 4/5) and the RGBA screens (DIGIC 6/7) (the colour token mapping is provisional), button mapping (`ALT`, `MENU`, `SET`, dial), the develop task's priority and stack size, and the S0 frame counter outside `ALT` mode (not part of the module yet). See [docs/chdk-module.md](docs/chdk-module.md#not-yet-checked-on-a-camera).
 - Gate C:
   - Develop five S frames in a row with no hang or memory leak.
   - Turn the camera off and on, then keep shooting.

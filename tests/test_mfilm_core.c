@@ -285,6 +285,18 @@ static int ssss(int v) {
 
 static int asr1(int v) { return v >= 0 ? v >> 1 : -((-v + 1) >> 1); }
 
+/* The sample at stream position i. A sliced file (cr2_slice [n, sw, lw] with n * sw + lw == raw_w)
+ * stores the sensor as vertical strips: strip 0 (sw wide) top to bottom, then the next ones, the
+ * last lw wide. Any other cr2_slice value is ignored here, as the camera ignores it. */
+static int stream_sample(const synth_cr2_t *c, long i) {
+    long n = c->slices[0], sw = c->slices[1], lw = c->slices[2];
+    if (n == 0 || n * sw + lw != c->raw_w) return cr2_sample(c, (int)(i / c->raw_w), (int)(i % c->raw_w));
+    long strip = sw * c->raw_h, s = i / strip, width = sw;
+    if (s >= n) { s = n; width = lw; }
+    long j = i - s * strip;
+    return cr2_sample(c, (int)(j / width), (int)(j % width + s * sw));
+}
+
 static void write_synth_cr2(const char *path, const synth_cr2_t *c) {
     buf_t b = { NULL, 0, 0 };
     const uint32_t ifd0 = 16, model_off = ifd0 + 42;
@@ -354,7 +366,7 @@ static void write_synth_cr2(const char *path, const synth_cr2_t *c) {
         for (int j = 0; j < wide; ++j) {
             for (int k = 0; k < c->clrs; ++k) {
                 long at = (long)r * rowlen + j * c->clrs + k;
-#define SAMPLE(i) cr2_sample(c, (int)((i) / c->raw_w), (int)((i) % c->raw_w))
+#define SAMPLE(i) stream_sample(c, (i))
                 int x = SAMPLE(at), pred;
                 if (j == 0) {
                     pred = r == 0 ? 1 << (c->bits - 1) : SAMPLE(at - rowlen);
@@ -1222,11 +1234,6 @@ static void test_preflight_order_and_errors(void) {
     CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_RAW);
     req.cr2_path = cr2;
 
-    /* Sliced CR2 (e.g. G15) returns E-RAW in v0 */
-    src.cr2_sliced = 1;
-    CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_RAW);
-    src.cr2_sliced = 0;
-
     /* A RAW smaller than 2x the S print each way cannot be binned: E-RAW */
     src.width = 1000;
     CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_RAW);
@@ -1396,6 +1403,75 @@ static void test_cfa_red_scene_red_exceeds_blue(void) {
         r = mf_dev_s_run(&req, &tr);
         CHECK(r.err == MF_ERR_NONE);
         CHECK(!(r.mean_rgb[0] > r.mean_rgb[2] + 60));
+        CHECK(LEAK_FREE(tr));
+    }
+    remove(out);
+    remove(cr2);
+}
+
+/* A flat grey picture inside [x0, x1) x [y0, y1), bright red outside it; records the rows read */
+typedef struct {
+    synth_raw_t s;
+    int x0, x1, y0, y1;
+    int min_y, max_y;
+} framed_raw_t;
+
+static int framed_read_row(void *ctx, int y, uint16_t *row_buf) {
+    framed_raw_t *f = (framed_raw_t *)ctx;
+    if (!synth_read_row(&f->s, y, row_buf)) return 0;
+    if (y < f->min_y) f->min_y = y;
+    if (y > f->max_y) f->max_y = y;
+    for (int x = 0; x < f->s.width; ++x) {
+        if (x >= f->x0 && x < f->x1 && y >= f->y0 && y < f->y1) continue;
+        int ch = LAYOUT[f->s.data_cfa][y & 1][x & 1];
+        row_buf[x] = (uint16_t)(f->s.black + ((ch == 0 ? 900 : 20) * (f->s.white - f->s.black)) / 1000);
+    }
+    return 1;
+}
+
+static void test_non_3_2_sensor_prints_its_centred_3_2_part(void) {
+    MKDIR("tests/out");
+    const char *cr2 = "tests/out/aspect.CR2";
+    const char *out = "tests/out/MF_ASPECT.JPG";
+    write_fake_cr2(cr2);
+
+    /* Reference: a 3:2 flat grey picture */
+    synth_raw_t ref_s = { 1440, 960, 511, 4095, -1, SCENE_FLAT, MF_CFA_RGGB };
+    mf_raw_source_t ref_src = synth_source(&ref_s, 12, MF_CFA_RGGB);
+    memset(ref_src.wb_q12, 0, sizeof(ref_src.wb_q12));
+    mf_mem_tracker_t tr;
+    mf_mem_init(&tr, 534u * 1024u);
+    mf_dev_request_t req;
+    request_defaults(&req, cr2, out, &ref_src);
+    mf_dev_result_t ref = mf_dev_s_run(&req, &tr);
+    CHECK(ref.err == MF_ERR_NONE);
+    CHECK(LEAK_FREE(tr));
+
+    /* 4:3 (red above and below the 3:2 band) and 16:9 (red left and right of it) */
+    const int sizes[2][6] = {
+        /* w, h, x0, x1, y0, y1 */
+        { 1440, 1080, 0, 1440, 60, 1020 },
+        { 1920, 1080, 150, 1770, 0, 1080 },
+    };
+    for (int i = 0; i < 2; ++i) {
+        framed_raw_t f;
+        memset(&f, 0, sizeof(f));
+        f.s = (synth_raw_t){ sizes[i][0], sizes[i][1], 511, 4095, -1, SCENE_FLAT, MF_CFA_RGGB };
+        f.x0 = sizes[i][2]; f.x1 = sizes[i][3]; f.y0 = sizes[i][4]; f.y1 = sizes[i][5];
+        f.min_y = 1 << 30; f.max_y = -1;
+        mf_raw_source_t src = synth_source(&f.s, 12, MF_CFA_RGGB);
+        memset(src.wb_q12, 0, sizeof(src.wb_q12));
+        src.ctx = &f;
+        src.read_row = framed_read_row;
+        request_defaults(&req, cr2, out, &src);
+        mf_dev_result_t r = mf_dev_s_run(&req, &tr);
+        CHECK(r.err == MF_ERR_NONE);
+        CHECK(r.out_width == MF_S_WIDTH && r.out_height == MF_S_HEIGHT);
+        printf("  [INFO] %dx%d sensor -> centred 3:2 print: mean RGB = %d %d %d (3:2 reference %d %d %d), rows %d..%d\n",
+               f.s.width, f.s.height, r.mean_rgb[0], r.mean_rgb[1], r.mean_rgb[2],
+               ref.mean_rgb[0], ref.mean_rgb[1], ref.mean_rgb[2], f.min_y, f.max_y);
+        for (int c = 0; c < 3; ++c) CHECK(abs(r.mean_rgb[c] - ref.mean_rgb[c]) <= 1);
+        CHECK(f.min_y == f.y0 && f.max_y == f.y1 - 1);
         CHECK(LEAK_FREE(tr));
     }
     remove(out);
@@ -1786,6 +1862,97 @@ static void test_cr2_stream_decoder_all_predictors(void) {
     printf("  [INFO] lossless JPEG decoder: %d layouts (2/4 components, 1/2 JPEG rows per RAW row, predictors 1..7) bit-exact\n",
            cases);
 
+    /* Sliced files (G15, S110, G12, S95): 2 to 4 vertical strips. [2, 52, 56] ends strip 0 half way
+     * through a JPEG row (52 x 100 samples = 32.5 rows of 160), so a strip cursor resumes mid-row. */
+    static const int slice_set[3][3] = { { 1, 80, 80 }, { 2, 52, 56 }, { 3, 40, 40 } };
+    int sliced_cases = 0;
+    for (int ci = 0; ci < 2; ++ci) {
+        for (int split = 1; split <= 2; ++split) {
+            for (int si = 0; si < 3; ++si) {
+                synth_cr2_t c = small_cr2(clrs_set[ci], split, 1, 12);
+                memcpy(c.slices, slice_set[si], sizeof(c.slices));
+                write_synth_cr2(path, &c);
+                mf_cr2_info_t info;
+                CHECK(mf_cr2_probe(path, &info) == MF_ERR_NONE);
+                CHECK(info.sliced == 1 && info.raw_w == 160 && info.raw_h == 100);
+                mf_mem_tracker_t tr;
+                mf_mem_init(&tr, 0);
+                mf_cr2_reader_t *rd = NULL;
+                CHECK(mf_cr2_reader_open(&rd, path, &info, &tr) == MF_ERR_NONE);
+                CHECK(mf_cr2_reader_bytes(rd) == tr.live_bytes);
+                mf_raw_source_t s;
+                mf_cr2_bind_source(&s, rd, &info);
+                uint16_t row[112];
+                for (int pass = 0; pass < 2; ++pass) {      /* the second pass reuses the strip starts */
+                    for (int y = 0; y < info.crop_h; ++y) {
+                        CHECK(s.read_row(s.ctx, y, row));
+                        for (int x = 0; x < info.crop_w; ++x)
+                            CHECK(row[x] == cr2_sample(&c, info.crop_t + y, info.crop_l + x));
+                    }
+                    CHECK(s.rewind(s.ctx));
+                }
+                CHECK(mf_cr2_reader_clamped(rd) == 0 && s.black_q4(s.ctx) == 512 * 16);
+                mf_cr2_reader_close(rd, &tr);
+                CHECK(LEAK_FREE(tr));
+                sliced_cases++;
+            }
+        }
+    }
+    printf("  [INFO] sliced CR2: %d layouts (2/3/4 strips, a strip edge inside a JPEG row) bit-exact on 2 passes\n",
+           sliced_cases);
+
+    {
+        mf_cr2_info_t info;
+        synth_cr2_t c = small_cr2(2, 1, 1, 12);
+        /* Refused sliced headers: predictor other than 1, strips that do not add up to the sensor
+         * width, a strip width that splits a pixel's components, more than 4 strips */
+        static const int bad_slices[4][3] = { { 1, 80, 80 }, { 1, 80, 72 }, { 1, 81, 79 }, { 4, 32, 32 } };
+        for (int i = 0; i < 4; ++i) {
+            c = small_cr2(2, 1, i == 0 ? 2 : 1, 12);
+            memcpy(c.slices, bad_slices[i], sizeof(c.slices));
+            write_synth_cr2(path, &c);
+            CHECK(mf_cr2_probe(path, &info) == MF_ERR_RAW);
+        }
+
+        /* G16: an unsliced file whose cr2_slice width (156) is not the row width (160, from
+         * SensorInfo): the tag is ignored and the rows decode bit-exact */
+        c = small_cr2(2, 1, 1, 12);
+        c.slices[2] = 156;
+        write_synth_cr2(path, &c);
+        CHECK(mf_cr2_probe(path, &info) == MF_ERR_NONE && info.sliced == 0 && info.raw_w == 160);
+        mf_mem_tracker_t tr;
+        mf_mem_init(&tr, 0);
+        mf_cr2_reader_t *rd = NULL;
+        CHECK(mf_cr2_reader_open(&rd, path, &info, &tr) == MF_ERR_NONE);
+        mf_raw_source_t s;
+        mf_cr2_bind_source(&s, rd, &info);
+        uint16_t row[112];
+        for (int y = 0; y < info.crop_h; ++y) {
+            CHECK(s.read_row(s.ctx, y, row));
+            for (int x = 0; x < info.crop_w; ++x) CHECK(row[x] == cr2_sample(&c, info.crop_t + y, info.crop_l + x));
+        }
+        mf_cr2_reader_close(rd, &tr);
+        CHECK(LEAK_FREE(tr));
+
+        /* Cut sliced files: in strip 0 (its end, so the strip starts, cannot be found) the first
+         * row fails; in the last strip the rows fail where it ends. Nothing leaks. */
+        for (int cut = 0; cut < 2; ++cut) {
+            c = small_cr2(2, 1, 1, 12);
+            c.slices[0] = 1; c.slices[1] = 80; c.slices[2] = 80;
+            c.truncate = cut == 0 ? 15000 : 2000;
+            write_synth_cr2(path, &c);
+            CHECK(mf_cr2_probe(path, &info) == MF_ERR_NONE);
+            mf_mem_init(&tr, 0);
+            CHECK(mf_cr2_reader_open(&rd, path, &info, &tr) == MF_ERR_NONE);
+            mf_cr2_bind_source(&s, rd, &info);
+            int ok_rows = 0;
+            while (ok_rows < info.crop_h && s.read_row(s.ctx, ok_rows, row)) ok_rows++;
+            CHECK(cut == 0 ? ok_rows == 0 : ok_rows > 0 && ok_rows < info.crop_h);
+            mf_cr2_reader_close(rd, &tr);
+            CHECK(LEAK_FREE(tr));
+        }
+    }
+
     /* A cut file: rows fail cleanly, nothing leaks */
     synth_cr2_t c = small_cr2(2, 1, 1, 12);
     c.truncate = 8000;     /* well inside the picture rows */
@@ -1812,7 +1979,7 @@ static void test_cr2_stream_decoder_all_predictors(void) {
     remove(path);
 }
 
-static void test_cr2_develop_end_to_end_and_sliced_rejected(void) {
+static void test_cr2_develop_end_to_end_and_sliced(void) {
     MKDIR("tests/out");
     const char *path = "tests/out/synth_g7x.CR2";
     const char *out = "tests/out/MF_SYNCR2.JPG";
@@ -1871,16 +2038,24 @@ static void test_cr2_develop_end_to_end_and_sliced_rejected(void) {
     CHECK(r.err == MF_ERR_NONE && r.black_q4 == 512 * 16 && LEAK_FREE(tr));
     c.ob_black = 0;
 
-    /* Sliced layout (PowerShot G15 style cr2_slice [1, 800, 800]): E-RAW, nothing written */
+    /* Sliced layout (PowerShot G15 style cr2_slice [1, 800, 800], GBRG, nominal black 128 at
+     * 12-bit): develops like the G7 X, in the same RAM */
     remove(out);
     c.model = "Canon PowerShot G15";
     c.slices[0] = 1; c.slices[1] = 800; c.slices[2] = 800;
+    c.ob_black = 128;
     write_synth_cr2(path, &c);
     CHECK(mf_cr2_probe(path, &info) == MF_ERR_NONE && info.sliced == 1 && info.raw_w == 1600);
+    CHECK(info.known_camera == 1 && info.cfa == MF_CFA_GBRG && info.black_default == 128);
     mf_mem_init(&tr, 534u * 1024u);
     request_defaults(&req, path, out, NULL);
-    CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_RAW);
-    CHECK(!file_exists(out) && LEAK_FREE(tr) && tr.alloc_count == 0);
+    r = mf_dev_s_run(&req, &tr);
+    if (r.err != MF_ERR_NONE) fprintf(stderr, "  sliced CR2 develop: %s\n", mf_err_code(r.err));
+    CHECK(r.err == MF_ERR_NONE && r.mode_used == MF_DEV_MODE_B_STREAMING_S && r.black_q4 == 128 * 16);
+    CHECK(is_jpeg(out) && LEAK_FREE(tr));
+    printf("  [INFO] sliced synthetic CR2 (G15) -> S (720x480): peak RAM %zu B (%zu KB)\n",
+           tr.peak_bytes, tr.peak_bytes / 1024u);
+    remove(out);
     remove(path);
 }
 
@@ -2222,6 +2397,7 @@ int main(void) {
     RUN_TEST(test_five_consecutive_s_develops_zero_leak);
     RUN_TEST(test_real_5472_sensor_size_and_gbrg_cfa);
     RUN_TEST(test_cfa_red_scene_red_exceeds_blue);
+    RUN_TEST(test_non_3_2_sensor_prints_its_centred_3_2_part);
     RUN_TEST(test_lut_loader_and_film_table_applied);
     RUN_TEST(test_cancel_mid_develop_and_before_step4_returns_s5);
     RUN_TEST(test_raw_read_failure_mid_develop_cleans_tmp);
@@ -2229,7 +2405,7 @@ int main(void) {
     RUN_TEST(test_rename_failure_restores_old_and_stale_old_recovery);
     RUN_TEST(test_mode_c_low_ram_fallback_540x360);
     RUN_TEST(test_cr2_stream_decoder_all_predictors);
-    RUN_TEST(test_cr2_develop_end_to_end_and_sliced_rejected);
+    RUN_TEST(test_cr2_develop_end_to_end_and_sliced);
     RUN_TEST(test_cr2_damaged_scan_and_size_limits);
     RUN_TEST(test_jpeg_encoder_output_and_vignette);
     RUN_TEST(test_roll_log_writer_and_o_excl_protection);

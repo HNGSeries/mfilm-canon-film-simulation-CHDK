@@ -12,14 +12,21 @@
  * lossless JPEG (SOF3, DHT, predictors 1..7) as a stream, one sensor row at a time, through a
  * 32 KB file buffer: the whole RAW is never held in RAM.
  *
- * v0 supports unsliced CR2 files only (cr2_slice[0] == 0: PowerShot G7 X, G5 X). Sliced files
- * (PowerShot G15: [1, 2128, 2032]) are reported with sliced = 1 and rejected with MF_ERR_RAW. */
+ * Unsliced files (cr2_slice[0] == 0: G7 X, G5 X, G7 X Mark II, G16, G1 X, SX50 HS) stream the
+ * sensor rows in order. Sliced files (G15 / S110: [1, 2128, 2032], G12 / S95: [1, 1848, 1896])
+ * store the sensor in vertical strips, one after the other: slice 0 top to bottom, then slice 1.
+ * A sensor row then takes one decoder cursor per slice, moving in step. Where each slice starts
+ * in the scan is found once, by decoding the slices before it (the first row read pays for it);
+ * the 32 KB file buffer is shared out between the cursors, so RAM stays the same. */
 
 #define MF_CR2_MODEL_LEN 40
 
 /* Widest sensor row (samples) and lossless JPEG row (lj_wide * lj_clrs) the reader accepts.
  * G7 X / G5 X store 5632; a header asking for more is rejected before any RAM is taken. */
 #define MF_CR2_MAX_WIDTH 8192
+
+/* Most strips in a sliced file (cr2_slice[0] + 1); every known PowerShot uses 2 */
+#define MF_CR2_MAX_SLICES 4
 
 typedef struct {
     char model[MF_CR2_MODEL_LEN];   /* IFD0 Model, e.g. "Canon PowerShot G7 X" */
@@ -30,9 +37,9 @@ typedef struct {
     int ob_l, ob_r;                 /* masked columns used for the black level */
     int bits;                       /* sample precision: 12 (G7 X) or 14 (G5 X) */
     int white;                      /* (1 << bits) - 1 */
-    int black_default;              /* 1 << (bits - 3): 512 at 12-bit, 2048 at 14-bit */
+    int black_default;              /* the camera's nominal black (MF_CAMERAS), else 1 << (bits - 3) */
     int sliced;                     /* cr2_slice[0] != 0 */
-    int slices[3];
+    int slices[3];                  /* cr2_slice: strips before the last, their width, the last width */
     int orientation;                /* IFD0 Orientation (v0 develops landscape only) */
     mf_cfa_t cfa;                   /* Bayer CFA at (crop_l, crop_t) */
     int wb_q12[3];                  /* R, G, B multipliers, Q12 */
@@ -45,13 +52,13 @@ typedef struct {
 } mf_cr2_info_t;
 
 /* Parse a CR2 header. MF_ERR_NOCR2: missing/unreadable; MF_ERR_RAW: not a CR2, sRAW/mRAW, or a
- * layout v0 cannot stream. A sliced file returns MF_ERR_NONE with info->sliced = 1 (the caller
- * decides; the S pipeline answers MF_ERR_RAW). */
+ * layout the reader cannot stream (e.g. a sliced file with a predictor other than 1). */
 mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info);
 
 typedef struct mf_cr2_reader mf_cr2_reader_t;
 
-/* Allocate the stream decoder through the tracker (~50 KB) and parse the Huffman tables. */
+/* Allocate the stream decoder through the tracker (the 32 KB file buffer, the Huffman tables and
+ * a sensor row: ~50 KB on G7 X) and parse the Huffman tables. */
 mf_err_t mf_cr2_reader_open(mf_cr2_reader_t **out, const char *path, const mf_cr2_info_t *info,
                             mf_mem_tracker_t *tr);
 void mf_cr2_reader_close(mf_cr2_reader_t *r, mf_mem_tracker_t *tr);

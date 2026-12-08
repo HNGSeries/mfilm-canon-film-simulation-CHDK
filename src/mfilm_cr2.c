@@ -13,7 +13,6 @@
 #define CR2_IO_SIZE     32768u      /* file buffer: the RAW is read 32 KB at a time */
 #define HUFF_FAST_BITS  9           /* codes up to 9 bits decode with one lookup */
 #define OB_TOP_ROWS     16          /* rows above the picture used for the first black estimate */
-
 static unsigned rd16(const uint8_t *p) { return (unsigned)p[0] | ((unsigned)p[1] << 8); }
 static uint32_t rd32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -141,6 +140,7 @@ mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info) {
     if (!tiff_tag(f, mn, 0x00E0, &si, &si_cnt) || si_cnt < 9) goto done;
     uint8_t s[18];
     if (!read_at(f, si, s, sizeof(s))) goto done;
+    uint32_t sensor_w = rd16(s + 2);
     int crop_l = (int)rd16(s + 10), crop_t = (int)rd16(s + 12);
     int crop_r = (int)rd16(s + 14), crop_b = (int)rd16(s + 16);
 
@@ -181,24 +181,29 @@ mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info) {
         info->lj_wide < 1 || info->lj_high < 1 || info->lj_psv < 1 || info->lj_psv > 7) goto done;
     if ((uint32_t)info->lj_wide * (uint32_t)info->lj_clrs > (uint32_t)MF_CR2_MAX_WIDTH) goto done;
 
-    /* The sensor as stored. Unsigned math: cr2_slice values come from the file (up to 65535 each). */
-    {
-        uint32_t w;
-        if (info->sliced) {
-            w = (uint32_t)info->slices[0] * (uint32_t)info->slices[1] + (uint32_t)info->slices[2];
-        } else {
-            w = info->slices[2] > 0 ? (uint32_t)info->slices[2]
-                                    : (uint32_t)info->lj_wide * (uint32_t)info->lj_clrs;
-        }
-        if (w == 0 || w > (uint32_t)MF_CR2_MAX_WIDTH) goto done;
-        info->raw_w = (int)w;
-    }
+    /* The sensor as stored. Unsigned math: cr2_slice values come from the file (up to 65535 each).
+     * Unsliced: rows as wide as SensorInfo says, as LibRaw reads them (the G16 writes a cr2_slice
+     * of [0, 0, 4176] for its 4192-sample rows, so that tag is not used here). */
     {
         uint32_t total = (uint32_t)info->lj_wide * (uint32_t)info->lj_clrs * (uint32_t)info->lj_high;
-        if (total % (uint32_t)info->raw_w) goto done;
-        info->raw_h = (int)(total / (uint32_t)info->raw_w);
+        uint32_t w;
+        if (info->sliced) {
+            const uint32_t n = (uint32_t)info->slices[0], sw = (uint32_t)info->slices[1];
+            const uint32_t lw = (uint32_t)info->slices[2], clrs = (uint32_t)info->lj_clrs;
+            /* each strip row is whole lossless JPEG columns; the strips need predictor 1 (all
+             * Canon files use it), which carries no state from the row above */
+            if (n + 1u > (uint32_t)MF_CR2_MAX_SLICES || sw == 0 || lw == 0 || sw % clrs || lw % clrs ||
+                info->lj_psv != 1) goto done;
+            w = n * sw + lw;
+            if (sensor_w && w != sensor_w) goto done;
+        } else {
+            w = sensor_w ? sensor_w : (uint32_t)info->lj_wide * (uint32_t)info->lj_clrs;
+        }
+        if (w == 0 || w > (uint32_t)MF_CR2_MAX_WIDTH || total % w) goto done;
+        info->raw_w = (int)w;
+        info->raw_h = (int)(total / w);
     }
-    if (!info->sliced && (info->raw_w % info->lj_clrs)) goto done;
+    if (info->raw_w % info->lj_clrs) goto done;
 
     /* The picture: Canon's crop, aligned to whole 2 x 2 Bayer blocks (as Darkrooms does) */
     if (crop_r <= crop_l || crop_b <= crop_t || crop_r >= info->raw_w || crop_b >= info->raw_h) goto done;
@@ -229,6 +234,10 @@ mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info) {
     if (cam) {
         info->known_camera = 1;
         origin = (mf_cfa_t)cam->cfa_at_origin;
+        /* nominal black at the file's precision: ~128 on the 12-bit DIGIC 4 / 5 PowerShots, 512 on
+         * the 12-bit G7 X, 2048 / 512 on the 14-bit G5 X / G1 X */
+        info->black_default = cam->black_bits <= info->bits ? cam->black << (info->bits - cam->black_bits)
+                                                             : cam->black >> (cam->black_bits - info->bits);
         for (int r = 0; r < 3; ++r)
             for (int c = 0; c < 3; ++c) info->matrix_q12[r][c] = cam->rgb_cam_q12[r][c];
     } else {
@@ -265,27 +274,39 @@ typedef struct {
     int defined;
 } huff_t;
 
-struct mf_cr2_reader {
-    FILE *fp;
-    mf_cr2_info_t info;
-    size_t bytes;
-    /* file buffer */
+/* A place in the scan and the decoder state there. A sliced file has one cursor per strip. */
+typedef struct {
+    /* file buffer (a share of the reader's 32 KB) */
     uint8_t *io;
-    size_t io_len, io_pos;
-    uint32_t file_pos, scan_start;
+    size_t io_cap, io_len, io_pos;
+    uint32_t file_pos;                      /* file offset of the byte after the buffer */
     /* bit reader */
     uint32_t bitbuf;
     int nbits;
     int at_marker;
     int pad_bits;                           /* zero bits added after a marker (the low end of bitbuf) */
+    /* lossless JPEG position and predictors */
+    int lj_row, lj_col;
+    int vpred[4], last[4];
+} cursor_t;
+
+struct mf_cr2_reader {
+    FILE *fp;
+    mf_cr2_info_t info;
+    size_t bytes;
+    uint8_t *io;                            /* CR2_IO_SIZE, shared out between the cursors */
+    uint32_t scan_start;
     int failed;
     /* lossless JPEG */
     huff_t huff[4];
     int comp_tab[4];
     int bits, psv, clrs, lj_w;
-    int lj_row, lj_col;
-    int vpred[4], last[4];
-    uint16_t *lj_cur, *lj_prev;             /* only for predictors 2..7 */
+    uint16_t *lj_cur, *lj_prev;             /* only for predictors 2..7 (unsliced files) */
+    /* strips: cursor k reads strip k; start[k] is where strip k begins (found once) */
+    int ncur;
+    cursor_t cur[MF_CR2_MAX_SLICES];
+    cursor_t start[MF_CR2_MAX_SLICES];
+    int starts_known;
     /* sensor rows */
     uint16_t *raw_row;
     int raw_y;                              /* row now in raw_row (-1: none yet) */
@@ -322,58 +343,58 @@ static int build_huff(huff_t *h, const uint8_t *counts, const uint8_t *vals, int
     return 1;
 }
 
-static int next_byte(mf_cr2_reader_t *r) {
-    if (r->io_pos >= r->io_len) {
-        uint32_t want = CR2_IO_SIZE;
+static int next_byte(mf_cr2_reader_t *r, cursor_t *k) {
+    if (k->io_pos >= k->io_len) {
+        uint32_t want = (uint32_t)k->io_cap;
         if (r->info.ljpeg_end != 0xFFFFFFFFu) {
-            if (r->file_pos >= r->info.ljpeg_end) { r->failed = 1; return 0; }
-            if (r->info.ljpeg_end - r->file_pos < want) want = r->info.ljpeg_end - r->file_pos;
+            if (k->file_pos >= r->info.ljpeg_end) { r->failed = 1; return 0; }
+            if (r->info.ljpeg_end - k->file_pos < want) want = r->info.ljpeg_end - k->file_pos;
         }
-        if (fseek(r->fp, (long)r->file_pos, SEEK_SET) != 0) { r->failed = 1; return 0; }
-        size_t n = fread(r->io, 1, want, r->fp);
+        if (fseek(r->fp, (long)k->file_pos, SEEK_SET) != 0) { r->failed = 1; return 0; }
+        size_t n = fread(k->io, 1, want, r->fp);
         if (n == 0) { r->failed = 1; return 0; }
-        r->file_pos += (uint32_t)n;
-        r->io_len = n;
-        r->io_pos = 0;
+        k->file_pos += (uint32_t)n;
+        k->io_len = n;
+        k->io_pos = 0;
     }
-    return r->io[r->io_pos++];
+    return k->io[k->io_pos++];
 }
 
 /* At least 25 bits in the buffer. Byte stuffing (FF 00) is removed; at a marker zeros follow.
  * The zeros are counted in pad_bits so that a code reaching into them is caught (take_bits). */
-static void fill_bits(mf_cr2_reader_t *r) {
-    while (r->nbits <= 24) {
+static void fill_bits(mf_cr2_reader_t *r, cursor_t *k) {
+    while (k->nbits <= 24) {
         unsigned b = 0;
-        if (!r->at_marker) {
-            b = (unsigned)next_byte(r);
+        if (!k->at_marker) {
+            b = (unsigned)next_byte(r, k);
             if (b == 0xFF) {
-                unsigned b2 = (unsigned)next_byte(r);
-                if (b2 != 0x00) { r->at_marker = 1; b = 0; }
+                unsigned b2 = (unsigned)next_byte(r, k);
+                if (b2 != 0x00) { k->at_marker = 1; b = 0; }
             }
         }
-        if (r->at_marker) r->pad_bits += 8;
-        r->bitbuf = (r->bitbuf << 8) | b;
-        r->nbits += 8;
+        if (k->at_marker) k->pad_bits += 8;
+        k->bitbuf = (k->bitbuf << 8) | b;
+        k->nbits += 8;
     }
 }
 
 /* Drop n decoded bits. A marker (EOI, RST, ...) inside the picture data means the scan ended early:
  * the codes would come from the padding zeros, so the file is reported as unreadable (E-RAW). */
-static void take_bits(mf_cr2_reader_t *r, int n) {
-    r->nbits -= n;
-    if (r->at_marker && r->nbits < r->pad_bits) r->failed = 1;
+static void take_bits(mf_cr2_reader_t *r, cursor_t *k, int n) {
+    k->nbits -= n;
+    if (k->at_marker && k->nbits < k->pad_bits) r->failed = 1;
 }
 
-static int huff_diff(mf_cr2_reader_t *r, const huff_t *h) {
-    fill_bits(r);
-    unsigned peek = (r->bitbuf >> (r->nbits - HUFF_FAST_BITS)) & ((1u << HUFF_FAST_BITS) - 1u);
+static int huff_diff(mf_cr2_reader_t *r, cursor_t *k, const huff_t *h) {
+    fill_bits(r, k);
+    unsigned peek = (k->bitbuf >> (k->nbits - HUFF_FAST_BITS)) & ((1u << HUFF_FAST_BITS) - 1u);
     unsigned e = h->fast[peek];
     int len, sym;
     if (e) {
         len = (int)(e >> 8);
         sym = (int)(e & 0xFF);
     } else {
-        int code16 = (int)((r->bitbuf >> (r->nbits - 16)) & 0xFFFFu);
+        int code16 = (int)((k->bitbuf >> (k->nbits - 16)) & 0xFFFFu);
         int code = 0;
         for (len = HUFF_FAST_BITS + 1; len <= 16; ++len) {
             code = code16 >> (16 - len);
@@ -384,29 +405,41 @@ static int huff_diff(mf_cr2_reader_t *r, const huff_t *h) {
         if (at < 0 || at > 255) { r->failed = 1; return 0; }
         sym = h->vals[at];
     }
-    take_bits(r, len);
+    take_bits(r, k, len);
     if (r->failed || sym == 0) return 0;
     if (sym == 16) return -32768;
-    fill_bits(r);
-    int v = (int)((r->bitbuf >> (r->nbits - sym)) & ((1u << sym) - 1u));
-    take_bits(r, sym);
+    fill_bits(r, k);
+    int v = (int)((k->bitbuf >> (k->nbits - sym)) & ((1u << sym) - 1u));
+    take_bits(r, k, sym);
     if (r->failed) return 0;
     if (!(v >> (sym - 1))) v -= (1 << sym) - 1;
     return v;
 }
 
+/* Put cursor k back at a saved place: the buffer is read again from the saved byte on */
+static void cursor_restore(cursor_t *k, const cursor_t *at) {
+    uint8_t *io = k->io;
+    size_t cap = k->io_cap;
+    *k = *at;
+    k->io = io;
+    k->io_cap = cap;
+    k->io_len = k->io_pos = 0;
+}
+
+/* Cursor k's place as a restorable copy: the next byte to read becomes the file offset */
+static void cursor_save(const cursor_t *k, cursor_t *at) {
+    *at = *k;
+    at->file_pos = k->file_pos - (uint32_t)(k->io_len - k->io_pos);
+    at->io = NULL;
+    at->io_cap = at->io_len = at->io_pos = 0;
+}
+
 static void reset_stream(mf_cr2_reader_t *r) {
-    r->file_pos = r->scan_start;
-    r->io_len = r->io_pos = 0;
-    r->bitbuf = 0;
-    r->nbits = 0;
-    r->at_marker = 0;
-    r->pad_bits = 0;
     r->failed = 0;
-    r->lj_row = 0;
-    r->lj_col = 0;
-    for (int c = 0; c < 4; ++c) { r->vpred[c] = 1 << (r->bits - 1); r->last[c] = 0; }
     r->raw_y = -1;
+    cursor_restore(&r->cur[0], &r->start[0]);
+    if (r->starts_known)
+        for (int s = 1; s < r->ncur; ++s) cursor_restore(&r->cur[s], &r->start[s]);
 }
 
 /* x >> 1 as ITU T.81 means it (an arithmetic shift), without relying on how C shifts a negative */
@@ -414,32 +447,31 @@ static int half_floor(int x) {
     return x >= 0 ? x >> 1 : -((-x + 1) >> 1);
 }
 
-/* Decode the next sensor row into raw_row */
-static int decode_raw_row(mf_cr2_reader_t *r) {
-    const int raw_w = r->info.raw_w;
+/* Decode the next `count` samples (whole lossless JPEG columns) of cursor k's stream into out
+ * (NULL: decode and drop them) */
+static int decode_run(mf_cr2_reader_t *r, cursor_t *k, uint16_t *out, int count) {
     const int wide = r->info.lj_wide;
     const int clrs = r->clrs;
     const int maxv = (1 << r->bits) - 1;
-    int fill = 0;
-    while (fill < raw_w) {
-        if (r->lj_col >= wide) {
-            r->lj_col = 0;
-            r->lj_row++;
-            if (r->lj_row >= r->info.lj_high) { r->failed = 1; return 0; }
+    for (int fill = 0; fill < count; fill += clrs) {
+        if (k->lj_col >= wide) {
+            k->lj_col = 0;
+            k->lj_row++;
+            if (k->lj_row >= r->info.lj_high) { r->failed = 1; return 0; }
             if (r->lj_cur) { uint16_t *t = r->lj_prev; r->lj_prev = r->lj_cur; r->lj_cur = t; }
         }
-        const int col = r->lj_col;
+        const int col = k->lj_col;
         for (int c = 0; c < clrs; ++c) {
-            int diff = huff_diff(r, &r->huff[r->comp_tab[c]]);
+            int diff = huff_diff(r, k, &r->huff[r->comp_tab[c]]);
             if (r->failed) return 0;
             int pred;
             if (col == 0) {
-                pred = r->vpred[c];
-                r->vpred[c] += diff;
+                pred = k->vpred[c];
+                k->vpred[c] += diff;
             } else {
-                pred = r->last[c];
+                pred = k->last[c];
             }
-            if (r->psv != 1 && r->lj_row > 0 && col > 0) {
+            if (r->psv != 1 && k->lj_row > 0 && col > 0) {
                 int idx = col * clrs + c;
                 int up = r->lj_prev[idx], ul = r->lj_prev[idx - clrs];
                 switch (r->psv) {
@@ -457,12 +489,40 @@ static int decode_raw_row(mf_cr2_reader_t *r) {
                 r->clamped++;
                 val = val < 0 ? 0 : maxv;
             }
-            r->last[c] = val;
+            k->last[c] = val;
             if (r->lj_cur) r->lj_cur[col * clrs + c] = (uint16_t)val;
-            r->raw_row[fill + c] = (uint16_t)val;
+            if (out) out[fill + c] = (uint16_t)val;
         }
-        fill += clrs;
-        r->lj_col++;
+        k->lj_col++;
+    }
+    return 1;
+}
+
+/* Sliced file: decode strips 0 .. n-1 once, top to bottom, and keep where each next strip
+ * begins. Costs one decode of those strips (half the scan for 2 strips), on the first row read. */
+static int find_strip_starts(mf_cr2_reader_t *r) {
+    cursor_t *k = &r->cur[0];
+    long clamped = r->clamped;
+    for (int s = 1; s < r->ncur; ++s) {
+        for (int y = 0; y < r->info.raw_h; ++y)
+            if (!decode_run(r, k, NULL, r->info.slices[1])) return 0;
+        cursor_save(k, &r->start[s]);
+    }
+    r->clamped = clamped;                   /* counted again when the rows are read */
+    for (int s = 0; s < r->ncur; ++s) cursor_restore(&r->cur[s], &r->start[s]);
+    r->starts_known = 1;
+    return 1;
+}
+
+/* Decode the next sensor row into raw_row: unsliced, the stream in order; sliced, one strip row
+ * from each cursor, side by side */
+static int decode_raw_row(mf_cr2_reader_t *r) {
+    if (r->ncur == 1) return decode_run(r, &r->cur[0], r->raw_row, r->info.raw_w);
+    if (!r->starts_known && !find_strip_starts(r)) return 0;
+    const int sw = r->info.slices[1];
+    for (int s = 0; s < r->ncur; ++s) {
+        int w = (s < r->ncur - 1) ? sw : r->info.slices[2];
+        if (!decode_run(r, &r->cur[s], r->raw_row + s * sw, w)) return 0;
     }
     return 1;
 }
@@ -520,7 +580,8 @@ mf_err_t mf_cr2_reader_open(mf_cr2_reader_t **out, const char *path, const mf_cr
                             mf_mem_tracker_t *tr) {
     if (!out || !info) return MF_ERR_RAW;
     *out = NULL;
-    if (info->sliced) return MF_ERR_RAW;
+    const int ncur = info->sliced ? info->slices[0] + 1 : 1;
+    if (ncur < 1 || ncur > MF_CR2_MAX_SLICES || (ncur > 1 && info->lj_psv != 1)) return MF_ERR_RAW;
     mf_cr2_reader_t *r = (mf_cr2_reader_t *)mf_mem_alloc(tr, sizeof(*r));
     if (!r) return MF_ERR_MEM;
     r->bytes = sizeof(*r);
@@ -529,6 +590,7 @@ mf_err_t mf_cr2_reader_open(mf_cr2_reader_t **out, const char *path, const mf_cr
     r->lj_w = info->lj_wide * info->lj_clrs;
     r->psv = info->lj_psv;
     r->bits = info->bits;
+    r->ncur = ncur;
     mf_err_t err = MF_ERR_MEM;
 
     r->io = (uint8_t *)mf_mem_alloc(tr, CR2_IO_SIZE);
@@ -536,6 +598,11 @@ mf_err_t mf_cr2_reader_open(mf_cr2_reader_t **out, const char *path, const mf_cr
     if (r->io) r->bytes += CR2_IO_SIZE;
     if (r->raw_row) r->bytes += (size_t)info->raw_w * sizeof(uint16_t);
     if (!r->io || !r->raw_row) goto fail;
+    /* the file buffer, shared out: 32 KB for one cursor, 16 KB each for two */
+    for (int s = 0; s < ncur; ++s) {
+        r->cur[s].io_cap = (CR2_IO_SIZE / (unsigned)ncur) & ~15u;
+        r->cur[s].io = r->io + (size_t)s * r->cur[s].io_cap;
+    }
     if (r->psv != 1) {
         r->lj_cur = (uint16_t *)mf_mem_alloc(tr, (size_t)r->lj_w * sizeof(uint16_t));
         r->lj_prev = (uint16_t *)mf_mem_alloc(tr, (size_t)r->lj_w * sizeof(uint16_t));
@@ -587,6 +654,9 @@ mf_err_t mf_cr2_reader_open(mf_cr2_reader_t **out, const char *path, const mf_cr
         while (t > 0 && !r->huff[t].defined) t--;
         r->comp_tab[c] = t;
     }
+    /* strip 0 starts with the scan; the others are found on the first row read */
+    r->start[0].file_pos = r->scan_start;
+    for (int c = 0; c < 4; ++c) r->start[0].vpred[c] = 1 << (r->bits - 1);
     reset_stream(r);
     r->pass = 1;
     *out = r;
