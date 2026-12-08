@@ -37,18 +37,20 @@ Compiler: `arm-none-eabi-gcc` 14.2.1. CHDK's own makefiles accept GCC 4, 5 and 8
 
 | Item | `d45` (DIGIC 4/5) | `d6` (DIGIC 6) | `d7` (DIGIC 7) |
 |---|---:|---:|---:|
-| `MFILM.FLT` file | 60,708 B | 47,696 B | 48,040 B |
-| Code (`.text`) | 35,148 B | 22,140 B | 22,384 B |
+| `MFILM.FLT` file | 60,752 B | 47,748 B | 48,080 B |
+| Code (`.text`) | 35,192 B | 22,184 B | 22,420 B |
 | Read-only data + data (mostly the generated colour and curve tables) | 23,352 B | 23,272 B | 23,272 B |
-| `.bss` (zeroed at load, not in the file) | 7,044 B | 7,044 B | 7,040 B |
-| Relocations / import references | 371 / 86 | 407 / 77 | 407 / 90 |
-| **RAM once loaded** (`malloc(reloc_start + bss_size)` in `module_load.c`) | **65,580 B** | **52,492 B** | **52,732 B** |
+| `.bss` (zeroed at load, not in the file) | 7,048 B | 7,048 B | 7,036 B |
+| Relocations / import references | 371 / 86 | 408 / 78 | 408 / 90 |
+| **RAM once loaded** (`malloc(reloc_start + bss_size)` in `module_load.c`) | **65,628 B** | **52,540 B** | **52,764 B** |
 | Undefined symbols, all in the CHDK export list | 47 | 43 | 47 |
 | 64-bit helpers / soft-float / `libm` / VFP instructions | none | none | none |
 
 The 43 imports of every build: `CreateTask ExitTask GetCombinedMemInfo GetFreeCardSpaceKb GetMemInfo camera_screen chdk_colors close closedir draw_string draw_string_scaled exit_alt fclose fgets fopen fread free fseek fwrite get_batt_perc get_jogdial_direction get_localtime get_target_dir_name get_tick_count gui_set_mode kbd_get_autoclicked_key malloc memcmp memcpy memset mkdir open opendir readdir remove rename stat strchr strcmp strlen strncmp strrchr write`. `d45` and `d7` add the four 32-bit division helpers (`__aeabi_idiv`, `__aeabi_idivmod`, `__aeabi_uidiv`, `__aeabi_uidivmod`); Cortex-R4 divides in hardware. The ARM-mode `d45` code is about 13 KB larger than the Thumb-2 builds.
 
-Before Gate C this build must be repeated with a GCC that CHDK supports (11 or older) and against the official CHDK 1.7.0 source, comparing the export list with the mirror's (Coco's review note N7).
+Before Gate C this build must be repeated with a GCC that CHDK supports and against the official CHDK 1.7.0 source, comparing the export list with the mirror's (Coco's review note N7). Use GCC 9, 10 or 11: on ARM, `-mgeneral-regs-only` needs GCC 9 or later, so CHDK's other compilers (GCC 4, 5 and 8) reject the flags.
+
+A CHDK tree checked out on Windows with CRLF line ends builds the same module: the script drops the `\r` from every value it reads from CHDK's text files (checked: LF and CRLF clones give a byte-identical `MFILM.FLT`).
 
 What had to change in the core for CHDK (and is also used on the PC, so the tests cover it):
 - `snprintf` is not exported (only `sprintf`): `src/mfilm_fmt.c` is a small bounded formatter.

@@ -850,10 +850,14 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         ev = (int32_t)total;
     }
     /* Second check for a damaged scan: real PowerShot files clamp no sample at all, so more than
-     * 0.1% clamped samples in pass 1 means broken data (e.g. a scan cut short), not a picture. */
+     * 0.1% clamped samples means broken data (e.g. a scan cut short), not a picture. Pass 1 stops at
+     * the last metered row; the rows below it are checked again after pass 2 (see the last band). */
+    const uint32_t clamp_limit = reader
+        ? ((uint32_t)info.raw_w * (uint32_t)(info.crop_t + info.crop_h)) / 1000u : 0u;
+    long clamped_pass1 = 0;
     if (reader) {
-        uint32_t decoded = (uint32_t)info.raw_w * (uint32_t)(info.crop_t + info.crop_h);
-        if ((uint32_t)mf_cr2_reader_clamped(reader) > decoded / 1000u) {
+        clamped_pass1 = mf_cr2_reader_clamped(reader);
+        if ((uint32_t)clamped_pass1 > clamp_limit) {
             res.err = MF_ERR_RAW;
             goto cleanup;
         }
@@ -940,6 +944,13 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         }
         int pct = 25 + ((bi + 1) * 60) / nbands;
         progress(req, (pct < 65) ? 2 : 3, pct);
+    }
+    /* Second check again, after the last band: pass 2 has decoded every picture row once, so its
+     * own count (the reader's total less pass 1) is the whole picture's. Damage only in the bottom
+     * rows gives E-RAW here; cleanup removes the .TMP and the saved print is not replaced. */
+    if (reader && (uint32_t)(mf_cr2_reader_clamped(reader) - clamped_pass1) > clamp_limit) {
+        res.err = MF_ERR_RAW;
+        goto cleanup;
     }
     {
         uint32_t npx = (uint32_t)out_w * (uint32_t)out_h;

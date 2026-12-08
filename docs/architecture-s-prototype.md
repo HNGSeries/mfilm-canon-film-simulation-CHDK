@@ -73,7 +73,8 @@ The whole pipeline is **integer only**: no `float`, no `double`, no `libm` (chec
 - **Damaged or oversized files:**
   - A header asking for a sensor row or a lossless JPEG row wider than 8192 samples (`MF_CR2_MAX_WIDTH`; G7 X / G5 X store 5632) is refused with `E-RAW` before any allocation. The `cr2_slice` width is computed in unsigned 32-bit, so no value from the file can overflow.
   - A marker inside the picture data (a scan cut short and closed with `FF D9`) stops the decode with `E-RAW`: the zero bits the reader adds after a marker are counted, and a code that reaches into them fails the read.
-  - After pass 1, more than 0.1% clamped samples (the real files have none) also gives `E-RAW`. Either way no JPEG is written.
+  - More than 0.1% clamped samples (the real files have none) also gives `E-RAW`. This is checked after pass 1 and again after the last band of pass 2, on pass 2's own count: pass 1 stops at the last metered row (picture row 3625 of 3648 on the G7 X), so damage only in the bottom rows is first seen in pass 2. Either way no JPEG is written: the `.TMP` is removed and a print already saved under the same name is kept.
+  - Limit: lossless JPEG has no checksum. A flipped bit that still decodes, and clamps only a few samples, gives a print with wrong colours that is not detected (dcraw and LibRaw cannot tell either). Damage below the 0.1% line also passes, by design.
   - With no budget from the caller (the camera module), the develop is held to the working budget of its mode (534 KB / 300 KB).
 - **Colour per camera** (`MF_CAMERAS` in `src/mfilm_tables.h`): camera RGB → linear sRGB matrix and daylight balance in Q12, computed from the Adobe XYZ → camera matrices LibRaw carries, exactly as LibRaw's `cam_xyz_coeff()` does. An unknown model gets an identity matrix and a generic balance.
 
@@ -133,7 +134,7 @@ The pixel counters (`band_cnts`, 67.5 KB) and the float halation grid (84.4 KB) 
 | **Mode C fallback (`540 × 360`, `BAND_H=8`, halation off)** | 300 KB *(measured: 252 KB)* | 400 KB (`sys_free`) | 68 KB | **`≥ 768 KB`** | **`≥ 888 KB`** (`+120 KB`) | **≥ 110 KB** |
 | Safe refusal (`E-MEM`) | 0 KB | `< 400 KB` or total not reached | — | `< 768 KB` | `< 888 KB` | `< 110 KB` |
 
-The `+120 KB` reserved for the module in the probe is kept. The built `MFILM.FLT` measures **52,492 B** (DIGIC 6), **52,732 B** (DIGIC 7) and **65,580 B** (DIGIC 4/5, ARM code) resident once loaded (`malloc(reloc_start + bss)` in CHDK `module_load.c`; the DIGIC 6 build is header 36 B + code 22,140 B + read-only data and data 23,272 B + bss 7,044 B), so at least 55 KB of the reservation is left for the develop task stack (8 KB), CHDK's temporary relocation buffer and anything the camera measurement shows. Lowering the reservation should wait for real free-memory numbers from the camera (`CAM-02`).
+The `+120 KB` reserved for the module in the probe is kept. The built `MFILM.FLT` measures **52,540 B** (DIGIC 6), **52,764 B** (DIGIC 7) and **65,628 B** (DIGIC 4/5, ARM code) resident once loaded (`malloc(reloc_start + bss)` in CHDK `module_load.c`; the DIGIC 6 build is header 36 B + code 22,184 B + read-only data and data 23,272 B + bss 7,048 B), so at least 55 KB of the reservation is left for the develop task stack (8 KB), CHDK's temporary relocation buffer and anything the camera measurement shows. Lowering the reservation should wait for real free-memory numbers from the camera (`CAM-02`).
 
 *(Note: single-pass Mode A for `720×480`, ~2.3 MB, has been removed from v0. If it is developed in a later build for the G5 X, it must require `max_block >= 2,048 KB` and `free_total >= 2,867 KB`.)*
 

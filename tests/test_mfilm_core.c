@@ -2118,6 +2118,41 @@ static void test_cr2_damaged_scan_and_size_limits(void) {
     CHECK(r.err == MF_ERR_RAW);
     CHECK(!file_exists(out) && !file_exists(tmp) && LEAK_FREE(tr));
 
+    /* B2 bottom rows: pass 1 meters every 4th print row, so it stops at sensor row 973; rows 975..979
+     * are first decoded in pass 2. Damage only there must still give E-RAW, remove the .TMP and keep
+     * the print already saved under that name. */
+    c = g7x_synth();
+    c.bias_rows = 975;
+    write_synth_cr2(path, &c);
+    {
+        FILE *f = fopen(out, "wb");
+        CHECK(f != NULL);
+        fputs("OLDJPEG", f);
+        fclose(f);
+    }
+    mf_mem_init(&tr, 0);
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_RAW);
+    CHECK(!file_exists(tmp) && LEAK_FREE(tr));
+    {
+        char kept[16] = { 0 };
+        FILE *f = fopen(out, "rb");
+        CHECK(f != NULL);
+        if (f) {
+            CHECK(fread(kept, 1, sizeof(kept) - 1, f) == 7);
+            fclose(f);
+        }
+        CHECK(strcmp(kept, "OLDJPEG") == 0);
+    }
+    remove(out);
+    /* Damage below the picture (rows 985..999) is never decoded: the print is made as usual */
+    c.bias_rows = 985;
+    write_synth_cr2(path, &c);
+    mf_mem_init(&tr, 0);
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_NONE && is_jpeg(out) && !file_exists(tmp) && LEAK_FREE(tr));
+    remove(out);
+
     /* B3: budget 0, as the camera module calls it: the develop gets the mode's working budget */
     c = g7x_synth();
     write_synth_cr2(path, &c);

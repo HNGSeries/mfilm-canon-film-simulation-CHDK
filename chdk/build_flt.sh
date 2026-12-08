@@ -33,6 +33,8 @@ CC=arm-none-eabi-gcc
 mkdir -p "$OUT/tools"
 OUT="$(cd "$OUT" && pwd)"          # absolute: later steps cd into $OUT/tools
 
+# A CHDK tree checked out on Windows can have CRLF line ends: every value read from its text files
+# drops the '\r' (else the version string breaks the makeexport build and symbol names never match)
 CHDK_VER="$(sed -n 's/^BUILD_NUMBER := //p' "$CHDK_SRC/version.inc" | tr -d '\r')"
 case "$CHDK_VER" in 1.7*) ;; *) echo "FAIL: $CHDK_SRC is not CHDK 1.7.x"; exit 1 ;; esac
 echo "CHDK $CHDK_VER, $($CC --version | head -1)"

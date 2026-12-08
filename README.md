@@ -52,7 +52,7 @@ Memory thresholds (one formula, shared by the docs, `src/mfilm_config.h` and `sc
 | B (`720 x 480`) | >= 1,024 KB | >= 1,144 KB | >= 140 KB | >= 400 KB |
 | C (`540 x 360`) | >= 768 KB | >= 888 KB | >= 110 KB | >= 400 KB |
 
-Anything below Mode C is refused with `E-MEM`. Measured on a PC with real `.CR2` files from all ten cameras (CR2 decoder included), a develop peaks at 366,237 B (358 KB) in Mode B and 257,877 B (252 KB) in Mode C, on the 5472 px wide G7 X, G5 X and G7 X Mark II. The built `MFILM.FLT` takes 52,492 B (DIGIC 6), 52,732 B (DIGIC 7) or 65,580 B (DIGIC 4/5) of RAM once loaded, inside the 120 KB the probe reserves for it.
+Anything below Mode C is refused with `E-MEM`. Measured on a PC with real `.CR2` files from all ten cameras (CR2 decoder included), a develop peaks at 366,237 B (358 KB) in Mode B and 257,877 B (252 KB) in Mode C, on the 5472 px wide G7 X, G5 X and G7 X Mark II. The built `MFILM.FLT` takes 52,540 B (DIGIC 6), 52,764 B (DIGIC 7) or 65,628 B (DIGIC 4/5) of RAM once loaded, inside the 120 KB the probe reserves for it.
 
 The print is always 3:2. A 4:3 sensor gives its centred 3:2 part; the camera's own 1:1 / 16:9 / 4:3 aspect setting is not followed in v0.
 
