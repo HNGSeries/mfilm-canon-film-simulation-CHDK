@@ -1,0 +1,133 @@
+name: Camera test report
+description: Report the result of testing an M-Film CHDK build on a real camera (see docs/TESTING.md).
+title: "[Camera test] <model> <firmware> - <build>"
+labels: ["camera-test"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing. Please follow the [testing guide](https://github.com/HNGSeries/mfilm-chdk/blob/v0.1.0-alpha.1/docs/TESTING.md) (docs/TESTING.md) first, then fill in this form.
+        Attach MFILM/PROBE.LOG, MFILM/MFILM.LOG, the ROLL_nnn.TXT file(s) and photos of the screen.
+        Do not attach .CR2 files unless you are happy to share those pictures publicly.
+
+  - type: dropdown
+    id: model
+    attributes:
+      label: Camera model
+      options:
+        - G7 X
+        - G7 X Mark II
+        - G5 X
+        - G16
+        - G15
+        - S110
+        - G1 X
+        - SX50 HS
+        - G12
+        - S95
+    validations:
+      required: true
+
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version
+      description: For example 100d or 101b. See docs/TESTING.md section 2.
+      placeholder: "100d"
+    validations:
+      required: true
+
+  - type: input
+    id: chdk
+    attributes:
+      label: CHDK version and build number
+      description: From the CHDK start-up screen or the first line of PROBE.LOG. This release was checked against CHDK 1.7.0 build 6358. If a later 1.7.0 build refuses to load M-Film, give its exact build number here.
+      placeholder: "1.7.0-6358 full"
+    validations:
+      required: true
+
+  - type: input
+    id: build
+    attributes:
+      label: M-Film build line
+      description: Copy the line at the bottom of the M-Film Home screen exactly (also the first line of MFILM.LOG).
+      placeholder: "M-Film 0.1.0-alpha.1 d6 <build id>"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: probe
+    attributes:
+      label: Probe script (docs/TESTING.md section 4)
+      options:
+        - Passed in Playback and in Record
+        - Passed in Playback only
+        - Passed in Record only
+        - Failed in both
+        - Not run
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: passed
+    attributes:
+      label: Steps that passed
+      description: Tick every step that behaved as docs/TESTING.md expects.
+      options:
+        - label: "Step 1: Open the M-Film menu"
+        - label: "Step 2: Load a film"
+        - label: "Step 3: Shoot and check the frame count"
+        - label: "Step 4: Develop one frame at size S"
+        - label: "Step 4: Develop five frames in a row"
+        - label: "Step 5: Turn the camera off and on"
+        - label: "Step 6: Check the roll on a computer"
+
+  - type: input
+    id: failed_step
+    attributes:
+      label: First step that failed
+      description: Leave empty if every step passed.
+      placeholder: "Step 4"
+
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened
+      description: For each failure, what you did, what you expected and what happened. Mention hangs, error messages and odd screens.
+    validations:
+      required: true
+
+  - type: input
+    id: develop_time
+    attributes:
+      label: Develop time for one frame at size S
+      description: Seconds from pressing develop to seeing the result, and the print size (720 x 480 or 540 x 360).
+      placeholder: "45 s, 720 x 480"
+
+  - type: input
+    id: frame_count
+    attributes:
+      label: Frame count check
+      description: RAW pictures you took vs the count M-Film showed (Steps 3 and 5).
+      placeholder: "took 5, showed 5; after power cycle took 2, showed 7"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Attach PROBE.LOG, MFILM.LOG and ROLL_nnn.TXT by dragging them here, or paste their contents.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Photos of the screen and prints
+      description: Drag photos of the Home screen (with the build line), any error screen, and one or two developed prints here.
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Card size and brand, image quality setting, battery level, whether you used the optional film looks zip, any "Unknown camera" warning, where you found M-Film in the CHDK menu if not under Miscellaneous > Tools, anything unusual.

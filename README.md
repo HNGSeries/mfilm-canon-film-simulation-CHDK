@@ -3,9 +3,27 @@
 Camera-side software for **Canon PowerShot cameras running CHDK**, part of the M-Film project.
 This repository is kept separate from the Canon EOS / Magic Lantern code and from Darkrooms Desktop.
 
-> **Status: public test release `0.1.0-alpha.1`. It has never run on a real camera.**
+## Help us test
+
+**We have no test camera, so this build has never run on a real one.** If you own one of the cameras below, you can help by trying the test release and sending us the log files.
+
+| Camera | Module build | Risk |
+|---|---|---|
+| G7 X, G5 X, G16 | `DIGIC6` | lower: start here |
+| G15, S110, G1 X, SX50 HS | `DIGIC4-5` | medium: may run short of memory |
+| G12, S95 | `DIGIC4-5` | higher: likely short of memory, slowest |
+| G7 X Mark II | `DIGIC7` | experimental: CHDK itself is not stable on this camera |
+
+1. **Get the test release:** [v0.1.0-alpha.1](https://github.com/HNGSeries/mfilm-chdk/releases/tag/v0.1.0-alpha.1) (`mfilm-chdk-0.1.0-alpha.1.zip`, plus the optional film looks in `mfilm-chdk-0.1.0-alpha.1-films.zip`).
+2. **Install CHDK 1.7.0** ("full" package) for your camera and firmware from <https://mighty-hoernsche.de/trunk/>. This release was checked against CHDK 1.7.0 build 6358. The trunk page offers only its newest build, so you may get a later 1.7.0 build. A later 1.7.0 build should load the module, but that is not checked: if CHDK refuses to load M-Film, please report the CHDK build number. CHDK 1.6.x will not load the module.
+3. **Follow [docs/TESTING.md](docs/TESTING.md)** step by step.
+4. **Send a report** with the [camera test report form](https://github.com/HNGSeries/mfilm-chdk/issues/new?template=camera-test-report.yml) and attach `MFILM/MFILM.LOG`, `MFILM/PROBE.LOG` and your `ROLL_nnn.TXT` files.
+
+Please use a spare SD card and copy your pictures off it first. M-Film opens your `.CR2` files read-only and writes only its own files, but this has only been checked on a PC.
+> **Status: pre-release [v0.1.0-alpha.1](https://github.com/HNGSeries/mfilm-chdk/releases/tag/v0.1.0-alpha.1), a test build for outside testers. It has never run on a real camera.**
 >
-> - The test release is a zip for outside testers, built by `scripts/make_release.sh`: one `MFILM.FLT` per processor family, the probe script, an install guide ([scripts/release/INSTALL.txt](scripts/release/INSTALL.txt)) and SHA-256 sums. It needs CHDK 1.7.0 build 6358 or later; CHDK 1.6.x refuses the module.
+> - The release has two zips, built by `scripts/make_release.sh`. The main zip has one `MFILM.FLT` per processor family, the probe script, an install guide ([scripts/release/INSTALL.txt](scripts/release/INSTALL.txt)) and SHA-256 sums. The optional films zip has the eight film look tables ([scripts/release/INSTALL-FILMS.txt](scripts/release/INSTALL-FILMS.txt), [scripts/release/LUT-NOTICE.txt](scripts/release/LUT-NOTICE.txt)).
+> - It needs CHDK 1.7.0. It was checked against CHDK 1.7.0 build 6358; a later 1.7.0 build should load it but is not checked, so testers report the CHDK build number if CHDK refuses the module. CHDK 1.6.x refuses the module.
 > - **No test has been run on a real PowerShot camera yet.** The module has never been loaded on a camera. Everything below was built and checked on a PC only: the C core with its tests, and the CHDK 1.7.0 module, which builds and links against the CHDK export list and the official 1.7.0-6358 binaries ([docs/chdk-module.md](docs/chdk-module.md)).
 > - Testers send back `A/MFILM/MFILM.LOG`, `A/MFILM/PROBE.LOG` and the `ROLL_nnn.TXT` roll logs. Both `.LOG` files give the build id (version, family, git short hash) on their first line for each session, and `MFILM.LOG` also names the camera, its firmware and the CHDK build.
 > - Licensed under the GNU General Public License, version 2 (GPLv2). See [LICENSE](LICENSE).
@@ -52,7 +70,7 @@ Memory thresholds (one formula, shared by the docs, `src/mfilm_config.h` and `sc
 | B (`720 x 480`) | >= 1,024 KB | >= 1,144 KB | >= 140 KB | >= 400 KB |
 | C (`540 x 360`) | >= 768 KB | >= 888 KB | >= 110 KB | >= 400 KB |
 
-Anything below Mode C is refused with `E-MEM`. Measured on a PC with real `.CR2` files from all ten cameras (CR2 decoder included), a develop peaks at 366,237 B (358 KB) in Mode B and 257,877 B (252 KB) in Mode C, on the 5472 px wide G7 X, G5 X and G7 X Mark II. The release `MFILM.FLT` (GCC 10.3) takes 56,732 B (DIGIC 6), 57,020 B (DIGIC 7) or 71,148 B (DIGIC 4/5) of RAM once loaded, inside the 120 KB the probe reserves for it.
+Anything below Mode C is refused with `E-MEM`. Measured on a PC with real `.CR2` files from all ten cameras (CR2 decoder included), a develop peaks at 366,237 B (358 KB) in Mode B and 257,877 B (252 KB) in Mode C, on the 5472 px wide G7 X, G5 X and G7 X Mark II. The release `MFILM.FLT` (GCC 10.3) takes 57,180 B (DIGIC 6), 57,468 B (DIGIC 7) or 71,804 B (DIGIC 4/5) of RAM once loaded, inside the 120 KB the probe reserves for it.
 
 The print is always 3:2. A 4:3 sensor gives its centred 3:2 part; the camera's own 1:1 / 16:9 / 4:3 aspect setting is not followed in v0.
 
@@ -65,11 +83,16 @@ The print is always 3:2. A 4:3 sensor gives its centred 3:2 part; the camera's o
 │   └── build_flt.sh                  # Builds the three MFILM.FLT builds (d45, d6, d7) against a CHDK source tree (CHDK_SRC) and checks their symbols
 ├── docs/
 │   ├── architecture-s-prototype.md   # S development pipeline, the single RAM budget formula, target cameras, PC results on all ten
-│   └── chdk-module.md                # MFILM.FLT: build, size, symbols, card layout, screens, camera checks still open
+│   ├── chdk-module.md                # MFILM.FLT: build, size, symbols, card layout, screens, release zips, camera checks still open
+│   ├── TESTING.md                    # Step-by-step guide for outside testers
+│   └── release-notes/v0.1.0-alpha.1.md  # Notes for the v0.1.0-alpha.1 pre-release
 ├── scripts/
 │   ├── mfilm_probe.lua               # First CHDK Lua script: model / firmware / RAM / ARAM / EXMEM probe + optional ROLL_001.TXT test
-│   ├── make_release.sh               # Tester zip: three MFILM.FLT builds, probe, INSTALL.txt, LICENSE, SHA-256 sums (never committed)
-│   └── release/INSTALL.txt           # Install and report guide for testers (template, filled in by make_release.sh)
+│   ├── make_release.sh               # Builds the release zips (never committed): main zip and optional film looks zip
+│   └── release/
+│       ├── INSTALL.txt               # Install and report guide for testers (template, filled in by make_release.sh)
+│       ├── INSTALL-FILMS.txt         # How to add and remove the film looks (template for the films zip)
+│       └── LUT-NOTICE.txt            # Origin, licence and SHA-256 of each film look table
 ├── src/
 │   ├── mfilm_config.h                # Hardware constants, RAM budgets (Mode B/C), CFA, 7 color tokens, E-* error codes
 │   ├── mfilm_menu.h / .c             # v0 screens S0-S11 drawn to the ux-spec wireframes (45 x 15 grid + colour tokens), film catalog, 0.5 s progress throttle
@@ -88,6 +111,8 @@ The print is always 3:2. A 4:3 sensor gives its centred 3:2 part; the camera's o
 │   └── run_pc_tests.py               # Table check, WSL GCC without -lm, ASan/UBSan, no-float + ARM checks, optional .flt build, optional real CR2
 ├── tools/
 │   └── gen_tables.py                 # Writes src/mfilm_tables.h (stdlib only); --check is part of the tests
+├── .github/
+│   └── ISSUE_TEMPLATE/camera-test-report.yml  # GitHub issue form for camera test reports
 ├── .gitignore
 └── LICENSE                           # GNU General Public License, version 2 (GPLv2)
 ```
@@ -126,7 +151,7 @@ None of the following has been tested on real hardware. See the full list in [do
   - Develop five S frames in a row with no hang or memory leak.
   - Turn the camera off and on, then keep shooting.
   - Confirm the original `.CR2` files are unchanged.
-  - Confirm Darkrooms shows the correct film name, frame number and image for every frame.
+  - Confirm Darkrooms shows the correct film name, frame number and image for every frame (a team check: the latest public Darkrooms, app-v0.3.0, cannot read compact camera files yet, so outside testers skip it).
 
 ## Rules for this repository
 
