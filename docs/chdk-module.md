@@ -1,6 +1,7 @@
 # M-Film CHDK module (`MFILM.FLT`)
 
-- **Status:** builds against the CHDK 1.7.0 source and passes the symbol checks below. **It has never been loaded on a camera.**
+- **Status:** public test release `0.1.0-alpha.1` (`scripts/make_release.sh`). Builds against the CHDK 1.7.0 source and passes the symbol checks below, and every import is in the official CHDK 1.7.0-6358 binaries. **It has never been loaded on a camera.**
+- **CHDK needed:** 1.7.0 build 6358 or later 1.7.0 ("trunk", <https://mighty-hoernsche.de/trunk/>). The module asks for `CAM_INFO_VERSION` {5,0}; CHDK 1.6.x has {3,0} and refuses to load it.
 - **Targets:** ten PowerShots, in three builds. CHDK refuses a module built for another `OPT_ARCHITECTURE`, so each processor family gets its own `MFILM.FLT` from the same source. Every build allows any platform (`ANY_PLATFORM_ALLOWED`).
 
 | Build | Cameras | Code | CHDK flags (`arm_rules.inc`) |
@@ -31,24 +32,26 @@ CHDK_SRC=/path/to/chdk python tests/run_pc_tests.py             # on Windows: a 
 4. Links like `modules/Makefile` (`-nostdlib`, relocatable, `tools/link-boot.ld`, `-Ttext 0x24`) and converts with `elf2flt`, which fails on any symbol not in the export list.
 5. Checks the undefined symbols again: all must be in the export list; no 64-bit helper (`__aeabi_ldivmod`, `__aeabi_uldivmod`, `__aeabi_lmul`, `__aeabi_l*`, `__gnu_thumb1_case_*`); no soft-float (`__aeabi_f*`, `__aeabi_d*`, and the int-to-float conversions `__aeabi_i2f`, `ui2f`, `i2d`, `ui2d`, `l2f`, `l2d`...); no `libm`; and no VFP instruction in the disassembly (`arm-none-eabi-objdump -d`). The 32-bit division helpers (`__aeabi_idiv`, `__aeabi_uidiv`, `__aeabi_idivmod`, `__aeabi_uidivmod`) are allowed: CHDK exports them.
 
-Compiler: `arm-none-eabi-gcc` 14.2.1. CHDK's own makefiles accept GCC 4, 5 and 8–11 only (`arm_rules.inc`); the script calls the compiler directly with the same flags, including the `-fno-tree-loop-distribute-patterns` that CHDK adds for GCC 10 and later. Whether a GCC 14 module behaves the same as a GCC 11 one is part of the camera check.
+Compiler: CHDK's own makefiles accept GCC 4, 5 and 8–11 only (`arm_rules.inc`), and on ARM `-mgeneral-regs-only` needs GCC 9 or later, so the release is built with GCC 9 to 11 (`scripts/make_release.sh` refuses any other). The script calls the compiler directly with CHDK's flags, including the `-fno-tree-loop-distribute-patterns` that CHDK adds for GCC 10 and later. The PC tests may use a newer GCC (14.2.1 in WSL Ubuntu) for the same checks.
 
-### Result (CHDK 1.7.0 from a temporary clone of the unofficial mirror `github.com/Anda2012/CHDK-V1.7`, 2026-12-08)
+### Release build (Coco's review note N7, 2026-12-10)
+
+- **Compiler:** GNU Arm Embedded Toolchain 10.3-2021.10 (`arm-none-eabi-gcc 10.3.1 20210824`), the Arm Linux x86_64 tarball, SHA-256 `97dbb4f019ad1650b732faffcc881689cedc14e2b7ee863d390e0a41ef16c9a3`.
+- **CHDK source:** the official CHDK SVN asks for a login from here, so the source is a temporary clone of the unofficial mirror `github.com/Anda2012/CHDK-V1.7` at `11994c3` (one snapshot commit, `BUILD_NUMBER` 1.7.0, no SVN revision recorded).
+- **Checked against the official CHDK binaries:** the official 1.7.0-6358 and 1.6.1-6355 "full" builds for the S95 (DIGIC 4), S110 (DIGIC 5), G7 X (DIGIC 6) and G7 X Mark II (DIGIC 7) were unpacked and their `DISKBOOT.BIN` decoded. Every import of all three builds (the export hash of each symbol, as `makeexport` computes it) is in each official core. The official modules use the same FLT format (revision 10, `ModuleInfo` magic `0x023703e5`, 60 bytes) and the same architecture codes as ours (`0x2` DIGIC 4/5, `0x12` DIGIC 6, `0x22` DIGIC 7). They declare `CAM_INFO_VERSION` {5,0} in 1.7.0-6358 and {3,0} in 1.6.1-6355.
 
 | Item | `d45` (DIGIC 4/5) | `d6` (DIGIC 6) | `d7` (DIGIC 7) |
 |---|---:|---:|---:|
-| `MFILM.FLT` file | 60,752 B | 47,748 B | 48,080 B |
-| Code (`.text`) | 35,192 B | 22,184 B | 22,420 B |
-| Read-only data + data (mostly the generated colour and curve tables) | 23,352 B | 23,272 B | 23,272 B |
-| `.bss` (zeroed at load, not in the file) | 7,048 B | 7,048 B | 7,036 B |
-| Relocations / import references | 371 / 86 | 408 / 78 | 408 / 90 |
-| **RAM once loaded** (`malloc(reloc_start + bss_size)` in `module_load.c`) | **65,628 B** | **52,540 B** | **52,764 B** |
-| Undefined symbols, all in the CHDK export list | 47 | 43 | 47 |
+| `MFILM.FLT` file | 64,576 B | 50,044 B | 50,424 B |
+| Code (`.text`) | 38,512 B | 24,096 B | 24,376 B |
+| Read-only data + data (mostly the generated colour and curve tables) | 23,464 B | 23,464 B | 23,464 B |
+| `.bss` (zeroed at load, not in the file) | 9,136 B | 9,136 B | 9,144 B |
+| Relocations / import references | 450 / 95 | 438 / 87 | 438 / 99 |
+| **RAM once loaded** (`malloc(reloc_start + bss_size)` in `module_load.c`) | **71,148 B** | **56,732 B** | **57,020 B** |
+| Undefined symbols, all in the CHDK export list | 49 | 45 | 49 |
 | 64-bit helpers / soft-float / `libm` / VFP instructions | none | none | none |
 
-The 43 imports of every build: `CreateTask ExitTask GetCombinedMemInfo GetFreeCardSpaceKb GetMemInfo camera_screen chdk_colors close closedir draw_string draw_string_scaled exit_alt fclose fgets fopen fread free fseek fwrite get_batt_perc get_jogdial_direction get_localtime get_target_dir_name get_tick_count gui_set_mode kbd_get_autoclicked_key malloc memcmp memcpy memset mkdir open opendir readdir remove rename stat strchr strcmp strlen strncmp strrchr write`. `d45` and `d7` add the four 32-bit division helpers (`__aeabi_idiv`, `__aeabi_idivmod`, `__aeabi_uidiv`, `__aeabi_uidivmod`); Cortex-R4 divides in hardware. The ARM-mode `d45` code is about 13 KB larger than the Thumb-2 builds.
-
-Before Gate C this build must be repeated with a GCC that CHDK supports and against the official CHDK 1.7.0 source, comparing the export list with the mirror's (Coco's review note N7). Use GCC 9, 10 or 11: on ARM, `-mgeneral-regs-only` needs GCC 9 or later, so CHDK's other compilers (GCC 4, 5 and 8) reject the flags.
+The 45 imports of every build: `CreateTask ExitTask GetCombinedMemInfo GetFreeCardSpaceKb GetMemInfo camera_info camera_screen chdk_colors close closedir draw_string draw_string_scaled exit_alt fclose fgets fopen fread free fseek fwrite get_batt_perc get_jogdial_direction get_localtime get_target_dir_name get_tick_count gui_set_mode kbd_get_autoclicked_key localtime malloc memcmp memcpy memset mkdir open opendir readdir remove rename stat strchr strcmp strlen strncmp strrchr write`. `d45` and `d7` add the four 32-bit division helpers (`__aeabi_idiv`, `__aeabi_idivmod`, `__aeabi_uidiv`, `__aeabi_uidivmod`); Cortex-R4 divides in hardware. The ARM-mode `d45` code is about 14 KB larger than the Thumb-2 builds.
 
 A CHDK tree checked out on Windows with CRLF line ends builds the same module: the script drops the `\r` from every value it reads from CHDK's text files (checked: LF and CRLF clones give a byte-identical `MFILM.FLT`).
 
@@ -58,9 +61,29 @@ What had to change in the core for CHDK (and is also used on the PC, so the test
 - `__aeabi_ldivmod` / `__aeabi_uldivmod` are not exported: `src/mfilm_div.h`.
 - CHDK has no `stdint.h`, `fcntl.h` or `O_EXCL`: `mfilm_config.h` defines the fixed-size types exactly as CHDK's `flt.h` does, and the roll writer relies on its `stat()` check alone on the camera.
 
-## 2. Install (planned)
+## 2. Install and release zip
 
-Copy `MFILM.FLT` to `A/CHDK/MODULES/` and start it from the CHDK menu as a tool module (`MTYPE_TOOL`, name `M-Film`). Where CHDK 1.7.0 lists it, and the keys that open it, are to be confirmed on the camera.
+- **Install:** CHDK 1.7.0-6358 on the card, then `MFILM.FLT` of the camera's family in `A/CHDK/MODULES/`. CHDK lists tool modules (`MTYPE_TOOL`, name `M-Film`) under ALT → MENU → Miscellaneous → Tools (`core/gui.c`, `create_module_menu`, reads `A/CHDK/MODULES`). This path comes from the CHDK source and is still to be confirmed on a camera.
+- **Build id:** the Home screen (row 13) and the first line of every `MFILM.LOG` session show `M-Film <version> <family> <git short hash>`, for example `M-Film 0.1.0-alpha.1 d6 1a2b3c4`. `chdk/build_flt.sh` takes the hash from `MF_GIT_HASH` or from git (`-dirty` with uncommitted changes); `nogit` without either. The probe writes the same version and hash in the first `PROBE.LOG` line.
+- **Release zip:** `scripts/make_release.sh` (run in Linux or WSL) builds the three families with the toolchain first in `PATH` and stages one folder per family, laid out like the card root:
+
+```text
+mfilm-chdk-<version>/
+  DIGIC4-5_G12_S95_G15_S110_G1X_SX50HS/CHDK/MODULES/MFILM.FLT   (d45)
+                                       CHDK/SCRIPTS/MFILMPRB.LUA (probe, build hash filled in)
+  DIGIC6_G7X_G5X_G16/...                                          (d6)
+  DIGIC7_G7XMARKII/...                                            (d7)
+  INSTALL.txt      from scripts/release/INSTALL.txt
+  LICENSE.txt
+  SHA256SUMS.txt   SHA-256 of every file above
+```
+
+  The zip gets a `.zip.sha256` file next to it, and every entry has the same time stamp (`SOURCE_DATE_EPOCH`), so the same commit and toolchain give the same zip. Film tables (`MF_LUT_DIR`, needs a `LUT-NOTICE.txt` with their origin and licence) and a source archive (`MF_SOURCE_ARCHIVE`) are only added when asked for. The zip and the `.FLT` files are never committed.
+
+```bash
+PATH=/path/to/gcc-arm-none-eabi-10.3-2021.10/bin:$PATH \
+CHDK_SRC=/path/to/chdk MF_GIT_HASH=$(git rev-parse --short=7 HEAD) bash scripts/make_release.sh
+```
 
 ## 3. Card layout used by the module
 
@@ -70,9 +93,19 @@ Copy `MFILM.FLT` to `A/CHDK/MODULES/` and start it from the CHDK menu as a tool 
 | RAW files | Looked up by name with `stat()` in every `A/DCIM` folder, however many (the PowerShots can make one per day); when the name is in more than one folder, the newest folder (highest name) wins. No folder list is kept. |
 | Prints | `A/MFILM/PRINTS/Rnnn/MF_rrffS.JPG` (8.3; `rr` = roll number mod 100, `ff` = frame) |
 | Film tables | `A/MFILM/LUT/LOOKnn.LUT`, `nn` from M-Film `TABLES.txt`. A missing table gives the neutral print. |
-| Log | `A/MFILM/MFILM.LOG`: one line per develop result or error (time, code, file, then peak RAM and mode for a develop, or roll and frame for an error before it): also the S5/S6 checks `E-NOCR2`, `E-MEM`, `E-CARD`, `E-BATT` (`mf_menu_take_error`) |
+| Log | `A/MFILM/MFILM.LOG`: a `START` line each time the module opens (time, build id, CHDK `platform` and `platformsub` = camera and firmware, CHDK `build_number`-`build_svnrev`), a `SYNC` line when frames were added (roll log path, frames before, frames added), then one line per develop result or error (time, code, file, then peak RAM and mode for a develop, or roll and frame for an error before it): also the S5/S6 checks `E-NOCR2`, `E-MEM`, `E-CARD`, `E-BATT` (`mf_menu_take_error`) |
 
 The roll in the camera is the newest roll whose log has no `# rewound` footer. Loading a new film appends the footer to the old roll, then writes the new header.
+
+### 3.1 Frame counting (Coco's review note N5)
+
+A CHDK module only runs while it is open in `ALT` mode, so it cannot count frames as they are shot. v0 counts them the next time M-Film opens:
+
+1. **Load film** writes `# shots after <FOLDER>/<FILE>` under the roll header: the newest picture in the highest-numbered `DCIM` folder at that moment (`<FOLDER>/-` when that folder is empty, `none` when there is no `DCIM` folder). Darkrooms skips `#` lines.
+2. **Each time M-Film opens** (not when it comes back to a running develop), `sync_roll` takes the roll in the camera. When its header has the marker and the roll is not full, every `.CR2` in the `DCIM` folders whose number is above the marker's (folder number × 10000 + file number) and that is not in the roll yet is added, oldest first, up to the roll's exposures (at most 40 per open). The frame time is the file's modification time (`stat` → `localtime`). One `SYNC` line goes to `MFILM.LOG`.
+3. Only `.CR2` counts. JPEG-only pictures and CHDK DNG files do not. A roll written by an older build (no marker) is never synced. Changing or formatting the card during a roll breaks the count, because file numbers start again.
+
+`src/mfilm_roll.c` holds the marker and ordering logic (`mf_dcim_key`, `mf_roll_sync_*`) and the C tests cover it, including a three-shot roll filled over two opens; `chdk/mfilm_mod.c` only walks the folders and appends.
 
 ## 4. Screens and film catalog
 
@@ -121,10 +154,10 @@ Colour tokens to CHDK palette slots (**provisional**, the real RGB values must b
 
 ## 6. Not yet checked on a camera
 
-1. Each of the three builds loads and starts from the CHDK menu (CHDK 1.7.0) on at least one of its cameras, and GCC 14 code behaves like CHDK's supported compilers. In particular: the ARM-mode `d45` build on a DIGIC 4 and a DIGIC 5 camera, and the `d7` build on the G7 X Mark II, whose CHDK port is not stable yet.
+1. Each of the three builds loads and starts from the CHDK menu (CHDK 1.7.0-6358) on at least one of its cameras, and 1.6.x refuses it with a version message rather than crashing. In particular: the ARM-mode `d45` build on a DIGIC 4 and a DIGIC 5 camera, and the `d7` build on the G7 X Mark II, whose CHDK port is not stable yet.
 2. Real colours of the palette slots above and their contrast (≥ 4.5:1), on both the 8-bit palette screens (DIGIC 4/5) and the RGBA screens (DIGIC 6/7).
 3. Keys: MENU stays with M-Film; autorepeat on Up/Down; the dial direction; what CHDK does with `ALT` while a develop runs (the spec wants ALT ignored then; the module can only keep itself loaded until the task ends).
 4. Develop task: priority `0x1A` and the 8 KB stack, speed of two passes over a 10 to 20 MP RAW (DIGIC 4 is the slowest), `fopen`/`fseek`/`rename` on DryOS, and `MFILM.LOG`. The B1 lock (no second develop, reopen to S7, no unload under the task) and `exit_alt()` calling `_module_exit_alt` come from reading the CHDK source; they still need trying on the camera.
 5. Free memory values (`GetMemInfo` as the Canon system heap) and `get_batt_perc` on these models. The DIGIC 4/5 cameras may have much less free RAM than Mode B needs.
-6. **S0 frame counter:** counting frames and drawing the S0 box while shooting happens outside `ALT` mode, where a CHDK module does not run. It is not in this module yet; it needs a resident hook or a script and is still open. Until then Gate C `CAM-04` needs a test roll prepared on a PC (Coco's review note N5).
+6. **Frame counting (section 3.1):** the marker and the sync on a real card: file numbers across a new `DCIM` folder, `stat` modification times and their time zone against the camera clock, the time a sync takes on a card with many pictures, and `camera_info.platform` / `platformsub` in the `START` line. A live S0 counter while shooting is still open: it needs a resident hook or a script.
 7. `readdir` / `stat` speed on cards with many image folders (the S4/S5 scans and the RAW lookup now check every folder) and nested `opendir` (folder list open while a folder is read) on DryOS.

@@ -1,0 +1,140 @@
+M-Film CHDK @VERSION@ (build @GIT@) - public test release
+=====================================================================
+
+THIS BUILD HAS NEVER RUN ON A REAL CAMERA. You are one of the first people
+to try it. Use a spare SD card, copy your pictures off the card first, and
+use it at your own risk. Nobody from the M-Film team is with you, so the
+log files below are how we see what happened.
+
+
+1. What you need
+----------------
+
+a) One of these cameras, and the folder of this zip that goes with it:
+
+   Folder in this zip                          Cameras
+   DIGIC4-5_G12_S95_G15_S110_G1X_SX50HS        G12, S95, G15, S110, G1 X, SX50 HS
+   DIGIC6_G7X_G5X_G16                          G7 X, G5 X, G16
+   DIGIC7_G7XMARKII                            G7 X Mark II
+
+b) CHDK 1.7.0, build 6358 ("trunk" / development build), "full" package,
+   for your camera AND its firmware version:
+
+       https://mighty-hoernsche.de/trunk/
+
+   Firmware versions with a CHDK 1.7.0-6358 build:
+
+   Camera          Firmware
+   G7 X            100b 100c 100d
+   G7 X Mark II    101a 110b 120a   (CHDK marks these BETA, 120a ALPHA)
+   G5 X            100c 101a 101b 101c 101d 101e 110a
+   G16             100h 101a 101b 101c
+   G15             100b 100e
+   S110            101b 102b 103a
+   G1 X            100e 100f 100g 101a
+   SX50 HS         100b 100c
+   G12             100c 100e 100f 100g
+   S95             100e 100h 100i 100k
+
+   CHDK 1.6.x (the "stable" build) does NOT work: CHDK refuses to load this
+   module there. Use 1.7.0-6358.
+
+   Not sure of your firmware version? The CHDK wiki (chdk.fandom.com)
+   explains how to find it.
+
+
+2. Install
+----------
+
+a) Install CHDK 1.7.0-6358 on the card the way the CHDK documentation
+   describes, and check that CHDK starts (the CHDK logo when the camera
+   turns on).
+
+b) Copy EVERYTHING inside your camera's folder of this zip to the top level
+   (root) of the SD card. The CHDK folder merges with the one already there.
+   Afterwards the card has:
+
+       CHDK/MODULES/MFILM.FLT
+       CHDK/SCRIPTS/MFILMPRB.LUA
+@LUT_INSTALL@
+
+c) Camera settings: image quality RAW or RAW+JPEG. M-Film counts and
+   develops Canon RAW (.CR2) files only. JPEG-only pictures and CHDK's own
+   DNG files are not counted.
+
+
+3. Run the probe first (2 minutes)
+----------------------------------
+
+a) Enter CHDK ALT mode (your camera's ALT button), press SET (script menu),
+   choose "Load script from file" and pick MFILMPRB.LUA.
+b) Leave its settings as they are and start it with the shutter button,
+   still in ALT mode: once in playback mode, and once in shooting mode.
+c) It writes MFILM/PROBE.LOG on the card. The first line says which M-Film
+   build you ran.
+
+
+4. Use M-Film
+-------------
+
+a) Open it: ALT mode, MENU (CHDK menu), Miscellaneous, Tools, M-Film.
+   The bottom of the Home screen shows the build, for example
+   "M-Film @VERSION@ d6 @GIT@". Please put that line in your report.
+b) Load film: choose a film and 24 or 36 exposures.
+c) Close M-Film (MENU) and shoot. The frame count is NOT shown while you
+   shoot. It updates when you open M-Film again: every RAW picture taken
+   since the film was loaded is added to the roll then, up to the roll's
+   exposures. Pictures after the last exposure are not added.
+d) Darkroom: pick the roll and a frame and develop it at size S
+   (720 x 480, or 540 x 360 when the camera has little free memory).
+   The print is saved as MFILM/PRINTS/Rnnn/MF_rrffS.JPG.
+@LUT_NOTE@
+
+5. What to send us
+------------------
+
+Copy these files off the card and send them with your report:
+
+   MFILM/MFILM.LOG        every session starts with a START line
+                          (M-Film build, camera, firmware, CHDK build)
+   MFILM/PROBE.LOG        from step 3
+   DCIM/<folder>/ROLL_nnn.TXT   the roll logs
+   MFILM/PRINTS/...       one or two developed prints
+
+Also tell us: camera model, firmware, CHDK build, what you did, what you
+expected and what happened. A phone photo of the screen helps when
+something looks wrong.
+
+
+6. Known limits of this test build
+----------------------------------
+
+- It has never run on a camera. It may hang or show errors. If the camera
+  hangs, take the battery out. M-Film only reads your pictures and RAW
+  files; it writes its own files (roll logs, MFILM folder, prints) only.
+- No live frame counter while shooting; the count updates when M-Film opens.
+- Only .CR2 RAW files count as frames.
+- A roll loaded with an older M-Film build is not counted automatically.
+- Changing or formatting the card in the middle of a roll breaks the count
+  for that roll.
+- Frame times in the roll log come from the picture files' dates, so they
+  depend on the camera clock.
+- Only size S can be developed; M and L are locked ("IN DEV").
+- How long a develop takes on a camera is unknown; expect older DIGIC 4/5
+  cameras to be slower. Please note the time in your report.
+
+
+7. Remove
+---------
+
+Delete CHDK/MODULES/MFILM.FLT, CHDK/SCRIPTS/MFILMPRB.LUA and the MFILM
+folder. The ROLL_nnn.TXT files in DCIM are plain text and can be deleted.
+
+
+8. Licence
+----------
+
+M-Film CHDK is free software under the GNU General Public License,
+version 2 (see LICENSE). CHDK is also GPL-2.0.
+@SOURCE_NOTE@
+Check the files: SHA256SUMS.txt lists the SHA-256 of every file in this zip.

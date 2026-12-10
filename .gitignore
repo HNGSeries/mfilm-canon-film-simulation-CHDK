@@ -7,7 +7,12 @@ build/
 *.o
 *.a
 *.flt
+*.FLT
 *.bin
+
+# Release zips (scripts/make_release.sh writes them under build/release)
+*.zip
+*.zip.sha256
 
 # Python & test artifacts
 __pycache__/

@@ -3,11 +3,11 @@
 Camera-side software for **Canon PowerShot cameras running CHDK**, part of the M-Film project.
 This repository is kept separate from the Canon EOS / Magic Lantern code and from Darkrooms Desktop.
 
-> **Status: PC prototype only. Not tested on a camera.**
+> **Status: public test release `0.1.0-alpha.1`. It has never run on a real camera.**
 >
-> - This private repository (`HNGSeries/mfilm-chdk`) holds the prototype: an architecture document, a CHDK Lua probe script, a C core that has been compiled and tested on a PC, and a CHDK 1.7.0 module (`MFILM.FLT`) that builds and links against the CHDK export list ([docs/chdk-module.md](docs/chdk-module.md)).
-> - **No test has been run on a real PowerShot camera yet.** The module has never been loaded on a camera.
-> - There is no release, tag, or downloadable build.
+> - The test release is a zip for outside testers, built by `scripts/make_release.sh`: one `MFILM.FLT` per processor family, the probe script, an install guide ([scripts/release/INSTALL.txt](scripts/release/INSTALL.txt)) and SHA-256 sums. It needs CHDK 1.7.0 build 6358 or later; CHDK 1.6.x refuses the module.
+> - **No test has been run on a real PowerShot camera yet.** The module has never been loaded on a camera. Everything below was built and checked on a PC only: the C core with its tests, and the CHDK 1.7.0 module, which builds and links against the CHDK export list and the official 1.7.0-6358 binaries ([docs/chdk-module.md](docs/chdk-module.md)).
+> - Testers send back `A/MFILM/MFILM.LOG`, `A/MFILM/PROBE.LOG` and the `ROLL_nnn.TXT` roll logs. Both `.LOG` files give the build id (version, family, git short hash) on their first line for each session, and `MFILM.LOG` also names the camera, its firmware and the CHDK build.
 > - Licensed under the GNU General Public License, version 2 (GPLv2). See [LICENSE](LICENSE).
 
 ## Goal
@@ -52,7 +52,7 @@ Memory thresholds (one formula, shared by the docs, `src/mfilm_config.h` and `sc
 | B (`720 x 480`) | >= 1,024 KB | >= 1,144 KB | >= 140 KB | >= 400 KB |
 | C (`540 x 360`) | >= 768 KB | >= 888 KB | >= 110 KB | >= 400 KB |
 
-Anything below Mode C is refused with `E-MEM`. Measured on a PC with real `.CR2` files from all ten cameras (CR2 decoder included), a develop peaks at 366,237 B (358 KB) in Mode B and 257,877 B (252 KB) in Mode C, on the 5472 px wide G7 X, G5 X and G7 X Mark II. The built `MFILM.FLT` takes 52,540 B (DIGIC 6), 52,764 B (DIGIC 7) or 65,628 B (DIGIC 4/5) of RAM once loaded, inside the 120 KB the probe reserves for it.
+Anything below Mode C is refused with `E-MEM`. Measured on a PC with real `.CR2` files from all ten cameras (CR2 decoder included), a develop peaks at 366,237 B (358 KB) in Mode B and 257,877 B (252 KB) in Mode C, on the 5472 px wide G7 X, G5 X and G7 X Mark II. The release `MFILM.FLT` (GCC 10.3) takes 56,732 B (DIGIC 6), 57,020 B (DIGIC 7) or 71,148 B (DIGIC 4/5) of RAM once loaded, inside the 120 KB the probe reserves for it.
 
 The print is always 3:2. A 4:3 sensor gives its centred 3:2 part; the camera's own 1:1 / 16:9 / 4:3 aspect setting is not followed in v0.
 
@@ -67,7 +67,9 @@ The print is always 3:2. A 4:3 sensor gives its centred 3:2 part; the camera's o
 │   ├── architecture-s-prototype.md   # S development pipeline, the single RAM budget formula, target cameras, PC results on all ten
 │   └── chdk-module.md                # MFILM.FLT: build, size, symbols, card layout, screens, camera checks still open
 ├── scripts/
-│   └── mfilm_probe.lua               # First CHDK Lua script: model / firmware / RAM / ARAM / EXMEM probe + optional ROLL_001.TXT test
+│   ├── mfilm_probe.lua               # First CHDK Lua script: model / firmware / RAM / ARAM / EXMEM probe + optional ROLL_001.TXT test
+│   ├── make_release.sh               # Tester zip: three MFILM.FLT builds, probe, INSTALL.txt, LICENSE, SHA-256 sums (never committed)
+│   └── release/INSTALL.txt           # Install and report guide for testers (template, filled in by make_release.sh)
 ├── src/
 │   ├── mfilm_config.h                # Hardware constants, RAM budgets (Mode B/C), CFA, 7 color tokens, E-* error codes
 │   ├── mfilm_menu.h / .c             # v0 screens S0-S11 drawn to the ux-spec wireframes (45 x 15 grid + colour tokens), film catalog, 0.5 s progress throttle
@@ -119,7 +121,7 @@ None of the following has been tested on real hardware. See the full list in [do
 - Booting CHDK 1.7.0 and running `scripts/mfilm_probe.lua` to measure real free memory (`system`, `ARAM`, `EXMEM`) in Playback and Record mode.
 - File behavior on DryOS: `O_EXCL` / `O_APPEND` and renaming `.TMP` / `.OLD` 8.3 files on a real SD card.
 - Loading `MFILM.FLT` on a camera: all three builds link and every import is on CHDK's export list, but none has run. The `.CR2` decoder, integer pipeline and 3D film table are checked on a PC with real CC0 `.CR2` files only. Speed on the older DIGIC 4/5 cameras is unknown.
-- The `360 x 240` display on the 8-bit palette screens (DIGIC 4/5) and the RGBA screens (DIGIC 6/7) (the colour token mapping is provisional), button mapping (`ALT`, `MENU`, `SET`, dial), the develop task's priority and stack size, and the S0 frame counter outside `ALT` mode (not part of the module yet). See [docs/chdk-module.md](docs/chdk-module.md#not-yet-checked-on-a-camera).
+- The `360 x 240` display on the 8-bit palette screens (DIGIC 4/5) and the RGBA screens (DIGIC 6/7) (the colour token mapping is provisional), button mapping (`ALT`, `MENU`, `SET`, dial), the develop task's priority and stack size, and frame counting: v0 adds the RAW files shot since the film was loaded each time M-Film opens ([docs/chdk-module.md, section 3.1](docs/chdk-module.md#31-frame-counting-cocos-review-note-n5)); a live counter while shooting outside `ALT` mode is not part of the module yet. See [docs/chdk-module.md](docs/chdk-module.md#not-yet-checked-on-a-camera).
 - Gate C:
   - Develop five S frames in a row with no hang or memory leak.
   - Turn the camera off and on, then keep shooting.
