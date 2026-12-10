@@ -1,0 +1,84 @@
+M-Film film look tables: origin and licence
+=====================================================================
+
+Where they come from
+--------------------
+
+MFILM/LUT/LOOK00.LUT ... LOOK07.LUT in this zip are unchanged copies of the
+files of the same names in mfilm-0.2.5-tables.zip, a release asset of
+M-Film for Canon EOS (repository HNGSeries/mfilm-canon-film-simulation,
+release v0.2.5, public, GPL-2.0):
+
+    https://github.com/HNGSeries/mfilm-canon-film-simulation/releases/tag/v0.2.5
+
+TABLES.txt in that zip lists the same SHA-256 for each file as below. The
+source that builds them is in that repository at tag v0.2.5
+(ml-dev/filmos/tools/gentables.py).
+
+
+Each file
+---------
+
+   File        Film             Made from        Licence
+   LOOK00.LUT  Portra 400       spektrafilm      CC BY-SA 4.0
+   LOOK01.LUT  CineStill 800T   M-Film's model   GPL-2.0
+   LOOK02.LUT  Ektar 100        spektrafilm      CC BY-SA 4.0
+   LOOK03.LUT  Gold 200         spektrafilm      CC BY-SA 4.0
+   LOOK04.LUT  Superia 400      M-Film's model   GPL-2.0
+   LOOK05.LUT  Velvia 50        M-Film's model   GPL-2.0
+   LOOK06.LUT  HP5 Plus         M-Film's model   GPL-2.0
+   LOOK07.LUT  Tri-X 400        M-Film's model   GPL-2.0
+
+SHA-256:
+
+LOOK00.LUT  c39c3c00a4e376b9c39fd8c6a3f5baa61bd96513550ee49d8333b04b903536a5
+LOOK01.LUT  ae4c8b1c14e357a84343cbc9d5870457c03c4573bf49eb8e23bd66c741099215
+LOOK02.LUT  228d60e9a47f2c26829df53d8f67eeca99cc21af1d7a4be0bc67e4492f0477b3
+LOOK03.LUT  2b36e9ce67640fb23189b522f2a8f85e029f0189cf21ac9b1841c52c270bea7b
+LOOK04.LUT  b484d19a641137207f4676f9f0760075fcf8ff1e4ed87aa994993676097314cd
+LOOK05.LUT  b57c46bec69214737b0d9dd4633f0152ff638c03d20bdca6f65ce4f7ac26b9d0
+LOOK06.LUT  0393e4352dc07008ecd6eccf1437cdfa59d3729da4f9abe75b513fe1bb53e8c2
+LOOK07.LUT  b9c619584e4de01dda5bec2a98dff3a1ee2547e6873e015e15e4c4baca45eaf3
+
+
+LOOK00, LOOK02, LOOK03: derived from spektrafilm (CC BY-SA 4.0)
+---------------------------------------------------------------
+
+Derived from spektrafilm by Andrea Volpato,
+https://github.com/andreavolpato/spektrafilm, licensed CC BY-SA 4.0.
+Modified by the M-Film project.
+
+Licence: Creative Commons Attribution-ShareAlike 4.0 International,
+https://creativecommons.org/licenses/by-sa/4.0/ . These three files are
+not under GPL-2.0.
+
+What was changed: the M-Film project rendered each film's spektrafilm
+profile (Kodak Portra 400, Ektar 100 and Gold 200, each printed on Kodak
+Portra Endura paper and the print scanned, with no spatial effects and
+nothing random) at an exposure of its own choosing, sampled it at
+33 x 33 x 33 points over Cineon code, and put it behind an 8-byte header.
+SPEKTRAFILM_CHANGELOG.txt (next to this file) says how each table was
+made, film by film. SPEKTRAFILM_LICENSE.txt is spektrafilm's licence
+notice, unchanged.
+
+You may copy, share and change these files, for any purpose, if you keep
+the credit above, link the licence, say what you changed, and share your
+version under the same licence. Their author also asks that they not be
+sold on their own as a LUT pack, and that his name and spektrafilm's not
+be used to brand a product without asking.
+
+
+LOOK01, LOOK04, LOOK05, LOOK06, LOOK07: M-Film's own (GPL-2.0)
+---------------------------------------------------------------
+
+Mixed from M-Film's own film model. They are part of M-Film and are
+licensed under the GNU General Public License, version 2 (LICENSE.txt).
+
+
+What the tables are not
+-----------------------
+
+They are looks, not measurements of the films they are named after: no
+film stock here is measured against the real film yet. Film names are
+descriptive; M-Film is not affiliated with or endorsed by Kodak,
+Fujifilm, CineStill, Ilford or others.

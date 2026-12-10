@@ -1,0 +1,60 @@
+M-Film CHDK @VERSION@ film looks (optional add-on)
+=====================================================================
+
+This zip holds the film look tables for M-Film CHDK @VERSION@
+(mfilm-chdk-@VERSION@.zip, on the same release page):
+
+    https://github.com/HNGSeries/mfilm-chdk/releases/tag/v@VERSION@
+
+Without these tables M-Film develops every film as a neutral print. With
+them, a print gets the look of the film loaded in the roll. The same files
+work on every supported camera. Like M-Film CHDK itself, they have never
+been used on a real camera.
+
+
+1. Install
+----------
+
+a) Install M-Film CHDK first (INSTALL.txt in mfilm-chdk-@VERSION@.zip).
+b) Turn the camera off and put the card in your computer.
+c) Copy the MFILM folder of this zip to the top level (root) of the card.
+   It merges with the MFILM folder that M-Film makes. Afterwards the card
+   has:
+
+       MFILM/LUT/LOOK00.LUT ... MFILM/LUT/LOOK07.LUT
+
+d) Develop a frame as usual. Each film reads its own table:
+
+   Film              Table
+   Portra 400        LOOK00.LUT
+   CineStill 800T    LOOK01.LUT
+   Ektar 100         LOOK02.LUT
+   Gold 200          LOOK03.LUT
+   Superia 400       LOOK04.LUT
+   Velvia 50         LOOK05.LUT
+   HP5 Plus          LOOK06.LUT
+   Tri-X 400         LOOK07.LUT
+
+   A film whose table is missing develops as a neutral print. A table
+   that is damaged or the wrong size stops the develop with an error, so
+   copy the files unchanged (check them against SHA256SUMS.txt).
+
+
+2. Remove
+---------
+
+Delete the folder MFILM/LUT (or single LOOKnn.LUT files). Films without a
+table develop as neutral prints again. Prints already developed keep the
+look they were made with.
+
+
+3. Licence
+----------
+
+Three of the tables (LOOK00, LOOK02, LOOK03) are derived from spektrafilm
+and are licensed CC BY-SA 4.0, not GPL-2.0. The other five are M-Film's
+own and are GPL-2.0. LUT-NOTICE.txt gives the origin and licence of each
+file; SPEKTRAFILM_LICENSE.txt and SPEKTRAFILM_CHANGELOG.txt come with the
+spektrafilm-derived tables, and LICENSE.txt is the GPL-2.0 text.
+
+Check the files: SHA256SUMS.txt lists the SHA-256 of every file in this zip.

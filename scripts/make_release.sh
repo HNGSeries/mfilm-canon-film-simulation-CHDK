@@ -5,18 +5,22 @@
 #
 # Put the release toolchain first in PATH (arm-none-eabi-gcc 9 to 11; v0.1.0 uses
 # GNU Arm Embedded 10.3-2021.10). Output (default build/release, ignored by git):
-#   mfilm-chdk-<version>.zip          the zip for testers
-#   mfilm-chdk-<version>.zip.sha256   its SHA-256 ("<hash>  <name>")
-#   mfilm-chdk-<version>/             the staged files
+#   mfilm-chdk-<version>.zip                the zip for testers (module, probe, guide; no film tables)
+#   mfilm-chdk-<version>.zip.sha256         its SHA-256 ("<hash>  <name>")
+#   mfilm-chdk-<version>/                   the staged files
+#   mfilm-chdk-<version>-films.zip(.sha256) with MF_LUT_DIR: the optional film look tables
+#   mfilm-chdk-<version>-films/             their staged files
 #
 # Options (environment):
 #   MF_GIT_HASH        git short hash of the commit being released. Required: git in WSL cannot read
 #                      a Windows worktree, so the caller passes it. A "-dirty" hash is refused unless
 #                      MF_ALLOW_DIRTY=1 (a dirty zip is for local checks only, never for testers).
-#   MF_LUT_DIR         folder with LOOK00.LUT .. LOOK07.LUT and LUT-NOTICE.txt (origin and licence of
-#                      the tables). Off by default: without LUTs every film develops as a neutral print.
+#   MF_LUT_DIR         the unpacked mfilm-0.2.5-tables.zip of HNGSeries/mfilm-canon-film-simulation
+#                      (LOOK00.LUT .. LOOK07.LUT, SPEKTRAFILM_LICENSE.txt, SPEKTRAFILM_CHANGELOG.txt).
+#                      Builds the second zip with the film look tables; each table must match its
+#                      SHA-256 in scripts/release/LUT-NOTICE.txt. The main zip never has tables.
 #   MF_SOURCE_ARCHIVE  a source archive of the same commit (for example from git archive) to ship
-#                      inside the zip. Without it INSTALL.txt carries a source note instead.
+#                      inside the zip. Without it INSTALL.txt points to the release tag's source.
 #   SOURCE_DATE_EPOCH  time stamp for every zip entry (default 2000-01-01), so the zip is reproducible.
 #
 # Nothing here writes into the repository outside out_dir, and no binary is ever committed.
@@ -45,7 +49,8 @@ NAME="mfilm-chdk-$VERSION"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 STAGE="$OUT/$NAME"
-rm -rf "$STAGE" "$OUT/flt" "$OUT/$NAME.zip" "$OUT/$NAME.zip.sha256"
+FSTAGE="$OUT/$NAME-films"
+rm -rf "$STAGE" "$FSTAGE" "$OUT/flt" "$OUT/$NAME.zip" "$OUT/$NAME.zip.sha256" "$OUT/$NAME-films.zip" "$OUT/$NAME-films.zip.sha256"
 
 echo "=== M-Film $VERSION, git $MF_GIT_HASH, $(arm-none-eabi-gcc --version | head -1) ==="
 MF_GIT_HASH="$MF_GIT_HASH" bash "$REPO/chdk/build_flt.sh" "$OUT/flt" d45 d6 d7
@@ -55,9 +60,15 @@ FOLDERS="DIGIC4-5_G12_S95_G15_S110_G1X_SX50HS:d45 DIGIC6_G7X_G5X_G16:d6 DIGIC7_G
 
 LUTS=""
 if [ -n "${MF_LUT_DIR:-}" ]; then
-    [ -s "$MF_LUT_DIR/LUT-NOTICE.txt" ] || { echo "FAIL: $MF_LUT_DIR/LUT-NOTICE.txt missing (origin and licence of the tables)"; exit 1; }
+    for f in SPEKTRAFILM_LICENSE.txt SPEKTRAFILM_CHANGELOG.txt; do
+        [ -s "$MF_LUT_DIR/$f" ] || { echo "FAIL: $MF_LUT_DIR/$f missing (licence of the spektrafilm tables)"; exit 1; }
+    done
     for i in 00 01 02 03 04 05 06 07; do
+        want="$(tr -d '\r' < "$REPO/scripts/release/LUT-NOTICE.txt" | sed -n "s/^LOOK$i\.LUT  \([0-9a-f]\{64\}\)$/\1/p")"
+        [ -n "$want" ] || { echo "FAIL: no SHA-256 for LOOK$i.LUT in scripts/release/LUT-NOTICE.txt"; exit 1; }
         [ -s "$MF_LUT_DIR/LOOK$i.LUT" ] || { echo "FAIL: $MF_LUT_DIR/LOOK$i.LUT missing"; exit 1; }
+        got="$(sha256sum "$MF_LUT_DIR/LOOK$i.LUT" | cut -d' ' -f1)"
+        [ "$got" = "$want" ] || { echo "FAIL: LOOK$i.LUT is $got, LUT-NOTICE.txt says $want"; exit 1; }
     done
     LUTS=1
 fi
@@ -71,24 +82,7 @@ for pair in $FOLDERS; do
     tr -d '\r' < "$REPO/scripts/mfilm_probe.lua" \
         | sed "s/^local MF_GIT = \"dev\"/local MF_GIT = \"$MF_GIT_HASH\"/" > "$d/CHDK/SCRIPTS/MFILMPRB.LUA"
     grep -q "^local MF_GIT = \"$MF_GIT_HASH\"" "$d/CHDK/SCRIPTS/MFILMPRB.LUA"
-    if [ -n "$LUTS" ]; then
-        mkdir -p "$d/MFILM/LUT"
-        for i in 00 01 02 03 04 05 06 07; do cp "$MF_LUT_DIR/LOOK$i.LUT" "$d/MFILM/LUT/"; done
-    fi
 done
-
-if [ -n "$LUTS" ]; then
-    cp "$MF_LUT_DIR/LUT-NOTICE.txt" "$STAGE/LUT-NOTICE.txt"
-    LUT_INSTALL="       MFILM/LUT/LOOK00.LUT ... LOOK07.LUT   (film looks, see LUT-NOTICE.txt)
-"
-    LUT_NOTE=""
-else
-    LUT_INSTALL=""
-    LUT_NOTE="
-   This build has no film look tables (LOOKnn.LUT): every film develops
-   as a neutral print without the film's colour look. That is expected in this test build.
-"
-fi
 
 if [ -n "${MF_SOURCE_ARCHIVE:-}" ]; then
     [ -s "$MF_SOURCE_ARCHIVE" ] || { echo "FAIL: $MF_SOURCE_ARCHIVE missing"; exit 1; }
@@ -96,32 +90,34 @@ if [ -n "${MF_SOURCE_ARCHIVE:-}" ]; then
     cp "$MF_SOURCE_ARCHIVE" "$STAGE/$SRC_NAME"
     SOURCE_NOTE="The complete source code of this build (git $MF_GIT_HASH) is in $SRC_NAME."
 else
-    SOURCE_NOTE="The complete source code of this build (git $MF_GIT_HASH) is available
-from the M-Film team: ask where you downloaded this zip."
+    SOURCE_NOTE="The complete source code of this build (git $MF_GIT_HASH) is the tag v$VERSION
+of https://github.com/HNGSeries/mfilm-chdk :
+    https://github.com/HNGSeries/mfilm-chdk/tree/v$VERSION
+The release page offers the same source as \"Source code\" archives."
 fi
 
 tr -d '\r' < "$REPO/LICENSE" > "$STAGE/LICENSE.txt"
 
-# INSTALL.txt from the template; placeholders are whole tokens, filled with python (multi-line values)
-VERSION="$VERSION" GIT="$MF_GIT_HASH" LUT_INSTALL="$LUT_INSTALL" LUT_NOTE="$LUT_NOTE" SOURCE_NOTE="$SOURCE_NOTE" \
-python3 -I - "$REPO/scripts/release/INSTALL.txt" "$STAGE/INSTALL.txt" <<'PY'
+# A guide from its template: @VERSION@, @GIT@ and @SOURCE_NOTE@ filled in, ASCII, CRLF so Notepad on
+# any Windows shows the lines. Usage: fill_template <template> <output>
+fill_template() {
+    VERSION="$VERSION" GIT="$MF_GIT_HASH" SOURCE_NOTE="$SOURCE_NOTE" python3 -I - "$1" "$2" <<'PY'
 import os, sys
 t = open(sys.argv[1], encoding="ascii").read().replace("\r", "")
-for k in ("VERSION", "GIT", "LUT_INSTALL", "LUT_NOTE", "SOURCE_NOTE"):
-    v = os.environ[k]
-    if k in ("LUT_INSTALL", "LUT_NOTE"):
-        t = t.replace("@%s@\n" % k, v)          # whole line: an empty value leaves no blank line
-    t = t.replace("@%s@" % k, v)
-assert "@" not in t.replace("@title", ""), "unfilled placeholder in INSTALL.txt"
+for k in ("VERSION", "GIT", "SOURCE_NOTE"):
+    t = t.replace("@%s@" % k, os.environ[k])
+assert "@" not in t, "unfilled placeholder in " + sys.argv[1]
 t.encode("ascii")
-# CRLF so Notepad on any Windows shows the lines
 open(sys.argv[2], "w", encoding="ascii", newline="\r\n").write(t)
 PY
+}
 
-# SHA-256 of every file (relative paths), then the zip, then the zip's own SHA-256
-(cd "$STAGE" && find . -type f ! -name SHA256SUMS.txt | sed 's|^\./||' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS.txt)
+# SHA256SUMS.txt of a staged folder, then its deterministic zip and the zip's own SHA-256.
+# Usage: pack <name>  (stages $OUT/<name>/, writes $OUT/<name>.zip and $OUT/<name>.zip.sha256)
+pack() {
+    (cd "$OUT/$1" && find . -type f ! -name SHA256SUMS.txt | sed 's|^\./||' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS.txt)
 
-SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-946684800}" python3 -I - "$OUT" "$NAME" <<'PY'
+    SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-946684800}" python3 -I - "$OUT" "$1" <<'PY'
 import os, sys, time, zipfile
 out, name = sys.argv[1], sys.argv[2]
 stamp = time.gmtime(max(int(os.environ["SOURCE_DATE_EPOCH"]), 315532800))[:6]
@@ -140,7 +136,22 @@ with zipfile.ZipFile(os.path.join(out, name + ".zip"), "w", zipfile.ZIP_DEFLATED
             z.writestr(zi, fh.read())
 print(f"{len(files)} files in {name}.zip")
 PY
+    (cd "$OUT" && sha256sum "$1.zip" > "$1.zip.sha256" && cat "$1.zip.sha256")
+    (cd "$OUT" && python3 -I -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; [print(f'{i.file_size:8d}  {i.filename}') for i in z.infolist()]" "$1.zip")
+    echo "OK: $OUT/$1.zip"
+}
 
-(cd "$OUT" && sha256sum "$NAME.zip" > "$NAME.zip.sha256" && cat "$NAME.zip.sha256")
-(cd "$OUT" && python3 -I -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; [print(f'{i.file_size:8d}  {i.filename}') for i in z.infolist()]" "$NAME.zip")
-echo "OK: $OUT/$NAME.zip"
+fill_template "$REPO/scripts/release/INSTALL.txt" "$STAGE/INSTALL.txt"
+pack "$NAME"
+
+# The film look tables: one folder laid out like the card root (the same tables for every camera),
+# their origin and licence, the GPL-2.0 text (five tables are M-Film's own) and spektrafilm's notices.
+if [ -n "$LUTS" ]; then
+    mkdir -p "$FSTAGE/MFILM/LUT"
+    for i in 00 01 02 03 04 05 06 07; do cp "$MF_LUT_DIR/LOOK$i.LUT" "$FSTAGE/MFILM/LUT/"; done
+    for f in SPEKTRAFILM_LICENSE.txt SPEKTRAFILM_CHANGELOG.txt; do cp "$MF_LUT_DIR/$f" "$FSTAGE/$f"; done
+    tr -d '\r' < "$REPO/scripts/release/LUT-NOTICE.txt" | sed 's/$/\r/' > "$FSTAGE/LUT-NOTICE.txt"
+    cp "$STAGE/LICENSE.txt" "$FSTAGE/LICENSE.txt"
+    fill_template "$REPO/scripts/release/INSTALL-FILMS.txt" "$FSTAGE/INSTALL.txt"
+    pack "$NAME-films"
+fi

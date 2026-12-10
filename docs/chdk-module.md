@@ -1,7 +1,7 @@
 # M-Film CHDK module (`MFILM.FLT`)
 
-- **Status:** public test release `0.1.0-alpha.1` (`scripts/make_release.sh`). Builds against the CHDK 1.7.0 source and passes the symbol checks below, and every import is in the official CHDK 1.7.0-6358 binaries. **It has never been loaded on a camera.**
-- **CHDK needed:** 1.7.0 build 6358 or later 1.7.0 ("trunk", <https://mighty-hoernsche.de/trunk/>). The module asks for `CAM_INFO_VERSION` {5,0}; CHDK 1.6.x has {3,0} and refuses to load it.
+- **Status:** pre-release `v0.1.0-alpha.1`, a test build for outside testers (zips from `scripts/make_release.sh`; testing guide in [TESTING.md](TESTING.md)). Builds against the CHDK 1.7.0 source and passes the symbol checks below, and every import is in the official CHDK 1.7.0-6358 binaries. **It has never been loaded on a camera.**
+- **CHDK needed:** CHDK 1.7.0 ("trunk", <https://mighty-hoernsche.de/trunk/>). This release was checked against build 6358. The trunk page offers only its newest build; a later 1.7.0 build should load the module but is not checked, so testers report the build number if CHDK refuses the module. The module asks for `CAM_INFO_VERSION` {5,0}; CHDK 1.6.x has {3,0} and refuses to load it.
 - **Targets:** ten PowerShots, in three builds. CHDK refuses a module built for another `OPT_ARCHITECTURE`, so each processor family gets its own `MFILM.FLT` from the same source. Every build allows any platform (`ANY_PLATFORM_ALLOWED`).
 
 | Build | Cameras | Code | CHDK flags (`arm_rules.inc`) |
@@ -42,12 +42,12 @@ Compiler: CHDK's own makefiles accept GCC 4, 5 and 8–11 only (`arm_rules.inc`)
 
 | Item | `d45` (DIGIC 4/5) | `d6` (DIGIC 6) | `d7` (DIGIC 7) |
 |---|---:|---:|---:|
-| `MFILM.FLT` file | 64,576 B | 50,044 B | 50,424 B |
-| Code (`.text`) | 38,512 B | 24,096 B | 24,376 B |
-| Read-only data + data (mostly the generated colour and curve tables) | 23,464 B | 23,464 B | 23,464 B |
-| `.bss` (zeroed at load, not in the file) | 9,136 B | 9,136 B | 9,144 B |
-| Relocations / import references | 450 / 95 | 438 / 87 | 438 / 99 |
-| **RAM once loaded** (`malloc(reloc_start + bss_size)` in `module_load.c`) | **71,148 B** | **56,732 B** | **57,020 B** |
+| `MFILM.FLT` file | 65,228 B | 50,508 B | 50,888 B |
+| Code (`.text`) | 39,000 B | 24,388 B | 24,668 B |
+| Read-only data + data (mostly the generated colour and curve tables) | 23,568 B | 23,568 B | 23,568 B |
+| `.bss` (zeroed at load, not in the file) | 9,200 B | 9,188 B | 9,196 B |
+| Relocations / import references | 461 / 97 | 451 / 89 | 451 / 101 |
+| **RAM once loaded** (`malloc(reloc_start + bss_size)` in `module_load.c`) | **71,804 B** | **57,180 B** | **57,468 B** |
 | Undefined symbols, all in the CHDK export list | 49 | 45 | 49 |
 | 64-bit helpers / soft-float / `libm` / VFP instructions | none | none | none |
 
@@ -63,7 +63,7 @@ What had to change in the core for CHDK (and is also used on the PC, so the test
 
 ## 2. Install and release zip
 
-- **Install:** CHDK 1.7.0-6358 on the card, then `MFILM.FLT` of the camera's family in `A/CHDK/MODULES/`. CHDK lists tool modules (`MTYPE_TOOL`, name `M-Film`) under ALT → MENU → Miscellaneous → Tools (`core/gui.c`, `create_module_menu`, reads `A/CHDK/MODULES`). This path comes from the CHDK source and is still to be confirmed on a camera.
+- **Install:** CHDK 1.7.0 on the card, then `MFILM.FLT` of the camera's family in `A/CHDK/MODULES/`. CHDK lists tool modules (`MTYPE_TOOL`, name `M-Film`) under ALT → MENU → Miscellaneous → Tools (`core/gui.c`, `create_module_menu`, reads `A/CHDK/MODULES`). This path comes from the CHDK source and is still to be confirmed on a camera.
 - **Build id:** the Home screen (row 13) and the first line of every `MFILM.LOG` session show `M-Film <version> <family> <git short hash>`, for example `M-Film 0.1.0-alpha.1 d6 1a2b3c4`. `chdk/build_flt.sh` takes the hash from `MF_GIT_HASH` or from git (`-dirty` with uncommitted changes); `nogit` without either. The probe writes the same version and hash in the first `PROBE.LOG` line.
 - **Release zip:** `scripts/make_release.sh` (run in Linux or WSL) builds the three families with the toolchain first in `PATH` and stages one folder per family, laid out like the card root:
 
@@ -78,7 +78,9 @@ mfilm-chdk-<version>/
   SHA256SUMS.txt   SHA-256 of every file above
 ```
 
-  The zip gets a `.zip.sha256` file next to it, and every entry has the same time stamp (`SOURCE_DATE_EPOCH`), so the same commit and toolchain give the same zip. Film tables (`MF_LUT_DIR`, needs a `LUT-NOTICE.txt` with their origin and licence) and a source archive (`MF_SOURCE_ARCHIVE`) are only added when asked for. The zip and the `.FLT` files are never committed.
+  The zip gets a `.zip.sha256` file next to it, and every entry has the same time stamp (`SOURCE_DATE_EPOCH`), so the same commit and toolchain give the same zip. A source archive (`MF_SOURCE_ARCHIVE`) is only added when asked for; without it `INSTALL.txt` points to the source at the release tag.
+
+  The main zip never has film tables. With `MF_LUT_DIR` (the unpacked `mfilm-0.2.5-tables.zip` release asset of `HNGSeries/mfilm-canon-film-simulation`) the script also builds `mfilm-chdk-<version>-films.zip`: `MFILM/LUT/LOOK00.LUT` … `LOOK07.LUT`, `LUT-NOTICE.txt` (from `scripts/release/LUT-NOTICE.txt`: origin, licence and SHA-256 of each table; the script refuses a table whose SHA-256 differs), `INSTALL.txt` (from `scripts/release/INSTALL-FILMS.txt`: how to add and remove the tables), `LICENSE.txt`, spektrafilm's `SPEKTRAFILM_LICENSE.txt` and `SPEKTRAFILM_CHANGELOG.txt`, and `SHA256SUMS.txt`. `LOOK00`, `LOOK02` and `LOOK03` are derived from spektrafilm (CC BY-SA 4.0); the other five are M-Film's own (GPL-2.0). The zips and the `.FLT` and `.LUT` files are never committed.
 
 ```bash
 PATH=/path/to/gcc-arm-none-eabi-10.3-2021.10/bin:$PATH \
