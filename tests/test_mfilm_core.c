@@ -176,7 +176,7 @@ static void cb_saving(void *ctx, int pct) {
     p->entered_saving = 1;
     if (p->menu) {
         mf_menu_enter_saving(p->menu, pct);
-        /* Verify ALL keys are locked during Step 4 Saving (Mina ux-spec.md & Bugy CAM-04) */
+        /* Verify ALL keys are locked during Step 4 Saving (UX spec, test plan CAM-04) */
         CHECK(mf_menu_key(p->menu, MF_KEY_MENU) == MF_ACT_NONE);
         CHECK(mf_menu_key(p->menu, MF_KEY_SET)  == MF_ACT_NONE);
         CHECK(mf_menu_key(p->menu, MF_KEY_ALT)  == MF_ACT_NONE);

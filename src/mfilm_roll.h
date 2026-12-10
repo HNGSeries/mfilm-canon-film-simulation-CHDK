@@ -3,10 +3,10 @@
 
 #include "mfilm_config.h"
 
-/* Roll metadata written to ROLL_nnn.TXT (format compatible with Darkrooms rolls.py) */
+/* Roll metadata written to ROLL_nnn.TXT (the roll log format Darkrooms reads) */
 typedef struct {
     int roll_number;        /* 1..999 -> ROLL_001.TXT */
-    char film_key[24];      /* Must match Darkrooms films.py key, e.g. "portra400" */
+    char film_key[24];      /* Must match a Darkrooms film key, e.g. "portra400" */
     int exposures;          /* 24 or 36 */
     char loaded_at[24];     /* "YYYY-MM-DD HH:MM:SS" */
     char start_after[32];   /* N5 marker: newest picture on the card when the film was loaded,

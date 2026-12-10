@@ -205,7 +205,7 @@ mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info) {
     }
     if (info->raw_w % info->lj_clrs) goto done;
 
-    /* The picture: Canon's crop, aligned to whole 2 x 2 Bayer blocks (as Darkrooms does) */
+    /* The picture: Canon's crop, aligned to whole 2 x 2 Bayer blocks */
     if (crop_r <= crop_l || crop_b <= crop_t || crop_r >= info->raw_w || crop_b >= info->raw_h) goto done;
     info->crop_l = crop_l;
     info->crop_t = crop_t;
@@ -570,7 +570,7 @@ static int src_black_q4(void *ctx) {
     if (r->ob_n >= 256u)       b = (int)mf_udiv64_32(r->ob_sum * 16u + r->ob_n / 2u, r->ob_n);
     else if (r->top_n >= 64u)  b = (int)mf_udiv64_32(r->top_sum * 16u + r->top_n / 2u, r->top_n);
     else                       return def;
-    /* not believable (light in the mask, a bias strip): the default, as Darkrooms falls back */
+    /* not believable (light in the mask, a bias strip): fall back to the nominal black */
     int tol = (in->white / 256 > 8 ? in->white / 256 : 8) * 16;
     if (b < 0 || b > in->white * 8 || b - def > tol || def - b > tol) return def;
     return b;

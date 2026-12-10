@@ -34,7 +34,7 @@ CHDK_SRC=/path/to/chdk python tests/run_pc_tests.py             # on Windows: a 
 
 Compiler: CHDK's own makefiles accept GCC 4, 5 and 8–11 only (`arm_rules.inc`), and on ARM `-mgeneral-regs-only` needs GCC 9 or later, so the release is built with GCC 9 to 11 (`scripts/make_release.sh` refuses any other). The script calls the compiler directly with CHDK's flags, including the `-fno-tree-loop-distribute-patterns` that CHDK adds for GCC 10 and later. The PC tests may use a newer GCC (14.2.1 in WSL Ubuntu) for the same checks.
 
-### Release build (Coco's review note N7, 2026-12-10)
+### Release build (review note N7, 2026-12-10)
 
 - **Compiler:** GNU Arm Embedded Toolchain 10.3-2021.10 (`arm-none-eabi-gcc 10.3.1 20210824`), the Arm Linux x86_64 tarball, SHA-256 `97dbb4f019ad1650b732faffcc881689cedc14e2b7ee863d390e0a41ef16c9a3`.
 - **CHDK source:** the official CHDK SVN asks for a login from here, so the source is a temporary clone of the unofficial mirror `github.com/Anda2012/CHDK-V1.7` at `11994c3` (one snapshot commit, `BUILD_NUMBER` 1.7.0, no SVN revision recorded).
@@ -97,7 +97,7 @@ CHDK_SRC=/path/to/chdk MF_GIT_HASH=$(git rev-parse --short=7 HEAD) bash scripts/
 
 The roll in the camera is the newest roll whose log has no `# rewound` footer. Loading a new film appends the footer to the old roll, then writes the new header.
 
-### 3.1 Frame counting (Coco's review note N5)
+### 3.1 Frame counting (review note N5)
 
 A CHDK module only runs while it is open in `ALT` mode, so it cannot count frames as they are shot. v0 counts them the next time M-Film opens:
 
@@ -117,7 +117,7 @@ A CHDK module only runs while it is open in `ALT` mode, so it cannot count frame
 - **S10:** v0 shows the file info page (file name, size, `Open the JPEG on a computer to see it.`), because the module has no JPEG decoder and no spare RAM for a 360 × 240 picture. The preview layout is in the code (`preview_ok`) for a later build.
 - **S11** `E-BATT` has no cause line; the spec gives only the action text.
 
-Film catalog (v0, S2 order; EV and slide from Darkrooms `lab/films.py`):
+Film catalog (v0, S2 order; EV and slide flag from the Darkrooms film catalogue):
 
 | Key | Name | Process | Table | Film EV |
 |---|---|---|---|---:|
@@ -130,7 +130,7 @@ Film catalog (v0, S2 order; EV and slide from Darkrooms `lab/films.py`):
 | `cinestill800t` | CineStill 800T | C-41 | `LOOK01` | 0 |
 | `velvia50` | Velvia 50 | E-6 (slide) | `LOOK05` | -0.3 |
 
-Colour tokens to CHDK palette slots (**provisional**, the real RGB values must be read on the camera and sent back to Mina, ux-spec.md 2.3):
+Colour tokens to CHDK palette slots (**provisional**, the real RGB values must be read on the camera and sent back to the UX spec, ux-spec.md 2.3):
 
 | Token | CHDK colour |
 |---|---|

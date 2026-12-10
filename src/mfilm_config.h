@@ -35,7 +35,7 @@ typedef unsigned long long  uint64_t;
 /* "0.1.0-alpha.1 d6 0df514b": on the Home screen and in the first MFILM.LOG line of each session */
 #define MF_BUILD_ID             MF_VERSION_STR " " MF_BUILD_FAMILY " " MF_GIT_HASH
 
-/* Display grid (Mina ux-spec.md v0.1: CHDK XIMR 360x240, 8x16 font) */
+/* Display grid (UX spec v0.1: CHDK XIMR 360x240, 8x16 font) */
 #define MF_SCREEN_W             360
 #define MF_SCREEN_H             240
 #define MF_GRID_COLS            45
@@ -96,7 +96,7 @@ typedef enum {
     MF_DEV_MODE_C_FALLBACK_S_LITE = 2
 } mf_dev_mode_t;
 
-/* 7-color palette tokens (Mina ux-spec.md §2.3, mapped to CHDK 32-color palette on camera) */
+/* 7-color palette tokens (UX spec §2.3, mapped to CHDK 32-color palette on camera) */
 typedef enum {
     MF_COL_BG = 0,          /* #000000 */
     MF_COL_PANEL = 1,       /* #202020 */
@@ -108,7 +108,7 @@ typedef enum {
     MF_COL_COUNT = 7
 } mf_color_t;
 
-/* Error codes (Mina ux-spec.md §6 — exact 8 codes) */
+/* Error codes (UX spec §6: exactly 8 codes) */
 typedef enum {
     MF_ERR_NONE = 0,
     MF_ERR_MEM  = 1,        /* E-MEM  */

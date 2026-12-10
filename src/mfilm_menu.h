@@ -3,7 +3,7 @@
 
 #include "mfilm_config.h"
 
-/* Screens from Mina ux-spec.md v0.1 (S0..S11) */
+/* Screens from the UX spec v0.1 (S0..S11) */
 typedef enum {
     MF_SCR_SHOOT        = 0,    /* S0: live view counter box (M-Film closed) */
     MF_SCR_HOME         = 1,    /* S1 / S1b: Home (with / without a roll in the camera) */
@@ -47,19 +47,19 @@ typedef enum {
 
 /* Film catalog (v0): what S2 offers and which film table each roll develops with. */
 typedef struct {
-    const char *key;            /* Darkrooms films.py key, written to ROLL_nnn.TXT ("portra400") */
+    const char *key;            /* Darkrooms film key, written to ROLL_nnn.TXT ("portra400") */
     const char *name;           /* On-screen name, <= 14 characters */
     const char *list_name;      /* <= 12 characters for the S4 roll list column */
     const char *process;        /* "C-41", "B&W", "E-6" */
     int lut_index;              /* LOOKnn.LUT number (M-Film TABLES.txt) */
-    int32_t ev_q16;             /* Film EV from Darkrooms films.py, stops in Q16 */
+    int32_t ev_q16;             /* Film EV of the Darkrooms film, stops in Q16 */
     int slide;                  /* 1: reversal film (no scanner metering) */
 } mf_film_t;
 
 #define MF_FILM_COUNT           8
 extern const mf_film_t MF_FILMS[MF_FILM_COUNT];
 
-/* Index in MF_FILMS for a films.py key, or -1. */
+/* Index in MF_FILMS for a film key, or -1. */
 int mf_film_find(const char *key);
 
 #define MF_MENU_MAX_ROLLS       32

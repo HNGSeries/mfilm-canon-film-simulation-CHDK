@@ -7,8 +7,8 @@ The camera has no FPU worth using and no libm in a CHDK module, so everything th
 log10 / pow / exp is worked out here once, on a PC, with Python's standard library only:
 
   MF_CIN_PLACE   linear light (4096 = 1.0, up to 16.0) -> place on the film table's axis,
-                 in 1/256 of a grid step. The same formula as Darkrooms' _table_place() and
-                 M-Film's fos_dev.c cin[] table: Cineon code (685 + 300 log10(x)) / 1023.
+                 in 1/256 of a grid step. The same formula as M-Film's fos_dev.c cin[] table:
+                 Cineon code (685 + 300 log10(x)) / 1023.
   MF_LOG2_Q16    log2(1 + i/256) in Q16, i = 0..256 (scanner exposure: mean log luminance)
   MF_EXP2_Q16    2^(i/256) in Q16, i = 0..256 (exposure gain from stops)
   MF_PLAIN_PRINT a neutral print over Cineon code, for when no LOOKnn.LUT is given
@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "src" / "mfilm_tables.h"
 
 GRID = 33
-CIN_BLACK = 0.0108          # 10^((95 - 685) * 0.002 / 0.6), as Darkrooms and fos_dev.c
+CIN_BLACK = 0.0108          # 10^((95 - 685) * 0.002 / 0.6): Cineon black, as in fos_dev.c
 
 # LibRaw's xyz_rgb (sRGB D65 primaries)
 XYZ_RGB = [

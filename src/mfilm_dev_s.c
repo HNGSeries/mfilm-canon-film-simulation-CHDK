@@ -12,17 +12,17 @@
  * Size S develop: integer pipeline (no float, no libm)
  *
  *   pass 1  Step 1 "Reading RAW"   meter a 720 x 480 virtual print (every 4th row and column,
- *                                  as Darkrooms' scanner_ev) and measure the black level
+ *                                  a log-average exposure meter) and measure the black level
  *   pass 2  Steps 2-3              2 x 2 Bayer blocks -> box mean per output pixel -> white balance
  *                                  -> camera matrix -> exposure -> vignette -> Cineon place
  *                                  -> tetrahedral 33^3 film table -> integer DCT JPEG, band by band
  *   Step 4  Saving                 .JPG -> .OLD, .TMP -> .JPG, remove .OLD
  * ========================================================================= */
 
-#define METER_W         720         /* Darkrooms' PRINT: the scanner meters this print */
+#define METER_W         720         /* the exposure meter works on a 720 x 480 print */
 #define METER_H         480
-#define METER_STEP      4           /* small()[::4, ::4] */
-#define LOG2_KEY_Q16    (-208694)   /* log2(0.11): SCAN_KEY */
+#define METER_STEP      4           /* every 4th row and column of that print */
+#define LOG2_KEY_Q16    (-208694)   /* log2(0.11): the meter brings the log-average luminance to 0.11 */
 #define SCAN_EV_MIN     (-2 * 65536)
 #define SCAN_EV_MAX     (229376)    /* 3.5 EV */
 #define SLIDE_EV_Q16    65536       /* slide film: nothing is measured, +1 EV */
@@ -33,7 +33,7 @@
 #define LUMA_G_Q16      46871       /* 0.7152 */
 #define LUMA_B_Q16      4732        /* 0.0722 */
 #define VIGNETTE_Q12    2458        /* 0.06 * 4096 * 10 (one decimal kept) */
-#define LIGHT_MAX       65535       /* 16.0 in Q12: Darkrooms cuts light above 16 */
+#define LIGHT_MAX       65535       /* 16.0 in Q12: light above 16.0 is cut */
 
 static int (*g_rename)(const char *, const char *) = rename;
 
@@ -132,7 +132,7 @@ mf_err_t mf_dev_load_lut(const char *lut_path, uint8_t *lut) {
     return ok ? MF_ERR_NONE : MF_ERR_DEV;
 }
 
-/* Tetrahedral lookup at grid places in 1/256 (fos_dev.c lut_apply, Darkrooms _through_table) */
+/* Tetrahedral lookup at grid places in 1/256 (the same interpolation as fos_dev.c lut_apply) */
 void mf_dev_lut_apply(const uint8_t *lut, int pr, int pg, int pb, uint8_t out[3]) {
     int fr = pr & 255, fg = pg & 255, fb = pb & 255;
     const uint8_t *p = lut + ((size_t)(((pb >> 8) * MF_LUT_GRID + (pg >> 8)) * MF_LUT_GRID + (pr >> 8))) * 3u;
@@ -562,7 +562,7 @@ static void light_setup(light_t *L, const mf_raw_source_t *src, int black_q4) {
 }
 
 /* Mean of the Bayer sums of nb 2 x 2 blocks -> white-balanced camera RGB clipped at 1.0 -> matrix
- * -> linear sRGB in Q12, clamped to [0, 4096] (Darkrooms: LibRaw's output, clipped). */
+ * -> linear sRGB in Q12, clamped to [0, 4096] (as a clipped LibRaw sRGB output). */
 static void light_px(const light_t *L, const uint32_t sums[3], uint32_t nb, int32_t out[3]) {
     int32_t cam[3];
     for (int c = 0; c < 3; ++c) {
@@ -581,7 +581,7 @@ static void light_px(const light_t *L, const uint32_t sums[3], uint32_t nb, int3
     }
 }
 
-/* 0.06 t^2 in Q12 for t = 2i / (n - 1) - 1 (Darkrooms step 6); n <= 720 keeps it in 32 bits */
+/* Lens fall-off: 0.06 t^2 in Q12 for t = 2i / (n - 1) - 1 across the print; n <= 720 keeps it in 32 bits */
 static uint32_t vignette_q12(int i, int n) {
     uint32_t a = (uint32_t)(2 * i > n - 1 ? 2 * i - (n - 1) : (n - 1) - 2 * i);
     uint32_t den = (uint32_t)(n - 1) * (uint32_t)(n - 1);
@@ -655,7 +655,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
     /* A stale .TMP from an earlier power loss is never a finished print */
     remove(tmp_path);
 
-    /* Pre-flight order matching Mina ux-spec.md section 6: 1) CR2 -> 2) RAM -> 3) Card -> 4) Battery */
+    /* Pre-flight order of the UX spec, section 6: 1) CR2 -> 2) RAM -> 3) Card -> 4) Battery */
     mf_cr2_info_t info;
     mf_raw_source_t cr2_src;
     const mf_raw_source_t *src = req->raw_src;
@@ -721,7 +721,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         res.err = MF_ERR_RAW;
         return res;
     }
-    /* The scanner meters Darkrooms' 720 x 480 print whenever the RAW is big enough */
+    /* The meter works on a 720 x 480 print whenever the RAW is big enough */
     const int meter_w = (bw >= METER_W && bh >= METER_H) ? METER_W : out_w;
     const int meter_h = (bw >= METER_W && bh >= METER_H) ? METER_H : out_h;
     const int meter_cells = (meter_w + METER_STEP - 1) / METER_STEP;

@@ -1,8 +1,8 @@
 # Architecture and Memory Budget: Size S Development Prototype (`mfilm-chdk` v0)
 
-- **Date:** 7 Dec 2026 · **Author:** Ken (Camera Engineer, MFilm)
+- **Date:** 7 Dec 2026 · **Author:** the M-Film team
 - **Status:** built and checked on a PC (C test harness + ASan/UBSan, real CC0 `.CR2` samples, ARM soft-float build check). **Camera RAM has not been measured and nothing has run on a real PowerShot camera yet.**
-- **Team references:** Mina's UX/UI spec (`ux-spec.md` v0.1) · Bugy's QA plan (`test-plan.md` v0.1)
+- **Team references:** the M-Film UX/UI spec (`ux-spec.md` v0.1) and QA plan (`test-plan.md` v0.1), not in this repository
 
 ---
 
@@ -41,7 +41,7 @@ The whole pipeline is **integer only**: no `float`, no `double`, no `libm` (chec
    │
    ├─ Step 1: Reading RAW (5% → 25%)  [pass 1 over the RAW]
    │    Stream-decode the lossless JPEG row by row. Meter a virtual 720 x 480 print on every 4th
-   │    row and column (Darkrooms' scanner_ev: log-average luminance brought to 0.11, -2..+3.5 EV;
+   │    row and column (log-average luminance brought to 0.11, -2..+3.5 EV;
    │    slide film: +1 EV), and measure the black level from the masked columns left of the picture.
    │
    ├─ Step 2: Developing (25% → 65%)  [pass 2, loop per band, BAND_H = 16 rows, 30 bands for 480]
@@ -80,11 +80,11 @@ The whole pipeline is **integer only**: no `float`, no `double`, no `libm` (chec
 
 ### 3.2 Film table (`LOOKnn.LUT`)
 - The real M-Film table format: `"FOL1"` + `u32` look hash + `33³ × 3` bytes (red fastest), indexed by Cineon log code, 107,819 bytes in total. `mf_dev_load_lut()` reads it from the card into the 107,811-byte table buffer and refuses a wrong magic or size with `E-DEV`.
-- Lookup is the same integer tetrahedral interpolation as `fos_dev.c` `lut_apply()` and Darkrooms' `_through_table()`, at grid places in 1/256 of a step from `MF_CIN_PLACE` (Cineon `685 + 300 log10(x)` precomputed for linear light up to 16.0).
+- Lookup is the same integer tetrahedral interpolation as `fos_dev.c` `lut_apply()` at grid places in 1/256 of a step from `MF_CIN_PLACE` (Cineon `685 + 300 log10(x)` precomputed for linear light up to 16.0).
 - With no table path, a neutral print over Cineon code (`MF_PLAIN_PRINT`) is used.
 
 ### 3.3 Integer exposure, tone and JPEG
-- Scanner metering uses `log2` / `exp2` tables in Q16 (`MF_LOG2_Q16`, `MF_EXP2_Q16`); all light values are Q12 (`4096 = 1.0`), cut at 16.0 like Darkrooms.
+- Scanner metering uses `log2` / `exp2` tables in Q16 (`MF_LOG2_Q16`, `MF_EXP2_Q16`); all light values are Q12 (`4096 = 1.0`), cut at 16.0.
 - The JPEG encoder uses the IJG `jfdctint` "islow" integer DCT (13-bit constants) and 16-bit fixed-point YCbCr. Its work blocks live in `jpg_writer_t` on the tracked heap, not on the CHDK task stack.
 
 ### 3.4 Checks that there is no floating point
@@ -189,7 +189,7 @@ Everything in this repository has been tested on a PC only. **None of the follow
 
 ## 8. PC results on real CC0 CR2 files
 
-Samples from raw.pixls.us (CC0), one per camera: `CANON_G7X_IMG_6738.CR2` (G7 X), `IMG_2240.CR2` (G5 X), `IMG_0166.CR2` (G7 X Mark II), `IMG_0963.CR2` (G16), `2016-04-28_IMG_1712.CR2` (G15), `IMG_1218.CR2` (S110), `IMG_0004.CR2` (G1 X), `IMG_4059.CR2` (SX50 HS), `2017_09_20_img_1146.cr2` (G12), `img_1866.cr2` (S95). They are used only for testing and are not stored in the repository. Film table: `LOOK00.LUT` (Portra 400, film EV +0.3 as in Darkrooms `films.py`). Run with `MF_CR2_DIR` and `MF_LUT_PATH` set (see the README).
+Samples from raw.pixls.us (CC0), one per camera: `CANON_G7X_IMG_6738.CR2` (G7 X), `IMG_2240.CR2` (G5 X), `IMG_0166.CR2` (G7 X Mark II), `IMG_0963.CR2` (G16), `2016-04-28_IMG_1712.CR2` (G15), `IMG_1218.CR2` (S110), `IMG_0004.CR2` (G1 X), `IMG_4059.CR2` (SX50 HS), `2017_09_20_img_1146.cr2` (G12), `img_1866.cr2` (S95). They are used only for testing and are not stored in the repository. Film table: `LOOK00.LUT` (Portra 400, film EV +0.3 as in the Darkrooms film catalogue). Run with `MF_CR2_DIR` and `MF_LUT_PATH` set (see the README).
 
 **Decoder:** on all ten files, every sample of the full sensor (masked areas included) is identical to LibRaw's `raw_image` (rawpy, LibRaw 0.22), on pass 1 and again after the rewind for pass 2, with no clamped sample. The black level is within 0.3 of LibRaw's.
 

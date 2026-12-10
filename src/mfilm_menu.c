@@ -7,7 +7,7 @@
 
 /* -------------------------------------------------------------------------
  * Film catalog (v0). Order and names follow ux-spec.md S2; film EV and the slide flag follow
- * Darkrooms lab/films.py; lut_index is the LOOKnn.LUT number in M-Film TABLES.txt.
+ * the Darkrooms film catalogue; lut_index is the LOOKnn.LUT number in M-Film TABLES.txt.
  * ------------------------------------------------------------------------- */
 /* EV in 0.1 steps to Q16, rounded to nearest (0.3 EV -> 19661, as run_pc_tests.py uses) */
 #define EV_Q16(tenths) ((int32_t)(((tenths) * 65536 + ((tenths) < 0 ? -5 : 5)) / 10))
