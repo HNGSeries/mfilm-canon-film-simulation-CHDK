@@ -1,67 +1,133 @@
-# M-Film CHDK (Darkrooms Compact, v0 prototype)
+<div align="center">
 
-Camera-side software for **Canon PowerShot cameras running CHDK**, part of the M-Film project.
-This repository is kept separate from the Canon EOS / Magic Lantern code and from Darkrooms Desktop.
+<img src="docs/images/mfilm.png" width="112" alt="M-Film">
+
+# M-Film CHDK
+
+**Shoot your Canon PowerShot like a film camera.**
+
+Camera-side software for **Canon PowerShot cameras running CHDK 1.7.0**, part of the M-Film project.<br>
+Pick a film stock, log your roll as you shoot `.CR2` RAW, develop small JPEG prints on the camera, and keep every RAW untouched for **Darkrooms**.
+
+[![Download v0.1.0-alpha.1](https://img.shields.io/badge/Download-v0.1.0--alpha.1-eca834?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.0-alpha.1)
+[![Send Test Report](https://img.shields.io/badge/Send-Test%20Report-181614?style=for-the-badge&logo=github&logoColor=eca834)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml)
+
+[![Status: Alpha (PC-tested only)](https://img.shields.io/badge/status-alpha%20%C2%B7%20PC--tested%20only-c03030)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.0-alpha.1)
+[![CHDK 1.7.0](https://img.shields.io/badge/CHDK-1.7.0%20required-3b352f)](https://mighty-hoernsche.de/trunk/)
+[![Cameras: 10](https://img.shields.io/badge/cameras-10%20PowerShots-3b352f)](#cameras)
+[![Films: 8](https://img.shields.io/badge/films-8-3b352f)](#8-film-stocks)
+[![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-3b352f)](LICENSE)
+
+**English** · [ภาษาไทย](README.th.md) · [Help us test](#help-us-test) · [How it works](#how-it-works) · [Cameras](#cameras) · [8 Films](#8-film-stocks) · [v0 Scope](#v0-scope--limits) · [For Developers](#for-developers)
+
+<br>
+
+<img src="docs/images/menu-preview.gif" width="720" alt="M-Film CHDK menu simulation: loading a film roll and developing a Size S JPEG on camera">
+
+</div>
+
+> [!WARNING]
+> **Pre-release test build — never run on a real PowerShot camera yet.**
+> Everything in `v0.1.0-alpha.1` was built and checked on a PC only (using real `.CR2` files from all ten target PowerShot models).
+> - **Use a spare SD card** and back up your photos first. M-Film opens `.CR2` files read-only and writes only its own files, but real-camera file behavior is still unchecked.
+> - **Set Canon File Numbering to `Continuous`** so frame numbers do not collide across folders.
+> - **Requires CHDK 1.7.0** ("full" trunk build). Checked against build **6358**; newer 1.7.0 builds should load the module (unverified). **CHDK 1.6.x will refuse the module.**
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["1. Load film<br/>(CHDK ALT menu)"] --> B["2. Shoot RAW<br/>(Canon .CR2)"]
+    B --> C["3. Open M-Film<br/>(sync roll & develop S)"]
+    C --> D["4. Darkrooms on PC<br/>(coming after app-v0.3.0)"]
+```
+
+- **Stability first:** zero animations, instant screen switches, and numeric progress (`Step x of 4` and `%`) only during develop and save. All buttons lock while writing to the card.
+- **Non-destructive:** your `.CR2` files are opened read-only. Developed JPEGs are saved to `MFILM/PRINTS/Rnnn/` via a temporary 8.3 file (`MF_0101S.TMP`) and atomically swapped through `.OLD`.
+- **Standard roll log:** writes `ROLL_nnn.TXT` next to your photos in `DCIM` without ever overwriting an existing roll (`stat()` check; `O_EXCL` where available).
+- **Optional film pack:** without the separate films zip, all eight film choices still work and produce neutral prints.
+
+<p align="center">
+  <img src="docs/images/ui-preview-strip.svg" width="100%" alt="M-Film CHDK on-camera UI preview: Home, Load Film, and Developing screens">
+</p>
+
+---
 
 ## Help us test
 
-**We have no test camera, so this build has never run on a real one.** If you own one of the cameras below, you can help by trying the test release and sending us the log files.
+We do not own a PowerShot test camera yet. If you have one of the ten models below, a short spare-card test helps move it from **PC-only** to **verified on hardware**.
 
-| Camera | Module build | Risk |
+| Step | Action | What you need |
 |---|---|---|
-| G7 X, G5 X, G16 | `DIGIC6` | lower: start here |
-| G15, S110, G1 X, SX50 HS | `DIGIC4-5` | medium: may run short of memory |
-| G12, S95 | `DIGIC4-5` | higher: likely short of memory, slowest |
-| G7 X Mark II | `DIGIC7` | experimental: CHDK itself is not stable on this camera |
+| **1. Download** | Get [v0.1.0-alpha.1](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.0-alpha.1) | `mfilm-chdk-0.1.0-alpha.1.zip` + optional `-films.zip` (SHA-256 checksums included) |
+| **2. Install CHDK 1.7.0** | Install the **full** trunk package for your exact model & firmware | [CHDK 1.7.0 Trunk](https://mighty-hoernsche.de/trunk/) (1.6.x will not load `MFILM.FLT`) |
+| **3. Follow the guide** | Run `MFILMPRB.LUA` (`t=0`) in Playback and Record mode first, then load `MFILM.FLT` for your DIGIC family | [docs/TESTING.md](docs/TESTING.md) |
+| **4. Report back** | If a step fails, stop there and report the CHDK build number + logs | [Camera Test Report Form](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml) with `MFILM/MFILM.LOG`, `MFILM/PROBE.LOG`, and `ROLL_nnn.TXT` |
 
-1. **Get the test release:** [v0.1.0-alpha.1](https://github.com/HNGSeries/mfilm-chdk/releases/tag/v0.1.0-alpha.1) (`mfilm-chdk-0.1.0-alpha.1.zip`, plus the optional film looks in `mfilm-chdk-0.1.0-alpha.1-films.zip`).
-2. **Install CHDK 1.7.0** ("full" package) for your camera and firmware from <https://mighty-hoernsche.de/trunk/>. This release was checked against CHDK 1.7.0 build 6358. The trunk page offers only its newest build, so you may get a later 1.7.0 build. A later 1.7.0 build should load the module, but that is not checked: if CHDK refuses to load M-Film, please report the CHDK build number. CHDK 1.6.x will not load the module.
-3. **Follow [docs/TESTING.md](docs/TESTING.md)** step by step.
-4. **Send a report** with the [camera test report form](https://github.com/HNGSeries/mfilm-chdk/issues/new?template=camera-test-report.yml) and attach `MFILM/MFILM.LOG`, `MFILM/PROBE.LOG` and your `ROLL_nnn.TXT` files.
+> [!NOTE]
+> **About Darkrooms import:** the latest public Darkrooms desktop release (`app-v0.3.0`) cannot read compact-camera rolls yet, so outside testers can inspect `ROLL_nnn.TXT` in a text editor and skip Darkrooms import for now.
 
-Please use a spare SD card and copy your pictures off it first. M-Film opens your `.CR2` files read-only and writes only its own files, but this has only been checked on a PC.
-> **Status: pre-release [v0.1.0-alpha.1](https://github.com/HNGSeries/mfilm-chdk/releases/tag/v0.1.0-alpha.1), a test build for outside testers. It has never run on a real camera.**
->
-> - The release has two zips, built by `scripts/make_release.sh`. The main zip has one `MFILM.FLT` per processor family, the probe script, an install guide ([scripts/release/INSTALL.txt](scripts/release/INSTALL.txt)) and SHA-256 sums. The optional films zip has the eight film look tables ([scripts/release/INSTALL-FILMS.txt](scripts/release/INSTALL-FILMS.txt), [scripts/release/LUT-NOTICE.txt](scripts/release/LUT-NOTICE.txt)).
-> - It needs CHDK 1.7.0. It was checked against CHDK 1.7.0 build 6358; a later 1.7.0 build should load it but is not checked, so testers report the CHDK build number if CHDK refuses the module. CHDK 1.6.x refuses the module.
-> - **No test has been run on a real PowerShot camera yet.** The module has never been loaded on a camera. Everything below was built and checked on a PC only: the C core with its tests, and the CHDK 1.7.0 module, which builds and links against the CHDK export list and the official 1.7.0-6358 binaries ([docs/chdk-module.md](docs/chdk-module.md)).
-> - Testers send back `A/MFILM/MFILM.LOG`, `A/MFILM/PROBE.LOG` and the `ROLL_nnn.TXT` roll logs. Both `.LOG` files give the build id (version, family, git short hash) on their first line for each session, and `MFILM.LOG` also names the camera, its firmware and the CHDK build.
-> - Licensed under the GNU General Public License, version 2 (GPLv2). See [LICENSE](LICENSE).
+---
 
-## Goal
+## Cameras
 
-Let a PowerShot user pick a film on the camera, shoot and count frames, keep a roll log, and develop the roll later in Darkrooms on a computer.
+Ten Canon PowerShot models across three `MFILM.FLT` processor builds. Check your **exact model and firmware** against the [firmware and download-folder table](docs/TESTING.md#2-check-your-camera-model-and-firmware) before choosing a build.
 
-## v0 scope
-
-- **Stability first.**
-  - No animations, and menus switch screens immediately.
-  - A progress number (`Step x of 4` and `%`) is shown only while developing and saving.
-  - All buttons are locked during the save step.
-- **On-camera development is limited to size S.**
-  - Mode B gives `720 x 480`.
-  - Mode C is a fallback that gives `540 x 360` when memory is short.
-  - Sizes **M** and **L** are shown as `IN DEV` and cannot be selected.
-- **Roll log.** v0 writes `ROLL_nnn.TXT` next to the photos in `DCIM`, in the format Darkrooms reads.
-  - An existing roll file is never overwritten (stat() check; `O_EXCL` where available).
-- **The original RAW file is never modified.**
-  - The `.CR2` is opened read-only.
-  - The developed JPEG is written to a temporary 8.3 file (`MF_0101S.TMP`), then swapped in through `.OLD` so that a failed rename does not lose the previous file.
-
-## Target cameras (ten PowerShots, three module builds)
-
-| Camera | Processor | `MFILM.FLT` build | RAW | Print area |
+| Camera | Processor | Build | Status & Risk | RAW & Print Area |
 |---|---|---|---|---|
-| G7 X | DIGIC 6 | `d6` | 12-bit `.CR2`, unsliced | full 3:2 frame |
-| G5 X | DIGIC 6 | `d6` | 14-bit `.CR2`, unsliced | full 3:2 frame |
-| G16 | DIGIC 6 | `d6` | 12-bit `.CR2`, unsliced | centred 3:2 part of the 4:3 frame |
-| G7 X Mark II | DIGIC 7 | `d7` | 14-bit `.CR2`, unsliced | full 3:2 frame |
-| G15, S110 | DIGIC 5 | `d45` | 12-bit `.CR2`, sliced | centred 3:2 part of the 4:3 frame |
-| G1 X | DIGIC 5 | `d45` | 14-bit `.CR2`, unsliced | centred 3:2 part of the 4:3 frame |
-| SX50 HS | DIGIC 5 | `d45` | 12-bit `.CR2`, unsliced | centred 3:2 part of the 4:3 frame |
-| G12, S95 | DIGIC 4 | `d45` | 12-bit `.CR2`, sliced | centred 3:2 part of the 4:3 frame |
+| **G7 X**, **G5 X** | DIGIC 6 | `d6` | 🧪 Needs tester · **Lower risk (start here)** | 12/14-bit `.CR2`, unsliced · full 3:2 |
+| **G16** | DIGIC 6 | `d6` | 🧪 Needs tester · **Lower risk (start here)** | 12-bit `.CR2`, unsliced · centred 3:2 of 4:3 |
+| **G15**, **S110** | DIGIC 5 | `d45` | 🧪 Needs tester · **Medium** (may run short of RAM) | 12-bit `.CR2`, sliced · centred 3:2 of 4:3 |
+| **G1 X**, **SX50 HS** | DIGIC 5 | `d45` | 🧪 Needs tester · **Medium** (may run short of RAM) | 14/12-bit `.CR2`, unsliced · centred 3:2 of 4:3 |
+| **G12**, **S95** | DIGIC 4 | `d45` | 🧪 Needs tester · **Higher risk** (tight RAM, slowest) | 12-bit `.CR2`, sliced · centred 3:2 of 4:3 |
+| **G7 X Mark II** | DIGIC 7 | `d7` | ⚠️ **Experimental** (CHDK port itself is unstable; use an empty spare card) | 14-bit `.CR2`, unsliced · full 3:2 |
 
-All cameras use the same Mode B memory budget. The G7 X and G5 X are the first cameras to test (details in [docs/architecture-s-prototype.md, section 5](docs/architecture-s-prototype.md)). The CHDK port for the G7 X Mark II is not yet stable. Free memory has not been measured on any camera yet; the older DIGIC 4/5 cameras may have less than Mode B needs.
+<sub>Prints are always 3:2 in v0; on 4:3 sensors M-Film crops the centred 3:2 area and ignores camera aspect settings (1:1 / 16:9 / 4:3).</sub>
+
+---
+
+## 8 Film Stocks
+
+Included in the optional `mfilm-chdk-0.1.0-alpha.1-films.zip` (unchanged copies of the look tables from M-Film EOS `v0.2.5`; see [scripts/release/LUT-NOTICE.txt](scripts/release/LUT-NOTICE.txt) and [scripts/release/INSTALL-FILMS.txt](scripts/release/INSTALL-FILMS.txt)):
+
+| Film | Process | Look File | Source & Licence |
+|---|---|---|---|
+| **Portra 400** | C-41 | `LOOK00.LUT` | [spektrafilm](https://github.com/andreavolpato/spektrafilm) (CC BY-SA 4.0) |
+| **CineStill 800T** | C-41 | `LOOK01.LUT` | M-Film model (GPL-2.0) |
+| **Ektar 100** | C-41 | `LOOK02.LUT` | [spektrafilm](https://github.com/andreavolpato/spektrafilm) (CC BY-SA 4.0) |
+| **Gold 200** | C-41 | `LOOK03.LUT` | [spektrafilm](https://github.com/andreavolpato/spektrafilm) (CC BY-SA 4.0) |
+| **Superia 400** | C-41 | `LOOK04.LUT` | M-Film model (GPL-2.0) |
+| **Velvia 50** | E-6 | `LOOK05.LUT` | M-Film model (GPL-2.0) |
+| **HP5 Plus** | B&W | `LOOK06.LUT` | M-Film model (GPL-2.0) |
+| **Tri-X 400** | B&W | `LOOK07.LUT` | M-Film model (GPL-2.0) |
+
+---
+
+## v0 Scope & Limits
+
+- **On-camera develop is Size S only:** Mode B outputs `720 × 480`; Mode C falls back to `540 × 360` when memory is tight. Sizes **M** and **L** appear as `IN DEV` and cannot be selected.
+- **Frame counting:** because a CHDK module runs only inside `ALT` mode, v0 adds new `.CR2` files shot since the film was loaded each time M-Film opens ([docs/chdk-module.md, section 3.1](docs/chdk-module.md#31-frame-counting-review-note-n5)). A live counter while shooting outside `ALT` mode is not part of the module yet.
+- **No on-camera JPEG preview:** screen S10 shows the saved file name and size (`Open the JPEG on a computer to see it.`) to stay within RAM limits.
+
+---
+
+## For Developers
+
+| Topic | Document |
+|---|---|
+| Module build, card layout, screens, release zips | [docs/chdk-module.md](docs/chdk-module.md) |
+| Size S pipeline, RAM formula, PC results on all ten models | [docs/architecture-s-prototype.md](docs/architecture-s-prototype.md) |
+| Step-by-step tester guide and firmware table | [docs/TESTING.md](docs/TESTING.md) |
+| Pre-release changes and known limits | [docs/release-notes/v0.1.0-alpha.1.md](docs/release-notes/v0.1.0-alpha.1.md) |
+| Release install instructions | [scripts/release/INSTALL.txt](scripts/release/INSTALL.txt) |
+
+<details>
+<summary><strong>Memory thresholds & PC measurements</strong></summary>
+<br>
+
+All cameras use the same Mode B memory budget. The G7 X and G5 X are the first cameras to test (details in [docs/architecture-s-prototype.md, section 5](docs/architecture-s-prototype.md#5-feasibility-comparison-powershot-g7-x-vs-powershot-g5-x)). Free memory has not been measured on any camera yet; the older DIGIC 4/5 cameras may have less than Mode B needs.
 
 Memory thresholds (one formula, shared by the docs, `src/mfilm_config.h` and `scripts/mfilm_probe.lua`):
 
@@ -72,22 +138,25 @@ Memory thresholds (one formula, shared by the docs, `src/mfilm_config.h` and `sc
 
 Anything below Mode C is refused with `E-MEM`. Measured on a PC with real `.CR2` files from all ten cameras (CR2 decoder included), a develop peaks at 366,237 B (358 KB) in Mode B and 257,877 B (252 KB) in Mode C, on the 5472 px wide G7 X, G5 X and G7 X Mark II. The release `MFILM.FLT` (GCC 10.3) takes 57,180 B (DIGIC 6), 57,468 B (DIGIC 7) or 71,804 B (DIGIC 4/5) of RAM once loaded, inside the 120 KB the probe reserves for it.
 
-The print is always 3:2. A 4:3 sensor gives its centred 3:2 part; the camera's own 1:1 / 16:9 / 4:3 aspect setting is not followed in v0.
+</details>
 
-## Repository layout
+<details>
+<summary><strong>Repository layout</strong></summary>
+<br>
 
 ```text
 .
 ├── chdk/
 │   ├── mfilm_mod.c                   # CHDK 1.7.0 module glue: GUI mode, keys, card scans, develop task, module info
-│   └── build_flt.sh                  # Builds the three MFILM.FLT builds (d45, d6, d7) against a CHDK source tree (CHDK_SRC) and checks their symbols
+│   └── build_flt.sh                  # Builds the three MFILM.FLT builds (d45, d6, d7) against a CHDK source tree (CHDK_SRC) and checks its symbols
 ├── docs/
 │   ├── architecture-s-prototype.md   # S development pipeline, the single RAM budget formula, target cameras, PC results on all ten
 │   ├── chdk-module.md                # MFILM.FLT: build, size, symbols, card layout, screens, release zips, camera checks still open
 │   ├── TESTING.md                    # Step-by-step guide for outside testers
+│   ├── images/                       # README logo, menu simulation GIFs (EN/TH), and static UI preview strips (EN/TH)
 │   └── release-notes/v0.1.0-alpha.1.md  # Notes for the v0.1.0-alpha.1 pre-release
 ├── scripts/
-│   ├── mfilm_probe.lua               # First CHDK Lua script: model / firmware / RAM / ARAM / EXMEM probe + optional ROLL_001.TXT test
+│   ├── mfilm_probe.lua               # First CHDK Lua script (shipped as MFILMPRB.LUA): model / firmware / RAM / ARAM / EXMEM probe + optional ROLL_001.TXT test
 │   ├── make_release.sh               # Builds the release zips (never committed): main zip and optional film looks zip
 │   └── release/
 │       ├── INSTALL.txt               # Install and report guide for testers (template, filled in by make_release.sh)
@@ -114,10 +183,16 @@ The print is always 3:2. A 4:3 sensor gives its centred 3:2 part; the camera's o
 ├── .github/
 │   └── ISSUE_TEMPLATE/camera-test-report.yml  # GitHub issue form for camera test reports
 ├── .gitignore
-└── LICENSE                           # GNU General Public License, version 2 (GPLv2)
+├── LICENSE                           # GNU General Public License, version 2 (GPLv2)
+├── README.md
+└── README.th.md
 ```
 
-## Running the PC tests
+</details>
+
+<details>
+<summary><strong>Running the PC tests & building MFILM.FLT</strong></summary>
+<br>
 
 ```powershell
 python tests/run_pc_tests.py
@@ -131,33 +206,48 @@ python tests/run_pc_tests.py
 
 These tests run only on a PC.
 
-## Warning for testers running `scripts/mfilm_probe.lua` on a camera
+</details>
 
-- **Default:** with the default `t=0`, the script only measures and logs to `A/MFILM/PROBE.LOG`. It does not write a roll file.
+<details>
+<summary><strong>Warning for testers running <code>MFILMPRB.LUA</code> (<code>scripts/mfilm_probe.lua</code>)</strong></summary>
+<br>
+
+- **Default (`t=0`):** the script only measures and logs to `A/MFILM/PROBE.LOG`. It does not write a roll file.
 - **`t=1`:** the script creates a **dummy** `ROLL_001.TXT` with one test frame in the current image folder reported by `get_image_dir()` (it falls back to `A/DCIM/100CANON` if that call is unavailable).
   - If a `ROLL_001.TXT` already exists there, the script skips this step and does not overwrite it.
   - **Delete the dummy `ROLL_001.TXT` from the card after testing**, so it does not get mixed up with a real roll.
 - Run the probe once in Playback mode and once in Record mode.
 
-## Not yet tested on a camera
+</details>
+
+<details>
+<summary><strong>Not yet tested on real camera hardware (Gate C checklist)</strong></summary>
+<br>
 
 None of the following has been tested on real hardware. See the full list in [docs/architecture-s-prototype.md, section 7](docs/architecture-s-prototype.md#7-not-yet-tested-on-a-real-camera).
 
-- Booting CHDK 1.7.0 and running `scripts/mfilm_probe.lua` to measure real free memory (`system`, `ARAM`, `EXMEM`) in Playback and Record mode.
+- Booting CHDK 1.7.0 and running `MFILMPRB.LUA` (`scripts/mfilm_probe.lua`) to measure real free memory (`system`, `ARAM`, `EXMEM`) in Playback and Record mode.
 - File behavior on DryOS: `O_EXCL` / `O_APPEND` and renaming `.TMP` / `.OLD` 8.3 files on a real SD card.
 - Loading `MFILM.FLT` on a camera: all three builds link and every import is on CHDK's export list, but none has run. The `.CR2` decoder, integer pipeline and 3D film table are checked on a PC with real CC0 `.CR2` files only. Speed on the older DIGIC 4/5 cameras is unknown.
-- The `360 x 240` display on the 8-bit palette screens (DIGIC 4/5) and the RGBA screens (DIGIC 6/7) (the colour token mapping is provisional), button mapping (`ALT`, `MENU`, `SET`, dial), the develop task's priority and stack size, and frame counting: v0 adds the RAW files shot since the film was loaded each time M-Film opens ([docs/chdk-module.md, section 3.1](docs/chdk-module.md#31-frame-counting-review-note-n5)); a live counter while shooting outside `ALT` mode is not part of the module yet. See [docs/chdk-module.md](docs/chdk-module.md#not-yet-checked-on-a-camera).
+- The `360 x 240` display on the 8-bit palette screens (DIGIC 4/5) and the RGBA screens (DIGIC 6/7) (the colour token mapping is provisional), button mapping (`ALT`, `MENU`, `SET`, dial), the develop task's priority and stack size, and frame counting ([docs/chdk-module.md, section 6](docs/chdk-module.md#6-not-yet-checked-on-a-camera)).
 - Gate C:
   - Develop five S frames in a row with no hang or memory leak.
   - Turn the camera off and on, then keep shooting.
   - Confirm the original `.CR2` files are unchanged.
-  - Confirm Darkrooms shows the correct film name, frame number and image for every frame (a team check: the latest public Darkrooms, app-v0.3.0, cannot read compact camera files yet, so outside testers skip it).
+  - Confirm Darkrooms shows the correct film name, frame number and image for every frame (a team check: the latest public Darkrooms, `app-v0.3.0`, cannot read compact camera files yet, so outside testers skip it).
 
-## Rules for this repository
+</details>
 
-- All project content is in English.
-- No push to `main`, merge, or release without approval from the project owner.
+---
 
-## License
+## Part of the M-Film Project
 
-This project is licensed under the GNU General Public License, version 2 (GPLv2), the same license as CHDK. The full text is in [LICENSE](LICENSE).
+- **[M-Film (Canon EOS / Magic Lantern)](https://github.com/HNGSeries/mfilm-canon-film-simulation)** — separate repository for Canon EOS cameras running Magic Lantern.
+- **[Darkrooms](https://github.com/HNGSeries/Darkrooms-app)** — desktop lab for full-resolution developing (compact-camera support coming after `app-v0.3.0`).
+
+## Contributing & License
+
+- Use English for code, on-camera menus, technical docs, issues, and PRs (`README.th.md` is provided alongside `README.md` for Thai readers).
+- Pushing to `main`, merging, and releasing require approval from the project owner.
+- Licensed under the **GNU General Public License, version 2 (GPLv2)**, the same license as CHDK. See [LICENSE](LICENSE).
+- Film look tables `LOOK00.LUT`, `LOOK02.LUT`, and `LOOK03.LUT` are derived from [spektrafilm](https://github.com/andreavolpato/spektrafilm) under **CC BY-SA 4.0** (see [scripts/release/LUT-NOTICE.txt](scripts/release/LUT-NOTICE.txt)).

@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 326" width="1160" height="326" role="img" aria-label="ตัวอย่างหน้าเมนู M-Film CHDK บนจอกล้อง: หน้า Home, Load Film และ Developing (กริด 360x240)">
+  <defs>
+    <style>
+      .bg-card { fill: #181614; stroke: #3b352f; stroke-width: 1.5; }
+      .lcd-bezel { fill: #0d0c0b; stroke: #4a433b; stroke-width: 1.5; }
+      .lcd-bg { fill: #000000; }
+      .panel { fill: #202020; }
+      .accent { fill: #F0A020; }
+      .t-hdr { fill: #FFFFFF; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: 11px; font-weight: 700; }
+      .t-main { fill: #FFFFFF; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: 11px; }
+      .t-dim { fill: #A0A0A0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: 11px; }
+      .t-sel { fill: #000000; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: 11px; font-weight: 700; }
+      .t-pct { fill: #F0A020; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: 26px; font-weight: 700; }
+      .cap-title { fill: #f5f2ed; font-family: "Leelawadee UI", "Noto Sans Thai", "Tahoma", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 13px; font-weight: 700; }
+      .cap-sub { fill: #a89f95; font-family: "Leelawadee UI", "Noto Sans Thai", "Tahoma", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 11.5px; }
+      .foot { fill: #9c9287; font-family: "Leelawadee UI", "Noto Sans Thai", "Tahoma", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 11px; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1158" height="324" rx="14" class="bg-card"/>
+
+  <!-- ================= SCREEN 1: S1 HOME ================= -->
+  <g transform="translate(22, 20)">
+    <rect x="-4" y="-4" width="368" height="248" rx="8" class="lcd-bezel"/>
+    <rect x="0" y="0" width="360" height="240" rx="4" class="lcd-bg"/>
+    <rect x="0" y="0" width="360" height="16" class="panel"/>
+    <text x="8" y="12" class="t-hdr" xml:space="preserve">M-FILM | HOME</text>
+    <text x="16" y="44" class="t-dim" xml:space="preserve">IN CAMERA</text>
+    <text x="16" y="60" class="t-main" xml:space="preserve">Portra 400</text>
+    <text x="272" y="60" class="t-main" xml:space="preserve">Roll 012</text>
+    <text x="16" y="76" class="t-main" xml:space="preserve">Frame 14 of 36</text>
+    <text x="280" y="76" class="t-dim" xml:space="preserve">22 left</text>
+    <rect x="0" y="96" width="360" height="16" class="accent"/>
+    <text x="4" y="108" class="t-sel" xml:space="preserve">&gt; Continue shooting</text>
+    <text x="16" y="124" class="t-main" xml:space="preserve">Load new film</text>
+    <text x="16" y="140" class="t-main" xml:space="preserve">Darkroom</text>
+    <rect x="0" y="224" width="360" height="16" class="panel"/>
+    <text x="8" y="236" class="t-dim" xml:space="preserve">[SET] Open   [MENU] Close</text>
+    <text x="0" y="266" class="cap-title">1. หน้าหลัก (S1 Home)</text>
+    <text x="0" y="282" class="cap-sub">ดูม้วนที่ใส่อยู่ จำนวนเฟรม และทางลัดเข้าห้องมืด</text>
+  </g>
+
+  <!-- ================= SCREEN 2: S2 LOAD FILM ================= -->
+  <g transform="translate(400, 20)">
+    <rect x="-4" y="-4" width="368" height="248" rx="8" class="lcd-bezel"/>
+    <rect x="0" y="0" width="360" height="240" rx="4" class="lcd-bg"/>
+    <rect x="0" y="0" width="360" height="16" class="panel"/>
+    <text x="8" y="12" class="t-hdr" xml:space="preserve">M-FILM | LOAD FILM</text>
+    <text x="16" y="44" class="t-dim" xml:space="preserve">Film</text>
+    <rect x="0" y="48" width="360" height="16" class="accent"/>
+    <text x="4" y="60" class="t-sel" xml:space="preserve">&gt; Portra 400                  C-41</text>
+    <text x="16" y="76" class="t-main" xml:space="preserve">Gold 200</text>
+    <text x="256" y="76" class="t-dim" xml:space="preserve">C-41</text>
+    <text x="16" y="92" class="t-main" xml:space="preserve">Ektar 100</text>
+    <text x="256" y="92" class="t-dim" xml:space="preserve">C-41</text>
+    <text x="16" y="108" class="t-main" xml:space="preserve">Superia 400</text>
+    <text x="256" y="108" class="t-dim" xml:space="preserve">C-41</text>
+    <text x="16" y="124" class="t-main" xml:space="preserve">HP5 Plus</text>
+    <text x="256" y="124" class="t-dim" xml:space="preserve">B&amp;W</text>
+    <text x="16" y="140" class="t-main" xml:space="preserve">Tri-X 400</text>
+    <text x="256" y="140" class="t-dim" xml:space="preserve">B&amp;W</text>
+    <text x="16" y="156" class="t-dim" xml:space="preserve">1-6 of 8</text>
+    <text x="16" y="172" class="t-main" xml:space="preserve">Exposures         &lt; 36 &gt;</text>
+    <rect x="0" y="224" width="360" height="16" class="panel"/>
+    <text x="8" y="236" class="t-dim" xml:space="preserve">[&lt;&gt;] 24/36   [SET] Load   [MENU] Back</text>
+    <text x="0" y="266" class="cap-title">2. โหลดฟิล์ม (S2 Load Film)</text>
+    <text x="0" y="282" class="cap-sub">เลือกฟิล์มได้ 8 ชนิด และความยาว 24 หรือ 36 ภาพ</text>
+  </g>
+
+  <!-- ================= SCREEN 3: S7 DEVELOPING ================= -->
+  <g transform="translate(778, 20)">
+    <rect x="-4" y="-4" width="368" height="248" rx="8" class="lcd-bezel"/>
+    <rect x="0" y="0" width="360" height="240" rx="4" class="lcd-bg"/>
+    <rect x="0" y="0" width="360" height="16" class="panel"/>
+    <text x="8" y="12" class="t-hdr" xml:space="preserve">M-FILM | DEVELOPING</text>
+    <text x="16" y="44" class="t-main" xml:space="preserve">Portra 400   Roll 012   Frame 01</text>
+    <text x="16" y="60" class="t-dim" xml:space="preserve">Size S  720 x 480</text>
+    <text x="16" y="92" class="t-dim" xml:space="preserve">Step 2 of 4</text>
+    <text x="16" y="108" class="t-main" xml:space="preserve">Developing</text>
+    <text x="180" y="148" text-anchor="middle" class="t-pct">48%</text>
+    <text x="16" y="188" class="t-dim" xml:space="preserve">Keep the camera on.</text>
+    <rect x="0" y="224" width="360" height="16" class="panel"/>
+    <text x="8" y="236" class="t-dim" xml:space="preserve">[MENU] Stop</text>
+    <text x="0" y="266" class="cap-title">3. ห้องมืดบนกล้อง (S7 Developing)</text>
+    <text x="0" y="282" class="cap-sub">แสดง % ตัวเลข ล้างขนาด S ไม่มีอนิเมชั่น</text>
+  </g>
+
+  <text x="580" y="316" text-anchor="middle" class="foot">จำลองจากกริดเมนู CHDK 360×240 บน PC (หน้าจอบนกล้อง v0 เป็นภาษาอังกฤษล้วน · ยังไม่ถ่ายจากกล้องจริง)</text>
+</svg>
