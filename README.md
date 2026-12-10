@@ -84,7 +84,7 @@ The print is always 3:2. A 4:3 sensor gives its centred 3:2 part; the camera's o
 ├── tests/
 │   ├── test_mfilm_core.c             # C tests: screens vs wireframes, RAM, leaks, CR2 decoder (predictors 1..7), CFA colour, LUT, .OLD recovery, O_EXCL
 │   ├── mf_dev_cli.c                  # PC command line: develop a real CR2 with a LOOKnn.LUT in Mode B or C and print the numbers
-│   ├── test_pc_integration.py        # JPEG check, real CR2 check, Darkrooms rolls.py read-back, CHDK Lua check (no math.floor)
+│   ├── test_pc_integration.py        # JPEG check, real CR2 check, optional Darkrooms roll log read-back, CHDK Lua check (no math.floor)
 │   └── run_pc_tests.py               # Table check, WSL GCC without -lm, ASan/UBSan, no-float + ARM checks, optional .flt build, optional real CR2
 ├── tools/
 │   └── gen_tables.py                 # Writes src/mfilm_tables.h (stdlib only); --check is part of the tests
@@ -98,9 +98,9 @@ The print is always 3:2. A 4:3 sensor gives its centred 3:2 part; the camera's o
 python tests/run_pc_tests.py
 ```
 
-- **Darkrooms location:** set `DARKROOMS_APP_DIR` to point at your Darkrooms app folder. If it is not set, the script looks in the default local location. If `rolls.py` cannot be found, the test **fails** and is not skipped silently.
+- **Darkrooms comparison (optional):** set `MFILM_DARKROOMS_DIR` to a Darkrooms checkout (the folder with `app/` and `lab/`). The tests then read the roll logs back with Darkrooms and, with real CR2 files, compare colours with a Darkrooms develop. Without the variable these checks are skipped and the reason is printed; a variable that points to the wrong folder fails. The tests use the Python in `MFILM_DARKROOMS_PYTHON`, else the Darkrooms `app/.venv`, else the Python that runs the script (it needs Pillow).
 - **Cleanup:** the script deletes `build/` and `tests/out/` when it finishes. Pass `--keep-artifacts` to keep them for inspection.
-- **Real CR2 files (optional):** set `MF_CR2_DIR` to a folder holding `G7X.CR2`, `G5X.CR2`, `G7X2.CR2`, `G16.CR2`, `G15.CR2`, `S110.CR2`, `G1X.CR2`, `SX50.CR2`, `G12.CR2` and `S95.CR2` (for example the CC0 samples from raw.pixls.us) and `MF_LUT_PATH` to a `LOOKnn.LUT`. Each file is developed in Mode B and Mode C, checked with Pillow, and compared with a Darkrooms develop when Darkrooms' `lab/darkroom.py` is found (`MF_DARKROOM_LAB`). Without these variables the step prints `SKIP`. Do not commit RAW files.
+- **Real CR2 files (optional):** set `MF_CR2_DIR` to a folder holding `G7X.CR2`, `G5X.CR2`, `G7X2.CR2`, `G16.CR2`, `G15.CR2`, `S110.CR2`, `G1X.CR2`, `SX50.CR2`, `G12.CR2` and `S95.CR2` (for example the CC0 samples from raw.pixls.us) and `MF_LUT_PATH` to a `LOOKnn.LUT`. Each file is developed in Mode B and Mode C, checked with Pillow, and compared with a Darkrooms develop when `MFILM_DARKROOMS_DIR` is set and a `TABLES.txt` lies next to the LUT. Without these variables the step prints `SKIP`. Do not commit RAW files.
 - **No floating point:** the tests link without `-lm`, compile `src/` with `-mgeneral-regs-only`, and, when `arm-none-eabi-gcc` is installed, build soft-float objects for the three camera families (DIGIC 4/5, 6 and 7) and fail on any soft-float or `libm` symbol.
 - **CHDK module (optional):** set `CHDK_SRC` to a CHDK 1.7.0 source tree (a WSL path on Windows) to build `build/chdk/d45/MFILM.FLT`, `build/chdk/d6/MFILM.FLT` and `build/chdk/d7/MFILM.FLT` with `chdk/build_flt.sh`. The step fails on any symbol CHDK does not export to modules, any 64-bit division helper, soft-float or `libm`. Without `CHDK_SRC` it prints `SKIP`. Keep the CHDK source outside this repository; it is never committed.
 
@@ -121,7 +121,7 @@ None of the following has been tested on real hardware. See the full list in [do
 - Booting CHDK 1.7.0 and running `scripts/mfilm_probe.lua` to measure real free memory (`system`, `ARAM`, `EXMEM`) in Playback and Record mode.
 - File behavior on DryOS: `O_EXCL` / `O_APPEND` and renaming `.TMP` / `.OLD` 8.3 files on a real SD card.
 - Loading `MFILM.FLT` on a camera: all three builds link and every import is on CHDK's export list, but none has run. The `.CR2` decoder, integer pipeline and 3D film table are checked on a PC with real CC0 `.CR2` files only. Speed on the older DIGIC 4/5 cameras is unknown.
-- The `360 x 240` display on the 8-bit palette screens (DIGIC 4/5) and the RGBA screens (DIGIC 6/7) (the colour token mapping is provisional), button mapping (`ALT`, `MENU`, `SET`, dial), the develop task's priority and stack size, and frame counting: v0 adds the RAW files shot since the film was loaded each time M-Film opens ([docs/chdk-module.md, section 3.1](docs/chdk-module.md#31-frame-counting-cocos-review-note-n5)); a live counter while shooting outside `ALT` mode is not part of the module yet. See [docs/chdk-module.md](docs/chdk-module.md#not-yet-checked-on-a-camera).
+- The `360 x 240` display on the 8-bit palette screens (DIGIC 4/5) and the RGBA screens (DIGIC 6/7) (the colour token mapping is provisional), button mapping (`ALT`, `MENU`, `SET`, dial), the develop task's priority and stack size, and frame counting: v0 adds the RAW files shot since the film was loaded each time M-Film opens ([docs/chdk-module.md, section 3.1](docs/chdk-module.md#31-frame-counting-review-note-n5)); a live counter while shooting outside `ALT` mode is not part of the module yet. See [docs/chdk-module.md](docs/chdk-module.md#not-yet-checked-on-a-camera).
 - Gate C:
   - Develop five S frames in a row with no hang or memory leak.
   - Turn the camera off and on, then keep shooting.

@@ -16,10 +16,12 @@
 5. Optional real CR2 files (CC0 samples, never committed): set MF_CR2_DIR to a folder with any of
    G7X, G5X, G7X2, G16, G15, S110, G1X, SX50, G12, S95 (.CR2), and MF_LUT_PATH to a LOOKnn.LUT. Each
    is developed in Mode B and Mode C by tests/mf_dev_cli.c; results go to
-   tests/out/real/results.json for the Python checks. With MF_DARKROOM_LAB (the Darkrooms lab/ folder
-   with darkroom.py) set or found, the same files are also developed by Darkrooms for a colour
-   comparison. Without MF_CR2_DIR this step prints SKIP.
-6. Python integration tests (Pillow, Darkrooms rolls.py, CHDK Lua probe).
+   tests/out/real/results.json for the Python checks. With MFILM_DARKROOMS_DIR set to a Darkrooms
+   checkout (app/ and lab/), the same files are also developed by Darkrooms for a colour comparison;
+   without it that comparison prints SKIP. Without MF_CR2_DIR this step prints SKIP.
+6. Python integration tests (Pillow, CHDK Lua probe, and the roll log read-back by Darkrooms rolls.py
+   when MFILM_DARKROOMS_DIR is set). The Python used is MFILM_DARKROOMS_PYTHON, else the Darkrooms
+   app/.venv, else the Python running this script (it needs Pillow).
 
 On Windows the C steps run in WSL.
 """
@@ -37,8 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 OUT = ROOT / "tests" / "out"
 REAL = OUT / "real"
-DARKROOMS_VENV_PY = Path(r"D:\Claude\darkrooms\app\.venv\Scripts\python.exe")
-DARKROOM_LAB_CANDIDATES = [Path(r"D:\Claude\_ken\wt-darkrooms-compact\lab"), Path(r"D:\Claude\darkrooms\lab")]
+DARKROOMS_ENV = "MFILM_DARKROOMS_DIR"   # a Darkrooms checkout with app/ and lab/ (optional)
 
 SRC = [
     "src/mfilm_fmt.c",
@@ -64,7 +65,7 @@ FLOAT_OR_LIBM = re.compile(r"^(__aeabi_[fd]\w*|__aeabi_[iu]?[fd]2\w*|__aeabi_u?[
 # libgcc helpers CHDK does not export: 64-bit multiply / divide / shifts, Thumb-1 switch tables
 # (the 32-bit division helpers __aeabi_[u]idiv[mod] are exported and allowed)
 LIBGCC_64 = re.compile(r"^(__aeabi_(u?ldivmod|l\w+)|__(u?(div|mod)di3|mul\w*di3)|__gnu_thumb1_case_\w+)$")
-FILMS_EV_Q16 = {"portra400": 19661}       # Darkrooms films.py: portra400 ev = 0.3
+FILMS_EV_Q16 = {"portra400": 19661}       # film EV in the Darkrooms film catalogue: portra400 ev = 0.3
 
 
 def run(cmd, **kw):
@@ -164,13 +165,28 @@ def chdk_module():
     sh(f"CHDK_SRC='{chdk_src}' bash chdk/build_flt.sh build/chdk")
 
 
-def find_darkroom_lab():
-    env = os.environ.get("MF_DARKROOM_LAB")
-    cands = [Path(env)] if env else DARKROOM_LAB_CANDIDATES
-    for p in cands:
-        if (p / "darkroom.py").is_file():
-            return p
-    return None
+def darkrooms_dir():
+    """The Darkrooms checkout from MFILM_DARKROOMS_DIR, or None when it is not set."""
+    env = os.environ.get(DARKROOMS_ENV)
+    if not env:
+        return None
+    p = Path(env)
+    if not (p / "lab" / "darkroom.py").is_file() or not (p / "app" / "darkrooms" / "rolls.py").is_file():
+        raise SystemExit(f"FAIL: {DARKROOMS_ENV}={env!r} has no lab/darkroom.py or app/darkrooms/rolls.py")
+    return p
+
+
+def python_for_tests():
+    """MFILM_DARKROOMS_PYTHON, else the Darkrooms app virtual environment, else this Python."""
+    env = os.environ.get("MFILM_DARKROOMS_PYTHON")
+    if env:
+        return env
+    d = darkrooms_dir()
+    if d:
+        for venv_py in (d / "app" / ".venv" / "Scripts" / "python.exe", d / "app" / ".venv" / "bin" / "python"):
+            if venv_py.is_file():
+                return str(venv_py)
+    return sys.executable
 
 
 def real_cr2():
@@ -209,10 +225,15 @@ def real_cr2():
                   f"jpg={kv['jpg_bytes']} B wall={kv['wall']}")
             results.append(kv)
 
-    lab = find_darkroom_lab()
-    py = str(DARKROOMS_VENV_PY) if DARKROOMS_VENV_PY.is_file() else sys.executable
+    d = darkrooms_dir()
     tables = lut.parent
-    if lab and (tables / "TABLES.txt").is_file():
+    if d is None:
+        print(f"SKIP: Darkrooms colour comparison ({DARKROOMS_ENV} not set; set it to a Darkrooms checkout "
+              "with lab/darkroom.py to compare)")
+    elif not (tables / "TABLES.txt").is_file():
+        print(f"SKIP: Darkrooms colour comparison (no TABLES.txt next to {lut.name})")
+    else:
+        lab, py = d / "lab", python_for_tests()
         print("=== Darkrooms reference develop (no grain, half size) ===")
         for cam in CR2_CAMERAS:
             src = cr2_dir / f"{cam}.CR2"
@@ -223,8 +244,6 @@ def real_cr2():
                 for kv in results:
                     if kv["camera"] == cam:
                         kv["darkrooms_ref"] = str(ref)
-    else:
-        print("SKIP: Darkrooms reference develop (darkroom.py or TABLES.txt not found)")
     (REAL / "results.json").write_text(json.dumps(results, indent=2), encoding="ascii")
 
 
@@ -246,7 +265,7 @@ def main():
         chdk_module()
         real_cr2()
         print("=== Python PC integration tests (JPEG + real CR2 + Darkrooms ROLL_001.TXT + CHDK Lua check) ===")
-        py = str(DARKROOMS_VENV_PY) if DARKROOMS_VENV_PY.is_file() else sys.executable
+        py = python_for_tests()
         run([py, "-m", "unittest", "discover", "-s", "tests", "-p", "test_pc_integration.py", "-v"])
     finally:
         if not args.keep_artifacts:
