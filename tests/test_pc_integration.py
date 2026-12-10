@@ -173,6 +173,11 @@ class ProbeScriptAndDarkroomsRollCompat(unittest.TestCase):
         code = strip_lua_comments(raw_src)
 
         self.assertIn("@title M-Film CHDK Probe v0", raw_src)
+        # The probe reports the same M-Film version as the module (src/mfilm_config.h)
+        cfg = (ROOT / "src" / "mfilm_config.h").read_text(encoding="utf-8")
+        version = re.search(r'#define MF_VERSION_STR\s+"([^"]+)"', cfg).group(1)
+        self.assertIn(f'local MF_VERSION = "{version}"', raw_src)
+        self.assertIn('local MF_GIT = "dev"', raw_src)     # scripts/make_release.sh replaces "dev"
         # CHDK Lua disables float math functions like math.floor / math.ceil / math.sqrt
         for banned in ("math.floor", "math.ceil", "math.sqrt", "math.log"):
             self.assertNotIn(banned, code, f"{banned} is disabled in CHDK Lua!")
@@ -231,6 +236,7 @@ dofile({str(ROOT / "scripts" / "mfilm_probe.lua")!r})
             self.assertIn("MODE_B_STREAMING_720x480", r.stdout)
             self.assertIn("roll_test   = PASS", r.stdout)
             self.assertIn("chdk_ver    = 1.7.0 r6358", r.stdout)
+            self.assertIn(f"=== M-Film CHDK Probe v0 | M-Film {version} lua dev ===", r.stdout)
             # Second run must SKIP rather than overwrite existing ROLL_001.TXT
             r2 = subprocess.run([lua_bin, "-e", harness], capture_output=True, text=True)
             self.assertEqual(r2.returncode, 0, r2.stderr)
@@ -245,6 +251,8 @@ dofile({str(ROOT / "scripts" / "mfilm_probe.lua")!r})
         # 1. Verify ROLL_001.TXT written by C core (src/mfilm_roll.c)
         c_log = OUT_DIR / "ROLL_001.TXT"
         self.assertTrue(c_log.is_file(), f"missing {c_log}")
+        # N5 marker comment line in the header: Darkrooms must skip it
+        self.assertIn("# shots after 100CANON/IMG_0100.CR2\n", c_log.read_text(encoding="ascii"))
         parsed = rolls.parse_log(c_log)
         self.assertEqual(parsed["number"], "001")
         self.assertEqual(parsed["film_raw"], "portra400")

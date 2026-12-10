@@ -39,6 +39,19 @@ CHDK_VER="$(sed -n 's/^BUILD_NUMBER := //p' "$CHDK_SRC/version.inc" | tr -d '\r'
 case "$CHDK_VER" in 1.7*) ;; *) echo "FAIL: $CHDK_SRC is not CHDK 1.7.x"; exit 1 ;; esac
 echo "CHDK $CHDK_VER, $($CC --version | head -1)"
 
+# The build id on the Home screen and in MFILM.LOG: git short hash, "-dirty" with uncommitted changes
+# (MF_GIT_HASH set by the caller wins: a Windows git worktree is not readable by git in WSL)
+if [ -n "${MF_GIT_HASH:-}" ]; then
+    GIT_HASH="$MF_GIT_HASH"
+else
+    GIT_HASH="$(git -C "$REPO" rev-parse --short=7 HEAD 2>/dev/null || echo nogit)"
+    if [ "$GIT_HASH" != nogit ] && [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+        GIT_HASH="$GIT_HASH-dirty"
+    fi
+fi
+case "$GIT_HASH" in *[!0-9a-z-]*) echo "FAIL: odd git hash '$GIT_HASH'"; exit 1 ;; esac
+echo "git $GIT_HASH"
+
 # ---- 1. host tools (elfflt.c needs 32-bit pointer fields on a 64-bit host) ----
 E="$CHDK_SRC/tools/elf2flt"
 gcc -O2 -w -DUSE_INT32_FOR_PTRS -I"$E" -I"$CHDK_SRC/include" -I"$CHDK_SRC/modules" \
@@ -80,7 +93,7 @@ for FAM in $FAMILIES; do
     OBJS=""
     for s in $SRCS; do
         o="$D/obj/$(basename "${s%.c}").o"
-        $CC $COMMON $ARCH -c "$REPO/$s" -o "$o"
+        $CC $COMMON $ARCH "-DMF_BUILD_FAMILY=\"$FAM\"" "-DMF_GIT_HASH=\"$GIT_HASH\"" -c "$REPO/$s" -o "$o"
         OBJS="$OBJS $o"
     done
     $CC $COMMON $ARCH -o "$D/mfilm.elf" $OBJS -nostdlib -Wl,--allow-shlib-undefined \

@@ -665,6 +665,7 @@ void mf_menu_render_frame(const mf_menu_state_t *st, mf_frame_t *fr) {
                 item(fr, 6, "Load film", st->cursor == 0);
                 item(fr, 7, "Darkroom", st->cursor == 1);
             }
+            put(fr, 13, 2, "M-Film " MF_BUILD_ID, MF_COL_TEXT_DIM);  /* testers report this line */
             buttons(fr, "[SET] Open   [MENU] Close");
             break;
 

@@ -20,6 +20,10 @@
 --    NEVER overwrites an existing ROLL_001.TXT; skips safely if already present.
 --    Tester: delete the dummy ROLL_001.TXT after verifying read-back in Darkrooms.
 
+-- Build id in the first PROBE.LOG line. scripts/make_release.sh puts the git short hash in MF_GIT.
+local MF_VERSION = "0.1.0-alpha.1"
+local MF_GIT = "dev"
+
 local FILMS = { [0] = "portra400", [1] = "gold200", [2] = "hp5" }
 local LOG_DIR = "A/MFILM"
 local LOG_PATH = LOG_DIR .. "/PROBE.LOG"
@@ -211,7 +215,7 @@ local comb_m = read_mem("combined")
 local verdict, free_kb, blk_kb, sys_free_kb = assess_ram(sys_m, exm_m, comb_m)
 
 local report = {
-    "=== M-Film CHDK Probe v0 ===",
+    "=== M-Film CHDK Probe v0 | M-Film " .. MF_VERSION .. " lua " .. MF_GIT .. " ===",
     "timestamp   = " .. now_iso(),
     "platform    = " .. tostring(bi.platform or "unknown"),
     "firmware    = " .. tostring(bi.platsub or "unknown"),

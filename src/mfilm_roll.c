@@ -78,11 +78,18 @@ mf_err_t mf_roll_write_header(const char *log_path, const mf_roll_header_t *hdr)
                      "roll = %03d\n"
                      "film = %s\n"
                      "exposures = %d\n"
-                     "loaded = %s\n\n",
+                     "loaded = %s\n",
                      hdr->roll_number, hdr->film_key, hdr->exposures, hdr->loaded_at);
     if (n <= 0 || (size_t)n >= sizeof(buf)) {
         return MF_ERR_LOG;
     }
+    int m = hdr->start_after[0]
+                ? mf_snprintf(buf + n, sizeof(buf) - (size_t)n, "# shots after %s\n\n", hdr->start_after)
+                : mf_snprintf(buf + n, sizeof(buf) - (size_t)n, "\n");
+    if (m <= 0 || (size_t)(n + m) >= sizeof(buf)) {
+        return MF_ERR_LOG;
+    }
+    n += m;
     /* Never overwrite an existing real roll log on the card: stat() first (DryOS may not honour
      * O_EXCL), then O_EXCL where the platform has it, for a file created in between. */
     MF_STAT_T st;
@@ -188,6 +195,10 @@ mf_err_t mf_roll_read(const char *log_path, mf_roll_info_t *info, mf_roll_frame_
             read_int(v, &info->exposures);
         } else if (strncmp(p, "# rewound", 9) == 0) {
             info->rewound = 1;
+        } else if (strncmp(p, "# shots after ", 14) == 0) {
+            char marker[40];
+            read_token(skip_sp(p + 14), marker, sizeof(marker));
+            info->has_start = mf_dcim_marker_key(marker, &info->start_key);
         } else if (*p >= '0' && *p <= '9') {
             int n;
             p = skip_sp(read_int(p, &n));
@@ -201,4 +212,104 @@ mf_err_t mf_roll_read(const char *log_path, mf_roll_info_t *info, mf_roll_frame_
     }
     fclose(f);
     return (info->roll_number > 0 && info->film_key[0] && info->exposures > 0) ? MF_ERR_NONE : MF_ERR_LOG;
+}
+
+/* -------------------------------------------------------------------------
+ * N5 frame sync
+ * ------------------------------------------------------------------------- */
+
+static int digits_at(const char *s, int count) {
+    int v = 0;
+    for (int i = 0; i < count; ++i) {
+        if (s[i] < '0' || s[i] > '9') return -1;
+        v = v * 10 + (s[i] - '0');
+    }
+    return v;
+}
+
+int mf_dcim_folder_num(const char *folder) {
+    if (!folder || strlen(folder) != 8) return -1;      /* DCF: 3 digits + 5 characters */
+    int v = digits_at(folder, 3);
+    return (v >= 100 && v <= 999) ? v : -1;
+}
+
+/* File number of "IMG_0123.CR2" / "_MG_0123.JPG": 4 characters, 4 digits, '.', 3 characters */
+static int file_num(const char *file) {
+    if (!file || strlen(file) != 12 || file[8] != '.') return -1;
+    int v = digits_at(file + 4, 4);
+    return (v >= 1) ? v : -1;
+}
+
+int mf_dcim_key(const char *folder, const char *file) {
+    int d = mf_dcim_folder_num(folder);
+    if (d < 0 || !file) return -1;
+    if (strcmp(file, "-") == 0) return d * 10000;
+    int f = file_num(file);
+    return (f < 0) ? -1 : d * 10000 + f;
+}
+
+int mf_dcim_marker_key(const char *marker, int *key) {
+    if (!marker || !key) return 0;
+    if (strcmp(marker, "none") == 0) {
+        *key = -1;
+        return 1;
+    }
+    const char *slash = strchr(marker, '/');
+    if (!slash || slash - marker >= 16) return 0;
+    char folder[16];
+    memcpy(folder, marker, (size_t)(slash - marker));
+    folder[slash - marker] = '\0';
+    int k = mf_dcim_key(folder, slash + 1);
+    if (k < 0) return 0;
+    *key = k;
+    return 1;
+}
+
+static char up(char c) {
+    return (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+}
+
+/* Equal ignoring ASCII case (FAT names: "IMG_0123.CR2" and "img_0123.cr2" are one file) */
+static int ci_eq(const char *a, const char *b) {
+    for (; *a && *b; ++a, ++b)
+        if (up(*a) != up(*b)) return 0;
+    return *a == *b;
+}
+
+void mf_roll_sync_init(mf_roll_sync_t *s, int start_key, int room) {
+    if (!s) return;
+    memset(s, 0, sizeof(*s));
+    s->start_key = start_key;
+    s->room = room < 0 ? 0 : (room > MF_SYNC_MAX ? MF_SYNC_MAX : room);
+}
+
+void mf_roll_sync_known(mf_roll_sync_t *s, const char *file) {
+    if (!s || !file || s->known_n >= MF_SYNC_MAX) return;
+    mf_snprintf(s->known[s->known_n++], sizeof(s->known[0]), "%s", file);
+}
+
+int mf_roll_sync_folder_ok(const mf_roll_sync_t *s, const char *folder) {
+    int d = mf_dcim_folder_num(folder);
+    return s && d >= 0 && d * 10000 + 9999 > s->start_key;
+}
+
+int mf_roll_sync_offer(mf_roll_sync_t *s, const char *folder, const char *file) {
+    if (!s || s->room <= 0 || file_num(file) < 0) return 0;     /* also keeps file + 8 in bounds */
+    int key = mf_dcim_key(folder, file);
+    if (key < 0 || key <= s->start_key || !ci_eq(file + 8, ".CR2")) return 0;
+    for (int i = 0; i < s->known_n; ++i)
+        if (ci_eq(file, s->known[i])) return 0;
+    int at = s->n;                      /* insertion point, oldest first */
+    for (int i = 0; i < s->n; ++i) {
+        if (s->items[i].key == key) return 0;
+        if (s->items[i].key > key && at == s->n) at = i;
+    }
+    if (at >= s->room) return 0;        /* newer than every frame that still fits */
+    int last = (s->n < s->room) ? s->n : s->room - 1;   /* the newest one drops off when full */
+    for (int i = last; i > at; --i) s->items[i] = s->items[i - 1];
+    s->items[at].key = key;
+    mf_snprintf(s->items[at].folder, sizeof(s->items[at].folder), "%s", folder);
+    mf_snprintf(s->items[at].file, sizeof(s->items[at].file), "%s", file);
+    if (s->n < s->room) s->n++;
+    return 1;
 }

@@ -538,6 +538,9 @@ static void test_menu_home_order(void) {
     CHECK(row_is(6, "> Load film"));
     CHECK(row_is(7, "  Darkroom"));
     CHECK(row_blank(8));
+    /* Build id testers read off the screen: version, CHDK family, git hash ("pc nogit" on the PC) */
+    CHECK(row_is(13, "  M-Film " MF_VERSION_STR " " MF_BUILD_FAMILY " " MF_GIT_HASH));
+    CHECK(g_fr.fg[13][2] == MF_COL_TEXT_DIM);
     CHECK(row_is(14, " [SET] Open   [MENU] Close"));
     CHECK(grid_ascii_ok());
     CHECK(mf_menu_key(&st, MF_KEY_DOWN) == MF_ACT_NONE && st.cursor == 1);
@@ -2334,7 +2337,8 @@ static void test_roll_log_writer_and_o_excl_protection(void) {
     const char *log_path = "tests/out/ROLL_001.TXT";
     remove(log_path);
 
-    mf_roll_header_t hdr = { 1, "portra400", 36, "2026-12-07 10:00:00" };
+    /* With the N5 marker: tests/test_pc_integration.py checks Darkrooms still parses this file */
+    mf_roll_header_t hdr = { 1, "portra400", 36, "2026-12-07 10:00:00", "100CANON/IMG_0100.CR2" };
     CHECK(mf_roll_write_header(log_path, &hdr) == MF_ERR_NONE);
     CHECK(mf_roll_append_frame(log_path, 1, "IMG_0001.CR2", "2026-12-07 10:01:00", "2.8") == MF_ERR_NONE);
     CHECK(mf_roll_append_frame(log_path, 2, "IMG_0002.CR2", "2026-12-07 10:02:00", "4.0") == MF_ERR_NONE);
@@ -2350,7 +2354,7 @@ static void test_roll_log_writer_and_o_excl_protection(void) {
 
     /* Second mf_roll_write_header on same path MUST fail with MF_ERR_LOG and keep original bytes,
      * with O_EXCL and on a DryOS without it (stat() guard alone) */
-    mf_roll_header_t hdr2 = { 1, "gold200", 24, "2026-12-08 11:00:00" };
+    mf_roll_header_t hdr2 = { 1, "gold200", 24, "2026-12-08 11:00:00", "" };    /* no marker */
     for (int excl = 1; excl >= 0; --excl) {
         mf_roll_set_excl_supported(excl);
         CHECK(mf_roll_write_header(log_path, &hdr2) == MF_ERR_LOG);
@@ -2375,11 +2379,12 @@ static void test_roll_log_writer_and_o_excl_protection(void) {
     CHECK(mf_roll_read(log_path, &info, roll_frame_cb, &seen) == MF_ERR_NONE);
     CHECK(info.roll_number == 1 && strcmp(info.film_key, "portra400") == 0 && info.exposures == 36);
     CHECK(info.frame_count == 2 && info.rewound == 1 && seen.n == 2);
+    CHECK(info.has_start == 1 && info.start_key == 1000100);
     CHECK(nos[0] == 1 && strcmp(names[0], "IMG_0001.CR2") == 0);
     CHECK(nos[1] == 2 && strcmp(names[1], "IMG_0002.CR2") == 0);
     CHECK(mf_roll_read(log2, &info, NULL, NULL) == MF_ERR_NONE);
     CHECK(info.roll_number == 1 && strcmp(info.film_key, "gold200") == 0 && info.exposures == 24);
-    CHECK(info.frame_count == 0 && info.rewound == 0);
+    CHECK(info.frame_count == 0 && info.rewound == 0 && info.has_start == 0);   /* no marker: no sync */
     CHECK(mf_roll_read("tests/out/ROLL_404.TXT", &info, NULL, NULL) == MF_ERR_LOG);
     write_text(log2, "not a roll\n");
     CHECK(mf_roll_read(log2, &info, NULL, NULL) == MF_ERR_LOG);
@@ -2413,6 +2418,109 @@ static void test_roll_log_writer_and_o_excl_protection(void) {
     remove(log2);
 }
 
+static void sync_known_cb(void *ctx, int frame_no, const char *filename) {
+    (void)frame_no;
+    mf_roll_sync_known(ctx, filename);
+}
+
+/* N5: frames shot since the film was loaded are found from Canon's picture numbers alone */
+static void test_roll_sync_counts_new_frames(void) {
+    /* Folder and picture names */
+    CHECK(mf_dcim_folder_num("100CANON") == 100 && mf_dcim_folder_num("101_1210") == 101);
+    CHECK(mf_dcim_folder_num("100___01") == 100 && mf_dcim_folder_num("999CANON") == 999);
+    CHECK(mf_dcim_folder_num("CANONMSC") == -1 && mf_dcim_folder_num("099CANON") == -1);
+    CHECK(mf_dcim_folder_num("100CANO") == -1 && mf_dcim_folder_num(".") == -1 && mf_dcim_folder_num(NULL) == -1);
+    CHECK(mf_dcim_key("100CANON", "IMG_0123.CR2") == 1000123);
+    CHECK(mf_dcim_key("101_1210", "_MG_0001.JPG") == 1010001);
+    CHECK(mf_dcim_key("100CANON", "-") == 1000000);
+    CHECK(mf_dcim_key("100CANON", "ROLL_001.TXT") == -1 && mf_dcim_key("100CANON", "IMG_0000.CR2") == -1);
+    CHECK(mf_dcim_key("CANONMSC", "IMG_0001.CR2") == -1 && mf_dcim_key("100CANON", "IMG_01.CR2") == -1);
+    CHECK(mf_dcim_key("100CANON", "IMG_0001.CR2X") == -1 && mf_dcim_key("100CANON", NULL) == -1);
+    int key = 7;
+    CHECK(mf_dcim_marker_key("none", &key) == 1 && key == -1);
+    CHECK(mf_dcim_marker_key("100CANON/IMG_0123.CR2", &key) == 1 && key == 1000123);
+    CHECK(mf_dcim_marker_key("101CANON/-", &key) == 1 && key == 1010000);
+    key = 7;
+    CHECK(mf_dcim_marker_key("garbage", &key) == 0 && key == 7);
+    CHECK(mf_dcim_marker_key("100CANON/ROLL_001.TXT", &key) == 0);
+    CHECK(mf_dcim_marker_key("100CANONTOOLONGNAME/IMG_0001.CR2", &key) == 0);
+    CHECK(mf_dcim_marker_key("", &key) == 0 && mf_dcim_marker_key(NULL, &key) == 0);
+
+    /* Selection: newer than the marker, CR2 only, not yet logged, oldest first, at most room */
+    mf_roll_sync_t s;
+    mf_roll_sync_init(&s, 1000123, 3);
+    mf_roll_sync_known(&s, "IMG_0124.CR2");
+    CHECK(mf_roll_sync_folder_ok(&s, "100CANON") && mf_roll_sync_folder_ok(&s, "101CANON"));
+    CHECK(!mf_roll_sync_folder_ok(&s, "099CANON") && !mf_roll_sync_folder_ok(&s, "CANONMSC"));
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "IMG_0123.CR2") == 0);     /* the marker itself */
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "IMG_0122.CR2") == 0);     /* before the film */
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "img_0124.cr2") == 0);     /* already logged */
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "IMG_0125.JPG") == 0);     /* JPEG: no RAW to develop */
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "ROLL_001.TXT") == 0);
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "-") == 0 && mf_roll_sync_offer(&s, "100CANON", "IMG_9.CR2") == 0);
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "IMG_0127.CR2") == 1);
+    CHECK(mf_roll_sync_offer(&s, "101CANON", "IMG_0001.CR2") == 1);
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "IMG_0126.cr2") == 1);     /* directory order is any order */
+    CHECK(s.n == 3);
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "IMG_0128.CR2") == 1);     /* older than 101/0001: kept */
+    CHECK(mf_roll_sync_offer(&s, "101CANON", "IMG_0002.CR2") == 0);     /* the roll is full */
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "IMG_0127.CR2") == 0);     /* listed once */
+    CHECK(s.n == 3);
+    CHECK(strcmp(s.items[0].file, "IMG_0126.cr2") == 0 && strcmp(s.items[1].file, "IMG_0127.CR2") == 0);
+    CHECK(strcmp(s.items[2].file, "IMG_0128.CR2") == 0 && strcmp(s.items[2].folder, "100CANON") == 0);
+    CHECK(s.items[0].key < s.items[1].key && s.items[1].key < s.items[2].key);
+
+    /* Marker in a newer folder: older folders are never read */
+    mf_roll_sync_init(&s, 1010005, 36);
+    CHECK(!mf_roll_sync_folder_ok(&s, "100CANON") && mf_roll_sync_folder_ok(&s, "101_1210"));
+    CHECK(mf_roll_sync_offer(&s, "101_1210", "IMG_0005.CR2") == 0 && mf_roll_sync_offer(&s, "101_1210", "IMG_0006.CR2") == 1);
+    /* "none": a card without pictures when the film was loaded, every CR2 is a frame */
+    mf_roll_sync_init(&s, -1, 36);
+    CHECK(mf_roll_sync_folder_ok(&s, "100CANON") && mf_roll_sync_offer(&s, "100CANON", "IMG_0001.CR2") == 1);
+    /* room: never below 0, never above MF_SYNC_MAX */
+    mf_roll_sync_init(&s, -1, -3);
+    CHECK(s.room == 0 && mf_roll_sync_offer(&s, "100CANON", "IMG_0001.CR2") == 0);
+    mf_roll_sync_init(&s, -1, 100);
+    CHECK(s.room == MF_SYNC_MAX);
+    for (int i = 1; i <= 50; ++i) {
+        char name[16];
+        mf_snprintf(name, sizeof(name), "IMG_%04d.CR2", 51 - i);      /* newest first */
+        mf_roll_sync_offer(&s, "100CANON", name);
+    }
+    CHECK(s.n == MF_SYNC_MAX && s.items[0].key == 1000001 && s.items[MF_SYNC_MAX - 1].key == 1000000 + MF_SYNC_MAX);
+
+    /* Round trip as the module does it: the roll fills to its exposures, a second open adds none */
+    MKDIR("tests/out");
+    const char *path = "tests/out/ROLL_005.TXT";
+    remove(path);
+    mf_roll_header_t hdr = { 5, "hp5", 3, "2026-12-07 10:00:00", "100CANON/IMG_0200.CR2" };
+    CHECK(mf_roll_write_header(path, &hdr) == MF_ERR_NONE);
+    const char *card[] = { "IMG_0199.CR2", "IMG_0200.CR2", "IMG_0201.CR2", "IMG_0201.JPG", "IMG_0202.CR2",
+                           "IMG_0203.CR2", "IMG_0204.CR2" };
+    mf_roll_info_t info;
+    for (int pass = 0; pass < 2; ++pass) {
+        CHECK(mf_roll_read(path, &info, NULL, NULL) == MF_ERR_NONE && info.has_start && info.start_key == 1000200);
+        mf_roll_sync_init(&s, info.start_key, info.exposures - info.frame_count);
+        CHECK(mf_roll_read(path, &info, sync_known_cb, &s) == MF_ERR_NONE);
+        int shown = pass == 0 ? 3 : 7;          /* the card at the first open, then at the second */
+        for (int i = 0; i < shown; ++i) mf_roll_sync_offer(&s, "100CANON", card[i]);
+        for (int i = 0; i < s.n; ++i)
+            CHECK(mf_roll_append_frame(path, info.frame_count + 1 + i, s.items[i].file, "2026-12-07 10:10:00", NULL)
+                  == MF_ERR_NONE);
+        CHECK(s.n == (pass == 0 ? 1 : 2));      /* 0201 first; then 0202, 0203 fill the 3 exposures */
+    }
+    char names[4][16] = {{0}};
+    int nos[4] = {0};
+    roll_seen_t seen = { names, nos, 0 };
+    CHECK(mf_roll_read(path, &info, roll_frame_cb, &seen) == MF_ERR_NONE && info.frame_count == 3);
+    CHECK(nos[0] == 1 && nos[1] == 2 && nos[2] == 3);
+    CHECK(strcmp(names[0], "IMG_0201.CR2") == 0 && strcmp(names[1], "IMG_0202.CR2") == 0);
+    CHECK(strcmp(names[2], "IMG_0203.CR2") == 0);
+    mf_roll_sync_init(&s, info.start_key, info.exposures - info.frame_count);
+    CHECK(s.room == 0);                         /* full: the module stops before reading the card */
+    remove(path);
+}
+
 int main(void) {
     RUN_TEST(test_ram_mode_selection);
     RUN_TEST(test_menu_home_order);
@@ -2444,6 +2552,7 @@ int main(void) {
     RUN_TEST(test_cr2_damaged_scan_and_size_limits);
     RUN_TEST(test_jpeg_encoder_output_and_vignette);
     RUN_TEST(test_roll_log_writer_and_o_excl_protection);
+    RUN_TEST(test_roll_sync_counts_new_frames);
     printf("ALL %d C CORE TESTS PASSED\n", g_pass);
     return 0;
 }

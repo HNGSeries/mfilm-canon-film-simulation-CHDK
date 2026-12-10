@@ -70,10 +70,17 @@ static void ensure_dir(const char *path) {
     if (!path_exists(path)) mkdir(path);
 }
 
-static void now_text(char *buf, size_t cap) {
-    struct tm *t = get_localtime();
+static void tm_text(char *buf, size_t cap, const struct tm *t) {
+    if (!t) {
+        mf_snprintf(buf, cap, "0000-00-00 00:00:00");
+        return;
+    }
     mf_snprintf(buf, cap, "%04d-%02d-%02d %02d:%02d:%02d", t->tm_year + 1900, t->tm_mon + 1, t->tm_mday,
                 t->tm_hour, t->tm_min, t->tm_sec);
+}
+
+static void now_text(char *buf, size_t cap) {
+    tm_text(buf, cap, get_localtime());
 }
 
 /* An image folder name in A/DCIM ("100CANON", "101_0705"): not ".", "..", at most 8.3 long */
@@ -115,17 +122,34 @@ static void print_path(char *buf, size_t cap, int roll, int frame) {
     mf_snprintf(buf, cap, MF_PRINT_DIR "/R%03d/MF_%02d%02dS.JPG", roll, roll % 100, frame % 100);
 }
 
-/* One line per error / result in A/MFILM/MFILM.LOG (ux-spec.md section 5, S11) */
-static void log_line(const char *what, const char *file, int a, int b) {
-    char ts[24], line[128];
-    now_text(ts, sizeof(ts));
-    int n = mf_snprintf(line, sizeof(line), "%s %s %s %d %d\n", ts, what, file ? file : "-", a, b);
-    if (n <= 0 || n >= (int)sizeof(line)) return;
+static void log_write(const char *line, int n, int cap) {
+    if (n <= 0 || n >= cap) return;
     ensure_dir(MF_DIR);
     int fd = open(MF_LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0777);
     if (fd < 0) return;
     write(fd, line, n);
     close(fd);
+}
+
+/* One line per error / result in A/MFILM/MFILM.LOG (ux-spec.md section 5, S11) */
+static void log_line(const char *what, const char *file, int a, int b) {
+    char ts[24], line[128];
+    now_text(ts, sizeof(ts));
+    int n = mf_snprintf(line, sizeof(line), "%s %s %s %d %d\n", ts, what, file ? file : "-", a, b);
+    log_write(line, n, (int)sizeof(line));
+}
+
+#define OR_DASH(s) ((s) ? (s) : "-")
+
+/* First line of each session, so a tester's log says what ran where:
+ * "2026-12-10 09:00:00 START M-Film 0.1.0-alpha.1 d6 0df514b g7x 100d CHDK 1.7.0-6358" */
+static void log_start(void) {
+    char ts[24], line[160];
+    now_text(ts, sizeof(ts));
+    int n = mf_snprintf(line, sizeof(line), "%s START M-Film %s %s %s CHDK %s-%s\n", ts, MF_BUILD_ID,
+                        OR_DASH(camera_info.platform), OR_DASH(camera_info.platformsub),
+                        OR_DASH(camera_info.build_number), OR_DASH(camera_info.build_svnrev));
+    log_write(line, n, (int)sizeof(line));
 }
 
 /* -------------------------------------------------------------------------
@@ -223,6 +247,104 @@ static void list_rolls(void) {
     mf_menu_set_rolls(&g_st, g_rolls, n);
 }
 
+/* -------------------------------------------------------------------------
+ * N5: frames shot since the last open, counted on the camera (src/mfilm_roll.h)
+ * ------------------------------------------------------------------------- */
+
+static mf_roll_sync_t g_sync;
+
+/* The newest picture on the card now, as a roll marker: "100CANON/IMG_0123.CR2", "101CANON/-"
+ * (the newest folder is empty) or "none" (no image folder). Canon numbers folders and files in
+ * order, so only the highest-numbered folder needs reading. */
+static void newest_picture(char *buf, size_t cap) {
+    char top[16], best[16], path[32];
+    int top_num = -1, best_key = -1;
+    top[0] = best[0] = '\0';
+    DIR *d = opendir(MF_DCIM);
+    struct dirent *de;
+    if (d) {
+        while ((de = readdir(d)) != NULL) {
+            int n = mf_dcim_folder_num(de->d_name);
+            if (n > top_num) {
+                top_num = n;
+                mf_snprintf(top, sizeof(top), "%s", de->d_name);
+            }
+        }
+        closedir(d);
+    }
+    if (top_num < 0) {
+        mf_snprintf(buf, cap, "none");
+        return;
+    }
+    mf_snprintf(path, sizeof(path), MF_DCIM "/%s", top);
+    d = opendir(path);
+    if (d) {
+        while ((de = readdir(d)) != NULL) {
+            int k = (strcmp(de->d_name, "-") == 0) ? -1 : mf_dcim_key(top, de->d_name);
+            if (k > best_key) {
+                best_key = k;
+                mf_snprintf(best, sizeof(best), "%s", de->d_name);
+            }
+        }
+        closedir(d);
+    }
+    mf_snprintf(buf, cap, "%s/%s", top, best[0] ? best : "-");
+}
+
+static void on_known_frame(void *ctx, int frame_no, const char *filename) {
+    (void)frame_no;
+    mf_roll_sync_known(ctx, filename);
+}
+
+/* Add the CR2 files shot since the film was loaded (or since the last open) to the roll in the
+ * camera, oldest first, up to its exposures. Rolls without a marker (older builds) are left alone. */
+static void sync_roll(void) {
+    mf_roll_info_t latest, info;
+    char path[48], dir[32], file[64], ts[24];
+    scan_rolls(g_rolls, MF_MENU_MAX_ROLLS, &latest);
+    if (latest.roll_number <= 0 || latest.rewound || !latest.has_start) return;
+    if (latest.frame_count >= latest.exposures) return;
+    if (!roll_path(path, sizeof(path), latest.roll_number)) return;
+    mf_roll_sync_init(&g_sync, latest.start_key, latest.exposures - latest.frame_count);
+    if (mf_roll_read(path, &info, on_known_frame, &g_sync) != MF_ERR_NONE) return;
+
+    DIR *top = opendir(MF_DCIM);
+    if (!top) return;
+    struct dirent *te;
+    while ((te = readdir(top)) != NULL) {
+        if (!mf_roll_sync_folder_ok(&g_sync, te->d_name)) continue;
+        char folder[16];
+        mf_snprintf(folder, sizeof(folder), "%s", te->d_name);
+        mf_snprintf(dir, sizeof(dir), MF_DCIM "/%s", folder);
+        DIR *d = opendir(dir);
+        if (!d) continue;
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL) mf_roll_sync_offer(&g_sync, folder, de->d_name);
+        closedir(d);
+    }
+    closedir(top);
+
+    int added = 0;
+    for (int i = 0; i < g_sync.n; ++i) {
+        const mf_sync_item_t *it = &g_sync.items[i];
+        struct stat st;
+        mf_snprintf(file, sizeof(file), MF_DCIM "/%s/%s", it->folder, it->file);
+        if (stat(file, &st) == 0) {
+            time_t t = (time_t)st.st_mtime;
+            tm_text(ts, sizeof(ts), localtime(&t));
+        } else {
+            now_text(ts, sizeof(ts));
+        }
+        int no = info.frame_count + 1 + i;
+        if (mf_roll_append_frame(path, no, it->file, ts, NULL) != MF_ERR_NONE) {
+            log_line("E-LOG", path, latest.roll_number, no);
+            break;
+        }
+        ++added;
+    }
+    if (g_sync.n > 0) log_line("SYNC", path, info.frame_count, added);
+}
+
 /* The newest roll without a rewind footer is the roll in the camera. */
 static void restore_roll(void) {
     mf_roll_info_t latest;
@@ -248,6 +370,7 @@ static void load_roll(int old_open, int old_number, int old_shot, int old_exposu
     mf_snprintf(hdr.film_key, sizeof(hdr.film_key), "%s", MF_FILMS[g_st.film].key);
     hdr.exposures = g_st.exposures;
     mf_snprintf(hdr.loaded_at, sizeof(hdr.loaded_at), "%s", ts);
+    newest_picture(hdr.start_after, sizeof(hdr.start_after));  /* N5: later pictures are its frames */
     /* New roll log in the folder Canon writes the next pictures to (e.g. A/DCIM/100CANON) */
     memset(dir, 0, sizeof(dir));
     get_target_dir_name(dir);
@@ -477,7 +600,9 @@ int _run(void) {
     /* Opened again while a develop still runs (the module stays loaded then): keep the state
      * and show S7 / S7b with the progress so far. Never reset it under the running task. */
     if (!mf_menu_reopen(&g_st, w_busy, w_saving)) {
+        log_start();
         mf_menu_init(&g_st);
+        sync_roll();                            /* N5: count the frames shot since the last open */
         restore_roll();
         mf_menu_key(&g_st, MF_KEY_ALT);         /* S0 -> S1 Home, cursor on the first row */
     }
@@ -511,6 +636,7 @@ ModuleInfo _module_info = {
     ANY_VERSION,                        /* CONF version */
     CAM_SCREEN_VERSION,                 /* CAM SCREEN version */
     ANY_VERSION,                        /* CAM SENSOR version */
-    ANY_VERSION,                        /* CAM INFO version */
+    CAM_INFO_VERSION,                   /* CAM INFO version: camera_info is read (log_start). {5,0}
+                                         * is CHDK 1.7.0; 1.6.x has {3,0} and refuses the module. */
     0,
 };
