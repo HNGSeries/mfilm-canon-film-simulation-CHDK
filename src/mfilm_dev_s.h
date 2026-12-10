@@ -2,6 +2,7 @@
 #define MFILM_DEV_S_H
 
 #include "mfilm_config.h"
+#include "mfilm_cr2.h"
 #include "mfilm_mem.h"
 #include "mfilm_raw.h"
 
@@ -41,6 +42,11 @@ typedef struct {
     int32_t ev_q16;             /* Total exposure applied (scanner + film), stops in Q16 */
     int mean_rgb[3];            /* Mean of the written print, 8-bit R, G, B */
     int lut_loaded;             /* 1: film table from lut_path, 0: neutral print fallback */
+    /* 1: the CR2's model has no colour data in MF_CAMERAS, so the print uses an identity colour
+     * matrix and RGGB (colours may be wrong). Set as soon as the CR2 header is read, also when the
+     * develop then fails; 0 for a caller-provided raw_src. */
+    int unknown_camera;
+    char model[MF_CR2_MODEL_LEN];   /* IFD0 Model of the CR2 ("" for a caller-provided raw_src) */
 } mf_dev_result_t;
 
 /* Validate CR2 TIFF/CR magic header ("II*\0" or "MM\0*" + "CR" at offset 8). */

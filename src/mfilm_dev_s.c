@@ -671,6 +671,8 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
             res.err = perr;
             return res;
         }
+        for (size_t i = 0; i + 1 < sizeof(res.model) && info.model[i]; ++i) res.model[i] = info.model[i];
+        res.unknown_camera = info.known_camera ? 0 : 1;
         /* The source is bound after the reader is open; this one only carries the sizes */
         mf_cr2_bind_source(&cr2_src, NULL, &info);
         src = &cr2_src;

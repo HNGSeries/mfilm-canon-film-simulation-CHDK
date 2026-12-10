@@ -813,7 +813,21 @@ static void test_menu_size_auto_mode(void) {
     CHECK(row_is(14, " [SET] Develop S   [MENU] Back"));
     CHECK(row_bg_all(6, MF_COL_ACCENT));
     CHECK(g_fr.fg[7][6] == MF_COL_DISABLED && g_fr.fg[7][10] == MF_COL_DISABLED && g_fr.fg[7][35] == MF_COL_TEXT_DIM);
+    CHECK(row_is(9, ""));                                               /* known camera: no warning */
     CHECK(grid_ascii_ok());
+
+    /* A frame from a camera model without colour data: S6 warns on row 9, in the error colour */
+    mf_menu_set_unknown_camera(&st, 1);
+    render(&st);
+    CHECK(row_is(9, "  Unknown camera: colours may be wrong."));
+    CHECK(g_fr.fg[9][2] == MF_COL_ERROR);
+    CHECK(row_is(10, "  M and L are in development.") && row_is(14, " [SET] Develop S   [MENU] Back"));
+    CHECK(grid_ascii_ok());
+    /* Entering S6 again (another frame) clears the warning until the module checks that frame */
+    mf_menu_enter_size(&st, 1536u * 1024u, 512u * 1024u, 900u * 1024u, 64u * 1024u, 80);
+    CHECK(st.unknown_camera == 0);
+    render(&st);
+    CHECK(row_is(9, ""));
 
     /* Repeated UP/DOWN/WHEEL on S6 MUST keep the cursor on S */
     for (int i = 0; i < 6; ++i) {
@@ -1982,6 +1996,59 @@ static void test_cr2_stream_decoder_all_predictors(void) {
     remove(path);
 }
 
+/* A CR2 from a model without colour data still develops (identity matrix, RGGB), and the result
+ * names it so the module can write "W-CAMERA unknown camera" to MFILM.LOG; known models and
+ * caller-provided sources are not reported. */
+static void test_unknown_camera_reported(void) {
+    MKDIR("tests/out");
+    const char *path = "tests/out/synth_unk.CR2";
+    const char *out = "tests/out/MF_UNKCAM.JPG";
+    synth_cr2_t c;
+    memset(&c, 0, sizeof(c));
+    c.model = "Canon PowerShot SX60 HS";
+    c.raw_w = 1600; c.raw_h = 1000; c.bits = 12; c.clrs = 4; c.split = 1; c.psv = 1;
+    c.crop_l = 40; c.crop_t = 20; c.crop_r = 1519; c.crop_b = 979;
+    c.slices[2] = 1600;
+    c.wb[0] = 1853; c.wb[1] = 878; c.wb[2] = 878; c.wb[3] = 1506;
+    c.smooth = 1;
+    write_synth_cr2(path, &c);
+
+    mf_mem_tracker_t tr;
+    mf_mem_init(&tr, 534u * 1024u);
+    mf_dev_request_t req;
+    request_defaults(&req, path, out, NULL);
+    mf_dev_result_t r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_NONE && is_jpeg(out) && LEAK_FREE(tr));
+    CHECK(r.unknown_camera == 1 && strcmp(r.model, "Canon PowerShot SX60 HS") == 0);
+
+    /* Reported even when the develop then stops: no memory for any mode */
+    mf_mem_init(&tr, 534u * 1024u);
+    req.free_ram_bytes = 300u * 1024u;
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_MEM && r.unknown_camera == 1 && strcmp(r.model, "Canon PowerShot SX60 HS") == 0);
+
+    /* A known model is not reported */
+    c.model = "Canon PowerShot G7 X";
+    write_synth_cr2(path, &c);
+    mf_mem_init(&tr, 534u * 1024u);
+    request_defaults(&req, path, out, NULL);
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_NONE && r.unknown_camera == 0 && strcmp(r.model, "Canon PowerShot G7 X") == 0);
+    CHECK(LEAK_FREE(tr));
+
+    /* A caller-provided RAW source has no model */
+    synth_raw_t s12 = { 1440, 960, 511, 4095, -1, SCENE_GRADIENT, MF_CFA_RGGB };
+    mf_raw_source_t src = synth_source(&s12, 12, MF_CFA_RGGB);
+    write_fake_cr2(path);
+    mf_mem_init(&tr, 534u * 1024u);
+    request_defaults(&req, path, out, &src);
+    r = mf_dev_s_run(&req, &tr);
+    if (r.err != MF_ERR_NONE) fprintf(stderr, "  raw source develop: %s\n", mf_err_code(r.err));
+    CHECK(r.err == MF_ERR_NONE && r.unknown_camera == 0 && r.model[0] == '\0' && LEAK_FREE(tr));
+    remove(path);
+    remove(out);
+}
+
 static void test_cr2_develop_end_to_end_and_sliced(void) {
     MKDIR("tests/out");
     const char *path = "tests/out/synth_g7x.CR2";
@@ -2549,6 +2616,7 @@ int main(void) {
     RUN_TEST(test_mode_c_low_ram_fallback_540x360);
     RUN_TEST(test_cr2_stream_decoder_all_predictors);
     RUN_TEST(test_cr2_develop_end_to_end_and_sliced);
+    RUN_TEST(test_unknown_camera_reported);
     RUN_TEST(test_cr2_damaged_scan_and_size_limits);
     RUN_TEST(test_jpeg_encoder_output_and_vignette);
     RUN_TEST(test_roll_log_writer_and_o_excl_protection);

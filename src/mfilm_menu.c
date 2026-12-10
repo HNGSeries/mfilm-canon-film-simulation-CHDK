@@ -93,6 +93,13 @@ void mf_menu_enter_size(mf_menu_state_t *st, size_t free_ram_bytes, size_t max_b
     mf_menu_set_dev_mode(st, st->dev_mode);
     st->free_card_kb = free_card_kb;
     st->battery_pct = battery_pct;
+    st->unknown_camera = 0;
+    st->dirty = 1;
+}
+
+void mf_menu_set_unknown_camera(mf_menu_state_t *st, int unknown) {
+    if (!st) return;
+    st->unknown_camera = unknown ? 1 : 0;
     st->dirty = 1;
 }
 
@@ -775,6 +782,7 @@ void mf_menu_render_frame(const mf_menu_state_t *st, mf_frame_t *fr) {
             put(fr, 8, 6, "L", MF_COL_DISABLED);
             put(fr, 8, 10, "--", MF_COL_DISABLED);
             put(fr, 8, 35, mf_size_status_tag(MF_SIZE_L), MF_COL_TEXT_DIM);
+            if (st->unknown_camera) put(fr, 9, 2, "Unknown camera: colours may be wrong.", MF_COL_ERROR);
             put(fr, 10, 2, "M and L are in development.", MF_COL_TEXT);
             put(fr, 11, 2, "This test version develops S only.", MF_COL_TEXT);
             if (st->dev_busy) {

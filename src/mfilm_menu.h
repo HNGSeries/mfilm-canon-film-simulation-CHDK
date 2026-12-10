@@ -121,6 +121,7 @@ typedef struct {
     int s_height;               /* 480 (Mode B) or 360 (Mode C fallback) */
     uint32_t free_card_kb;
     int battery_pct;            /* negative: unknown, not checked */
+    int unknown_camera;         /* 1: the frame's CR2 is from a model without colour data (S6 warns) */
 
     /* Developing */
     int dev_busy;               /* 1: a develop runs (from SET on S6 until mf_menu_finish_dev) */
@@ -154,6 +155,10 @@ void mf_menu_set_dev_mode(mf_menu_state_t *st, mf_dev_mode_t mode);
  * including the Canon system heap free bytes, and keep card / battery values for the SET checks. */
 void mf_menu_enter_size(mf_menu_state_t *st, size_t free_ram_bytes, size_t max_block_bytes,
                         size_t sys_free_bytes, uint32_t free_card_kb, int battery_pct);
+
+/* S6: the selected frame's CR2 comes from a camera model without colour data (unknown 1), so the
+ * print uses an identity colour matrix and RGGB; S6 shows a warning line. mf_menu_enter_size clears it. */
+void mf_menu_set_unknown_camera(mf_menu_state_t *st, int unknown);
 
 /* Roll in the camera, e.g. restored from the card at start. roll_open 0 clears it. */
 void mf_menu_set_roll(mf_menu_state_t *st, int roll_open, int roll_number, int film, int exposures, int shot);

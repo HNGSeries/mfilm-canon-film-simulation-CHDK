@@ -106,6 +106,8 @@ Camera object code size in the real DIGIC 6 module build (`arm-none-eabi-size`, 
 ### 4.1 CHDK system heap floor
 CHDK `malloc` allocates in the order `ARAM → EXMEM → system`. The **400 KB** safety floor must therefore be enforced on the **`system` heap only** (`sys_free >= 400 KB`). Working buffers may come from `ARAM`, `EXMEM` and `system` combined.
 
+A rule of the form `sys_free >= 400 KB + (budget - free ARAM/EXMEM)` adds nothing to the thresholds in 4.3: with combined free = `sys_free` + ARAM/EXMEM free, it is the same as `combined free >= 400 KB + budget` (934 KB Mode B, 700 KB Mode C), which the `1,024 KB` / `768 KB` thresholds already require. What the thresholds cannot see is fragmentation: when no single ARAM/EXMEM block fits a buffer, that one allocation comes from the system heap even though the total looks fine. This can only be measured on a camera, so the module logs it instead: `MFILM.LOG` gets a `MEM sys-free-kb <start> <lowest>` line after every develop (Canon system heap free at the start and the lowest value the GUI task saw while it ran). A lowest value near or under 400 KB on a camera is the sign to tighten the rule.
+
 ### 4.2 Mode B RAM budget (`720 × 480`, `BAND_H = 16`, real sensor width `5472 px`)
 
 All numbers below are tracked allocations measured on the PC while developing the real CC0 `.CR2` samples (G7 X 12-bit, G5 X 14-bit and G7 X Mark II 14-bit give the same figures; the other seven PowerShots have narrower sensors and peak 4.5 to 7.5 KB lower, see section 8). Every buffer is allocated once per develop and freed on every path.

@@ -56,6 +56,9 @@ static volatile int w_busy, w_task_live, w_done, w_cancel, w_step, w_pct, w_savi
 static mf_dev_request_t w_req;
 static mf_dev_result_t w_res;
 static char w_cr2[64], w_out[64], w_lut[40];
+/* Canon system heap free bytes when the develop starts and the lowest seen while it runs (sampled
+ * by the GUI task), for the MEM line in MFILM.LOG */
+static size_t w_sys_start, w_sys_min;
 
 /* -------------------------------------------------------------------------
  * Small helpers
@@ -140,6 +143,16 @@ static void log_line(const char *what, const char *file, int a, int b) {
 }
 
 #define OR_DASH(s) ((s) ? (s) : "-")
+
+/* "2026-12-10 09:00:00 W-CAMERA unknown camera "Canon PowerShot SX60 HS" A/DCIM/100CANON/IMG_0001.CR2":
+ * no colour data for this model, the print used an identity colour matrix and RGGB */
+static void log_camera(const char *model, const char *file) {
+    char ts[24], line[200];
+    now_text(ts, sizeof(ts));
+    int n = mf_snprintf(line, sizeof(line), "%s W-CAMERA unknown camera \"%s\" %s\n", ts,
+                        (model && model[0]) ? model : "?", OR_DASH(file));
+    log_write(line, n, (int)sizeof(line));
+}
 
 /* First line of each session, so a tester's log says what ran where:
  * "2026-12-10 09:00:00 START M-Film 0.1.0-alpha.1 d6 0df514b g7x 100d CHDK 1.7.0-6358" */
@@ -393,6 +406,14 @@ static void enter_size(void) {
     unsigned long batt = get_batt_perc();
     mf_menu_enter_size(&g_st, (size_t)all.free_size, (size_t)all.free_block_max_size, (size_t)sys.free_size,
                        GetFreeCardSpaceKb(), batt <= 100 ? (int)batt : -1);
+    /* Warn on S6 when the frame comes from a model without colour data (header reads only, no heap) */
+    if (g_st.frame_count > 0) {
+        mf_cr2_info_t info;
+        char path[64];
+        if (find_cr2(g_st.frames[g_st.selected_frame].file, path, sizeof(path)) &&
+            mf_cr2_probe(path, &info) == MF_ERR_NONE && !info.known_camera)
+            mf_menu_set_unknown_camera(&g_st, 1);
+    }
 }
 
 static void cb_progress(void *ctx, int step, int percent) { (void)ctx; w_step = step; w_pct = percent; }
@@ -446,6 +467,7 @@ static void start_develop(void) {
     w_req.free_ram_bytes = (size_t)all.free_size;
     w_req.max_block_bytes = (size_t)all.free_block_max_size;
     w_req.sys_free_bytes = (size_t)sys.free_size;
+    w_sys_start = w_sys_min = (size_t)sys.free_size;
     w_req.free_card_kb = GetFreeCardSpaceKb();
     w_req.battery_pct = g_st.battery_pct;
     w_req.lut_path = path_exists(w_lut) ? w_lut : NULL;   /* no table on the card: neutral print */
@@ -471,9 +493,16 @@ static void start_develop(void) {
 /* Called from the GUI task: hand the develop task's progress and result to the menu. */
 static void poll_develop(void) {
     if (!w_busy) return;
+    cam_meminfo sys;
+    memset(&sys, 0, sizeof(sys));
+    GetMemInfo(&sys);
+    if ((size_t)sys.free_size < w_sys_min) w_sys_min = (size_t)sys.free_size;
     mf_menu_dev_progress(&g_st, w_step, w_pct, w_saving);   /* Step 4 shows S7b, keys locked */
     if (!w_done) return;
     w_busy = 0;
+    if (w_res.unknown_camera) log_camera(w_res.model, w_cr2);
+    /* "MEM sys-free-kb <at start> <lowest seen during the develop>" */
+    log_line("MEM", "sys-free-kb", (int)(w_sys_start / 1024u), (int)(w_sys_min / 1024u));
     if (w_res.err != MF_ERR_NONE) log_line(mf_err_code(w_res.err), w_cr2, (int)w_res.peak_ram_bytes, w_res.mode_used);
     else if (!w_res.canceled) log_line("OK", w_out, (int)w_res.peak_ram_bytes, w_res.mode_used);
     mf_menu_finish_dev(&g_st, w_res.err, w_res.canceled, w_out);
