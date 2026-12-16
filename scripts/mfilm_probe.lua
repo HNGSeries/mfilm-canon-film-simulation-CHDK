@@ -15,6 +15,9 @@
 --      System heap safety floor      : system_free >= 400 KB (Canon heap must never drop below floor)
 --      Mode B (streaming 720x480)    : total_free >= 1144 KB (534 working + 120 module + 400 floor + 90 margin), maxblk >= 140 KB
 --      Mode C (fallback 540x360)     : total_free >=  888 KB (300 working + 120 module + 400 floor + 68 margin), maxblk >= 110 KB
+--      Borrowed EXMEM (heap too low) : system_free >=  248 KB (120 module + 128 floor); the module then borrows one
+--                                      542 KB block of Canon's EXMEM (EXMEM_FIRMUP / EXMEM_FAMODE) for each develop.
+--                                      Lua cannot see whether that type is free: the verdict says TRY, MFILM.LOG tells.
 -- 4. Optionally tests writing ROLL_001.TXT in the active DCIM folder from get_image_dir()
 --    (falls back to A/DCIM/100CANON if unavailable; Darkrooms-compatible format).
 --    NEVER overwrites an existing ROLL_001.TXT; skips safely if already present.
@@ -33,6 +36,7 @@ local MODE_B_MIN_KB  = 1144
 local MODE_B_BLK_KB  = 140
 local MODE_C_MIN_KB  = 888
 local MODE_C_BLK_KB  = 110
+local BORROW_SYS_KB  = 248
 
 -- Integer KB conversion without math.floor (works on both CHDK int Lua and desktop float Lua)
 local function to_kb(bytes)
@@ -125,14 +129,14 @@ local function assess_ram(sys_m, exm_m, comb_m)
 
     local free_kb = to_kb(best_free) or 0
     local blk_kb = to_kb(best_blk) or 0
-    if sys_free_kb < SYS_FLOOR_KB then
-        return "E-MEM_SYS_HEAP_BELOW_400KB_FLOOR", free_kb, blk_kb, sys_free_kb
-    elseif free_kb >= MODE_B_MIN_KB and blk_kb >= MODE_B_BLK_KB then
+    if sys_free_kb >= SYS_FLOOR_KB and free_kb >= MODE_B_MIN_KB and blk_kb >= MODE_B_BLK_KB then
         return "MODE_B_STREAMING_720x480", free_kb, blk_kb, sys_free_kb
-    elseif free_kb >= MODE_C_MIN_KB and blk_kb >= MODE_C_BLK_KB then
+    elseif sys_free_kb >= SYS_FLOOR_KB and free_kb >= MODE_C_MIN_KB and blk_kb >= MODE_C_BLK_KB then
         return "MODE_C_FALLBACK_540x360", free_kb, blk_kb, sys_free_kb
+    elseif sys_free_kb >= BORROW_SYS_KB then
+        return "TRY_BORROWED_EXMEM_720x480", free_kb, blk_kb, sys_free_kb
     else
-        return "E-MEM_INSUFFICIENT_FOR_ONCAM_S", free_kb, blk_kb, sys_free_kb
+        return "E-MEM_SYS_HEAP_BELOW_248KB_FLOOR", free_kb, blk_kb, sys_free_kb
     end
 end
 

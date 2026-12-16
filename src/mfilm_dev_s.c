@@ -63,6 +63,13 @@ mf_dev_mode_t mf_dev_pick_mode(size_t free_ram_bytes, size_t max_block_bytes, si
     return MF_DEV_MODE_NONE;
 }
 
+mf_dev_mode_t mf_dev_pick_mode_borrowed(size_t arena_bytes, size_t sys_free_bytes) {
+    if (sys_free_bytes < MF_RAM_SYS_FLOOR_BORROW) return MF_DEV_MODE_NONE;
+    if (arena_bytes >= MF_RAM_MODE_B_WORK) return MF_DEV_MODE_B_STREAMING_S;
+    if (arena_bytes >= MF_RAM_MODE_C_WORK) return MF_DEV_MODE_C_FALLBACK_S_LITE;
+    return MF_DEV_MODE_NONE;
+}
+
 mf_err_t mf_validate_cr2_header(const char *cr2_path) {
     if (!cr2_path || !cr2_path[0]) return MF_ERR_NOCR2;
     FILE *f = fopen(cr2_path, "rb");
@@ -684,7 +691,9 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
     }
 
     size_t sys_free = (req->sys_free_bytes > 0) ? req->sys_free_bytes : req->free_ram_bytes;
-    mf_dev_mode_t mode = mf_dev_pick_mode(req->free_ram_bytes, req->max_block_bytes, sys_free);
+    mf_dev_mode_t mode = (tracker && tracker->arena)
+        ? mf_dev_pick_mode_borrowed(tracker->arena_size, sys_free)
+        : mf_dev_pick_mode(req->free_ram_bytes, req->max_block_bytes, sys_free);
     if (mode == MF_DEV_MODE_NONE) {
         res.err = MF_ERR_MEM;
         return res;

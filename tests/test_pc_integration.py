@@ -184,6 +184,9 @@ class ProbeScriptAndDarkroomsRollCompat(unittest.TestCase):
         self.assertIn("SYS_FLOOR_KB   = 400", code)
         self.assertIn("MODE_B_MIN_KB  = 1144", code)
         self.assertIn("MODE_C_MIN_KB  = 888", code)
+        # Heap too low for B / C: the module borrows Canon EXMEM (MF_RAM_SYS_FLOOR_BORROW 128 KB + 120 KB module)
+        self.assertIn("BORROW_SYS_KB  = 248", code)
+        self.assertIn("TRY_BORROWED_EXMEM_720x480", code)
         self.assertNotIn("MODE_A_", code)
 
         for api in ("get_buildinfo", "get_meminfo", "get_image_dir", "get_free_disk_space", "get_vbatt"):
@@ -234,6 +237,17 @@ dofile({str(ROOT / "scripts" / "mfilm_probe.lua")!r})
             r2 = subprocess.run([lua_bin, "-e", harness], capture_output=True, text=True)
             self.assertEqual(r2.returncode, 0, r2.stderr)
             self.assertIn("roll_test   = SKIP", r2.stdout)
+            # S95 (issue #2): 378 KB system heap, no ARAM / EXMEM pool -> the module borrows EXMEM
+            s95 = harness.replace("free_size=1600*1024, free_block_max_size=512*1024",
+                                  "free_size=387856, free_block_max_size=342904")
+            s95 = s95.replace('if p == "aram" then', 'if p == "never" then').replace("t = 1;", "t = 0;")
+            r3 = subprocess.run([lua_bin, "-e", s95], capture_output=True, text=True)
+            self.assertEqual(r3.returncode, 0, r3.stderr)
+            self.assertIn("s_verdict   = TRY_BORROWED_EXMEM_720x480", r3.stdout)
+            tiny = s95.replace("free_size=387856", "free_size=200000")
+            r4 = subprocess.run([lua_bin, "-e", tiny], capture_output=True, text=True)
+            self.assertEqual(r4.returncode, 0, r4.stderr)
+            self.assertIn("s_verdict   = E-MEM_SYS_HEAP_BELOW_248KB_FLOOR", r4.stdout)
 
     def test_c_and_lua_roll_logs_parse_cleanly_in_darkrooms(self):
         darkrooms_app = find_darkrooms_app()
