@@ -10,6 +10,10 @@
  * sys_free_bytes is Canon's system heap free size (must stay >= MF_RAM_SYS_FLOOR 400 KB). */
 mf_dev_mode_t mf_dev_pick_mode(size_t free_ram_bytes, size_t max_block_bytes, size_t sys_free_bytes);
 
+/* Mode for a develop whose working buffers all come from one borrowed block of arena_bytes
+ * (mf_mem_use_arena): Mode B or C by its size; the system heap must keep MF_RAM_SYS_FLOOR_BORROW. */
+mf_dev_mode_t mf_dev_pick_mode_borrowed(size_t arena_bytes, size_t sys_free_bytes);
+
 typedef struct {
     const char *cr2_path;       /* Source .CR2 file (read-only; never modified) */
     const char *out_jpg_path;   /* Final output JPEG path (8.3 sibling .TMP / .OLD atomic replace) */
@@ -81,6 +85,8 @@ void mf_dev_set_band_hook(mf_dev_band_fn fn, void *ctx);
  * Guarantees 100% of tracked memory is freed before returning on every path.
  * A tracker with budget_bytes == 0 gets the working budget of the mode picked
  * (MF_RAM_MODE_B_WORK / MF_RAM_MODE_C_WORK); a CR2 that would need more ends with E-MEM.
+ * A tracker with an arena (mf_mem_use_arena) picks the mode with mf_dev_pick_mode_borrowed from
+ * the arena size and req->sys_free_bytes, instead of the measured free RAM.
  * A scan that ends early (a marker inside the picture data) or clamps more than 0.1% of the
  * decoded samples ends with E-RAW and no JPEG. */
 mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *tracker);

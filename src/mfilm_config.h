@@ -85,6 +85,13 @@ typedef enum {
 #define MF_RAM_MODE_B_MAXBLK    (140u * 1024u)      /* Largest single buffer in Mode B (~135 KB) */
 #define MF_RAM_MODE_C_MAXBLK    (110u * 1024u)      /* Largest single buffer in Mode C (~106 KB LUT) */
 
+/* Borrowed EXMEM (docs/architecture-s-prototype.md 4.4): when the Canon system heap is too small
+ * for Mode B / C (S95: 378 KB free before the module is loaded), the module borrows one block
+ * from Canon's EXMEM pool for the length of a develop and takes every working buffer from it.
+ * The system heap then only carries file I/O, so it needs a much lower floor than 400 KB. */
+#define MF_RAM_BORROW_BYTES     (MF_RAM_MODE_B_WORK + 8u * 1024u)  /* Mode B budget + alignment */
+#define MF_RAM_SYS_FLOOR_BORROW (128u * 1024u)
+
 /* Pre-flight storage & battery safety thresholds */
 #define MF_CARD_MIN_FREE_KB     2048u               /* >= 2 MB free on SD before developing S */
 #define MF_BATT_MIN_PCT         10                  /* < 10% refuses develop with E-BATT */

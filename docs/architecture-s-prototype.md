@@ -138,6 +138,19 @@ The pixel counters (`band_cnts`, 67.5 KB) and the float halation grid (84.4 KB) 
 
 The `+120 KB` reserved for the module in the probe is kept. The built `MFILM.FLT` measures **57,180 B** (DIGIC 6), **57,468 B** (DIGIC 7) and **71,804 B** (DIGIC 4/5, ARM code) resident once loaded with the release toolchain (GCC 10.3; `malloc(reloc_start + bss)` in CHDK `module_load.c`; the DIGIC 6 build is header 36 B + code 24,388 B + read-only data and data 23,568 B + bss 9,188 B), so at least 49 KB of the reservation is left for the develop task stack (8 KB), CHDK's temporary relocation buffer and anything the camera measurement shows. Lowering the reservation should wait for real free-memory numbers from the camera (`CAM-02`).
 
+### 4.4 Borrowed EXMEM when the system heap is too small (issue #2, S95)
+
+The first camera report (S95 1.00H, CHDK 1.7.0-6358) measured **378 KB** free in the Canon system heap with no ARAM and no CHDK EXMEM pool (the official S95 build has neither), so every develop ended with `E-MEM` before it started: the heap alone is under the 400 KB floor, and once the 73 KB DIGIC 4 module is loaded about 305 KB is left, too little to take even Mode C's 252 KB out of it.
+
+When `mf_dev_pick_mode` gives `NONE`, the module (`chdk/mfilm_mod.c`) now borrows **one block of `MF_RAM_BORROW_BYTES` (542 KB = Mode B budget + 8 KB)** from Canon's EXMEM pool for the length of one develop, the same way CHDK's own `file_shelter` module keeps files across a reboot:
+
+- **Which memory:** `exmem_alloc_uncached` with the first free type of `EXMEM_FIRMUP` (used only by a firmware update) and `EXMEM_FAMODE`, found by name with `get_exmem_type_name` / `get_exmem_type_status` and taken only when its status length is 0 (nobody holds it). All four functions and `dcache_clean_all` are in the CHDK 1.7.0 module export list. A type that is held, or a block shorter than asked for, is given back and the develop ends with `E-MEM` as before.
+- **Cache:** the block comes as an uncached address; the develop works on its cached view (`ADR_TO_CACHED`, `camera_info.cam_uncached_bit`) for speed. The data cache is cleaned right after the block is taken and again before it goes back (`exmem_free_uncached`), as `include/exmem.h` asks.
+- **Allocator:** `mf_mem_use_arena` makes the tracker cut every buffer from the block (8-byte aligned) instead of calling `malloc`; the develop frees in reverse order, so the block is empty again at the end (`test_borrowed_exmem_arena` checks this, and that the print is byte-identical to a heap develop).
+- **Mode and floor:** `mf_dev_pick_mode_borrowed` picks Mode B for a block of at least 534 KB (Mode C from 300 KB). The system heap then only carries file I/O, so it needs `MF_RAM_SYS_FLOOR_BORROW` = **128 KB** instead of 400 KB. The probe script's verdict for this case is `TRY_BORROWED_EXMEM_720x480` (system heap `>= 248 KB` = 128 KB + 120 KB module reservation); Lua cannot see the EXMEM types, so `MFILM.LOG` is the proof: a `MEM EXMEM_FIRMUP <KB> 0` line when the block is taken.
+- **When it is given back:** as soon as the GUI task takes the develop's result (`poll_develop`), when `CreateTask` fails, and in the module's unloader as a last guard. The block is never held between develops.
+- **Not yet checked on a camera:** that `EXMEM_FIRMUP` is free and large enough in Playback on the S95, and how much faster the cached view is than the uncached one.
+
 *(Note: single-pass Mode A for `720×480`, ~2.3 MB, has been removed from v0. If it is developed in a later build for the G5 X, it must require `max_block >= 2,048 KB` and `free_total >= 2,867 KB`.)*
 
 ---

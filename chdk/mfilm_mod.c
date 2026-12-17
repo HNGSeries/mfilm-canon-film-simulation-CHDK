@@ -25,6 +25,9 @@
 #include "string.h"
 #include "time.h"
 #include "dirent.h"
+#include "exmem.h"
+#include "cache.h"
+#include "cachebit.h"
 #include "file_counter.h"
 #include "module_def.h"
 #include "simple_module.h"
@@ -59,6 +62,67 @@ static char w_cr2[64], w_out[64], w_lut[40];
 /* Canon system heap free bytes when the develop starts and the lowest seen while it runs (sampled
  * by the GUI task), for the MEM line in MFILM.LOG */
 static size_t w_sys_start, w_sys_min;
+
+/* ---- Borrowed EXMEM ----
+ * A camera whose Canon system heap is too small for Mode B / C (the S95 has 378 KB free before
+ * the module is loaded, under the 400 KB floor alone) borrows one block of MF_RAM_BORROW_BYTES
+ * from Canon's EXMEM pool for the length of a develop, the way CHDK's own file_shelter module
+ * does: an EXMEM type only used for a firmware update or by one shooting mode, taken only when
+ * nobody holds it. The block comes uncached; the develop uses its cached view (much faster) and
+ * the data cache is cleaned before the block goes back to Canon (CHDK include/exmem.h). */
+static void log_line(const char *what, const char *file, int a, int b);
+
+static const char *const BORROW_TYPES[] = { "EXMEM_FIRMUP", "EXMEM_FAMODE", 0 };
+static int w_borrow_type = -1;          /* EXMEM type held by the develop, -1: none */
+static void *w_borrow_base;             /* uncached address exmem_alloc_uncached returned */
+static unsigned w_borrow_len;
+
+/* A borrowable EXMEM type nobody holds now, or -1 */
+static int borrow_free_type(void) {
+    for (int i = 0; BORROW_TYPES[i]; ++i) {
+        size_t n = strlen(BORROW_TYPES[i]);
+        for (unsigned t = 0; t < exmem_type_count; ++t) {
+            const char *name = get_exmem_type_name(t);
+            if (!name || strncmp(name, BORROW_TYPES[i], n) != 0) continue;
+            exmem_alloc_info ai;
+            memset(&ai, 0, sizeof(ai));
+            get_exmem_type_status(t, &ai);
+            if (ai.len == 0) return (int)t;
+            break;
+        }
+    }
+    return -1;
+}
+
+static void borrow_give_back(void) {
+    if (w_borrow_type < 0) return;
+    dcache_clean_all();                 /* the develop wrote through the cached view */
+    exmem_free_uncached((unsigned)w_borrow_type);
+    w_borrow_type = -1;
+    w_borrow_base = 0;
+    w_borrow_len = 0;
+}
+
+/* Borrow MF_RAM_BORROW_BYTES. Returns the cached view, or NULL (nothing is held then). */
+static void *borrow_take(void) {
+    int t = borrow_free_type();
+    if (t < 0) return NULL;
+    exmem_alloc_info ai;
+    memset(&ai, 0, sizeof(ai));
+    void *p = exmem_alloc_uncached((unsigned)t, MF_RAM_BORROW_BYTES, &ai);
+    get_exmem_type_status((unsigned)t, &ai);
+    if (!p && ai.len == 0) return NULL;
+    w_borrow_type = t;
+    w_borrow_base = p ? p : ai.addr;
+    w_borrow_len = ai.len;
+    if (!w_borrow_base || w_borrow_len < MF_RAM_BORROW_BYTES) {
+        log_line("E-MEM", get_exmem_type_name((unsigned)t), (int)(w_borrow_len / 1024u), 0);
+        borrow_give_back();
+        return NULL;
+    }
+    dcache_clean_all();                 /* no dirty line of an older user is written over it later */
+    return ADR_TO_CACHED(w_borrow_base);
+}
 
 /* -------------------------------------------------------------------------
  * Small helpers
@@ -406,6 +470,9 @@ static void enter_size(void) {
     unsigned long batt = get_batt_perc();
     mf_menu_enter_size(&g_st, (size_t)all.free_size, (size_t)all.free_block_max_size, (size_t)sys.free_size,
                        GetFreeCardSpaceKb(), batt <= 100 ? (int)batt : -1);
+    /* Too little heap: the develop will borrow EXMEM if a type is free (start_develop takes it) */
+    if (g_st.dev_mode == MF_DEV_MODE_NONE && borrow_free_type() >= 0)
+        mf_menu_set_dev_mode(&g_st, mf_dev_pick_mode_borrowed(MF_RAM_BORROW_BYTES, (size_t)sys.free_size));
     /* Warn on S6 when the frame comes from a model without colour data (header reads only, no heap) */
     if (g_st.frame_count > 0) {
         mf_cr2_info_t info;
@@ -420,9 +487,12 @@ static void cb_progress(void *ctx, int step, int percent) { (void)ctx; w_step = 
 static void cb_saving(void *ctx, int percent) { (void)ctx; w_saving = 1; w_pct = percent; }
 static int cb_cancel(void *ctx) { (void)ctx; return w_cancel; }
 
+static void *w_arena;                   /* cached view of the borrowed EXMEM, NULL: malloc */
+
 static void dev_task(void) {
     mf_mem_tracker_t tr;
     mf_mem_init(&tr, 0);                /* 0: mf_dev_s_run sets the budget of the mode it picks */
+    if (w_arena) mf_mem_use_arena(&tr, w_arena, MF_RAM_BORROW_BYTES);
     w_res = mf_dev_s_run(&w_req, &tr);
     w_done = 1;
     w_task_live = 0;                    /* last step: nothing of this task runs after this but ExitTask */
@@ -468,6 +538,12 @@ static void start_develop(void) {
     w_req.max_block_bytes = (size_t)all.free_block_max_size;
     w_req.sys_free_bytes = (size_t)sys.free_size;
     w_sys_start = w_sys_min = (size_t)sys.free_size;
+    /* The heap alone is too small: borrow EXMEM for this develop (given back in poll_develop) */
+    w_arena = NULL;
+    if (mf_dev_pick_mode(w_req.free_ram_bytes, w_req.max_block_bytes, w_req.sys_free_bytes) == MF_DEV_MODE_NONE) {
+        w_arena = borrow_take();
+        if (w_arena) log_line("MEM", get_exmem_type_name((unsigned)w_borrow_type), (int)(w_borrow_len / 1024u), 0);
+    }
     w_req.free_card_kb = GetFreeCardSpaceKb();
     w_req.battery_pct = g_st.battery_pct;
     w_req.lut_path = path_exists(w_lut) ? w_lut : NULL;   /* no table on the card: neutral print */
@@ -485,6 +561,7 @@ static void start_develop(void) {
     if (CreateTask("MFilmDev", DEV_TASK_PRIO, DEV_TASK_STACK, (void *)dev_task) < 0) {
         w_task_live = 0;
         w_busy = 0;
+        borrow_give_back();
         log_line("E-DEV", "CreateTask", 0, 0);
         mf_menu_finish_dev(&g_st, MF_ERR_DEV, 0, NULL);
     }
@@ -500,6 +577,7 @@ static void poll_develop(void) {
     mf_menu_dev_progress(&g_st, w_step, w_pct, w_saving);   /* Step 4 shows S7b, keys locked */
     if (!w_done) return;
     w_busy = 0;
+    borrow_give_back();                 /* the task touches no buffer after w_done */
     if (w_res.unknown_camera) log_camera(w_res.model, w_cr2);
     /* "MEM sys-free-kb <at start> <lowest seen during the develop>" */
     log_line("MEM", "sys-free-kb", (int)(w_sys_start / 1024u), (int)(w_sys_min / 1024u));
@@ -639,6 +717,11 @@ int _run(void) {
     return 0;
 }
 
+int _module_unload(void) {
+    if (!w_task_live) borrow_give_back();   /* never left held: the unload waits for the task */
+    return 0;
+}
+
 int _module_can_unload(void) {
     /* Never unload under a running develop task, nor before its result was taken */
     return g_running == 0 && w_busy == 0 && w_task_live == 0;
@@ -650,7 +733,7 @@ int _module_exit_alt(void) {
 }
 
 libsimple_sym _librun = {
-    { 0, 0, _module_can_unload, _module_exit_alt, _run }
+    { 0, _module_unload, _module_can_unload, _module_exit_alt, _run }
 };
 
 ModuleInfo _module_info = {

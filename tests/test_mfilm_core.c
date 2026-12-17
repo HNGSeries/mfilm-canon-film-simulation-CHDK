@@ -1829,6 +1829,99 @@ static void test_mode_c_low_ram_fallback_540x360(void) {
     remove(cr2);
 }
 
+/* Borrowed EXMEM (S95: 378 KB system heap, under the 400 KB floor): the develop takes every
+ * buffer from one block and writes the same print as with malloc. */
+static int file_equal(const char *a, const char *b) {
+    FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
+    int same = (fa && fb);
+    while (same) {
+        int ca = fgetc(fa), cb = fgetc(fb);
+        if (ca != cb) same = 0;
+        if (ca == EOF || cb == EOF) break;
+    }
+    if (fa) fclose(fa);
+    if (fb) fclose(fb);
+    return same;
+}
+
+static void test_borrowed_exmem_arena(void) {
+    /* Mode choice: the arena size picks B or C; the 400 KB floor gives way to 128 KB */
+    CHECK(mf_dev_pick_mode(378u * 1024u, 334u * 1024u, 378u * 1024u) == MF_DEV_MODE_NONE);   /* S95 probe */
+    CHECK(mf_dev_pick_mode_borrowed(MF_RAM_BORROW_BYTES, 300u * 1024u) == MF_DEV_MODE_B_STREAMING_S);
+    CHECK(mf_dev_pick_mode_borrowed(MF_RAM_MODE_B_WORK, 128u * 1024u) == MF_DEV_MODE_B_STREAMING_S);
+    CHECK(mf_dev_pick_mode_borrowed(MF_RAM_MODE_B_WORK - 1u, 300u * 1024u) == MF_DEV_MODE_C_FALLBACK_S_LITE);
+    CHECK(mf_dev_pick_mode_borrowed(MF_RAM_MODE_C_WORK, 300u * 1024u) == MF_DEV_MODE_C_FALLBACK_S_LITE);
+    CHECK(mf_dev_pick_mode_borrowed(MF_RAM_MODE_C_WORK - 1u, 300u * 1024u) == MF_DEV_MODE_NONE);
+    CHECK(mf_dev_pick_mode_borrowed(MF_RAM_BORROW_BYTES, 128u * 1024u - 1u) == MF_DEV_MODE_NONE);
+
+    /* Allocator: 8-byte aligned cuts, zeroed, newest given back first, full arena refused */
+    static unsigned char block[4096 + 8];
+    mf_mem_tracker_t tr;
+    mf_mem_init(&tr, 0);
+    mf_mem_use_arena(&tr, block + 3, 4096);
+    CHECK(tr.arena == block + 8 && tr.arena_size == 4088u);
+    memset(block, 0xAB, sizeof(block));
+    unsigned char *a = (unsigned char *)mf_mem_alloc(&tr, 5);
+    unsigned char *b = (unsigned char *)mf_mem_alloc(&tr, 100);
+    CHECK(a == tr.arena && b == tr.arena + 8 && tr.arena_used == 8u + 104u);
+    CHECK(a[0] == 0 && a[4] == 0 && b[99] == 0);
+    CHECK(mf_mem_alloc(&tr, 4000) == NULL && tr.arena_used == 112u);
+    mf_mem_free(&tr, a, 5);                 /* not the newest: stays cut out */
+    CHECK(tr.arena_used == 112u);
+    mf_mem_free(&tr, b, 100);
+    CHECK(tr.arena_used == 8u);
+    CHECK(LEAK_FREE(tr));
+    mf_mem_use_arena(&tr, NULL, 4096);
+    CHECK(tr.arena == NULL);
+
+    /* Develop: same JPEG from the arena as from malloc, arena empty again at the end */
+    MKDIR("tests/out");
+    const char *cr2 = "tests/out/borrow.CR2";
+    write_fake_cr2(cr2);
+    synth_raw_t s12 = { 1440, 960, 511, 4095, -1, SCENE_GRADIENT, MF_CFA_RGGB };
+    mf_raw_source_t src = synth_source(&s12, 12, MF_CFA_RGGB);
+
+    mf_dev_request_t req;
+    request_defaults(&req, cr2, "tests/out/MF_HEAP_S.JPG", &src);
+    mf_mem_tracker_t heap;
+    mf_mem_init(&heap, 0);
+    mf_dev_result_t r0 = mf_dev_s_run(&req, &heap);
+    CHECK(r0.err == MF_ERR_NONE && r0.mode_used == MF_DEV_MODE_B_STREAMING_S);
+
+    unsigned char *arena = (unsigned char *)malloc(MF_RAM_BORROW_BYTES);
+    CHECK(arena != NULL);
+    request_defaults(&req, cr2, "tests/out/MF_EXMEM_S.JPG", &src);
+    req.free_ram_bytes = 305u * 1024u;      /* S95 with the module loaded */
+    req.max_block_bytes = 260u * 1024u;
+    req.sys_free_bytes = 305u * 1024u;
+    mf_mem_init(&tr, 0);
+    mf_mem_use_arena(&tr, arena, MF_RAM_BORROW_BYTES);
+    mf_dev_result_t r1 = mf_dev_s_run(&req, &tr);
+    CHECK(r1.err == MF_ERR_NONE && r1.mode_used == MF_DEV_MODE_B_STREAMING_S);
+    CHECK(r1.out_width == MF_S_WIDTH && r1.out_height == MF_S_HEIGHT);
+    CHECK(LEAK_FREE(tr) && tr.arena_used == 0);
+    CHECK(tr.peak_bytes == heap.peak_bytes);
+    CHECK(file_equal("tests/out/MF_HEAP_S.JPG", "tests/out/MF_EXMEM_S.JPG"));
+
+    /* Without the arena the same request ends with E-MEM, as on the S95 today */
+    mf_mem_init(&tr, 0);
+    mf_dev_result_t r2 = mf_dev_s_run(&req, &tr);
+    CHECK(r2.err == MF_ERR_MEM && LEAK_FREE(tr));
+
+    /* An arena smaller than Mode B develops Mode C 540 x 360 */
+    request_defaults(&req, cr2, "tests/out/MF_EXMEM_C.JPG", &src);
+    req.sys_free_bytes = 305u * 1024u;
+    mf_mem_init(&tr, 0);
+    mf_mem_use_arena(&tr, arena, MF_RAM_MODE_C_WORK + 4096u);
+    mf_dev_result_t r3 = mf_dev_s_run(&req, &tr);
+    CHECK(r3.err == MF_ERR_NONE && r3.mode_used == MF_DEV_MODE_C_FALLBACK_S_LITE);
+    CHECK(LEAK_FREE(tr) && tr.arena_used == 0);
+    free(arena);
+    printf("  [INFO] borrowed EXMEM: %u B block, Mode B print equal to the heap develop, Mode C peak %zu B\n",
+           (unsigned)MF_RAM_BORROW_BYTES, tr.peak_bytes);
+    remove(cr2);
+}
+
 static void test_cr2_stream_decoder_all_predictors(void) {
     MKDIR("tests/out");
     const char *path = "tests/out/synth_lj.CR2";
@@ -2614,6 +2707,7 @@ int main(void) {
     RUN_TEST(test_atomic_overwrite_existing_jpg);
     RUN_TEST(test_rename_failure_restores_old_and_stale_old_recovery);
     RUN_TEST(test_mode_c_low_ram_fallback_540x360);
+    RUN_TEST(test_borrowed_exmem_arena);
     RUN_TEST(test_cr2_stream_decoder_all_predictors);
     RUN_TEST(test_cr2_develop_end_to_end_and_sliced);
     RUN_TEST(test_unknown_camera_reported);
