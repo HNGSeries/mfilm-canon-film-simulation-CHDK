@@ -38,7 +38,7 @@ M-Film needs **CHDK 1.7.0** ("trunk" / development build, "full" package) made f
 | Camera | Firmware versions with a CHDK 1.7.0-6358 build | M-Film folder in the zip |
 |---|---|---|
 | G7 X | 100b, 100c, 100d | `DIGIC6_G7X_G5X_G16` |
-| G7 X Mark II | 101a, 110b, 120a (CHDK marks these BETA; 120a ALPHA) | `DIGIC7_G7XMARKII` |
+| G7 X Mark II | 101a, 101b, 110b, 120a (CHDK marks these BETA; 120a ALPHA; 101b uses the 101a build). Full test plan: [G7XMARKII-TEST.md](G7XMARKII-TEST.md) | `DIGIC7_G7XMARKII` |
 | G5 X | 100c, 101a, 101b, 101c, 101d, 101e, 110a | `DIGIC6_G7X_G5X_G16` |
 | G16 | 100h, 101a, 101b, 101c | `DIGIC6_G7X_G5X_G16` |
 | G15 | 100b, 100e | `DIGIC4-5_G12_S95_G15_S110_G1X_SX50HS` |
@@ -64,7 +64,7 @@ M-Film needs **CHDK 1.7.0** ("trunk" / development build, "full" package) made f
 1. Install CHDK 1.7.0 on the spare card the way the CHDK documentation for your camera describes.
 2. Turn the camera on and check that CHDK starts (you see the CHDK logo at start-up).
 
-**Expected:** CHDK starts and its ALT mode works (press your camera's ALT button; `<ALT>` appears on the screen).
+**Expected:** CHDK starts and its ALT mode works (press your camera's ALT button; `<ALT>` appears on the screen). On the G7 X Mark II the ALT button is the **Wi-Fi** button unless you changed it in the CHDK menu.
 
 ### 3.3 Copy M-Film to the card
 
@@ -90,7 +90,7 @@ The probe is a small CHDK script (`MFILMPRB.LUA`). It only measures the camera (
 
 1. Enter CHDK ALT mode (your camera's ALT button).
 2. Press **SET** to open the script menu, choose **Load script from file**, and pick `MFILMPRB.LUA`.
-3. **Leave its settings as they are.** In particular, keep the test-roll option off (`t=0`). With `t=1` the script writes a dummy `ROLL_001.TXT` into your photo folder; if you turned it on by mistake, delete that file after testing.
+3. **Leave its settings as they are.** In particular, keep the test-roll option off (`t=0`). With `t=1` the script writes a dummy `ROLL_001.TXT` into your photo folder; if you turned it on by mistake, delete that file after testing (on a computer). On the G7 X Mark II the script never writes that file, even with `t=1`.
 4. **Playback run:** switch the camera to Playback, and start the script with the shutter button while still in ALT mode. Wait until it ends.
 5. **Record run:** switch the camera to shooting mode and run the script again the same way.
 
@@ -129,7 +129,7 @@ Do the steps in order. After each step, note **pass** or **fail**. If a step fai
 **Expected:**
 
 - M-Film confirms the loaded film and exposure count.
-- A roll log `ROLL_nnn.TXT` appears in the photo folder (`DCIM/<folder>/`) next to your pictures.
+- A roll log `ROLL_nnn.TXT` appears in the photo folder (`DCIM/<folder>/`) next to your pictures. **G7 X Mark II:** it appears in `MFILM/ROLLS/` instead, and nothing new appears in `DCIM`.
 - No existing picture is changed or deleted.
 
 ### Step 3: Shoot and check the frame count

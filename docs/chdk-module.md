@@ -12,7 +12,7 @@
 
 - **Why `d45` is ARM code:** CHDK builds DIGIC 4/5 modules as Thumb-1 by default. In Thumb-1, GCC calls `__aeabi_lmul` for the 32 x 32 -> 64-bit products in the pipeline and `__gnu_thumb1_case_*` for `switch` tables. CHDK exports neither, so `elf2flt` refuses the module. ARM mode has those as plain instructions. CHDK itself links ARM-mode objects into modules (`modules/nothumb.c`), and `elf2flt` handles the ARM call relocations (`R_ARM_PC24`, `R_ARM_JUMP24`, `R_ARM_CALL`).
 - **Screens:** all ten cameras draw in CHDK's 360 x 240 space; CHDK scales it to the real screen (960 x 270 with aspect correction on DIGIC 4/5). Colours come from CHDK's `chdk_colors[]` slots, so the same code draws on the 8-bit palette screens of DIGIC 4/5 and the RGBA screens of DIGIC 6/7.
-- **G7 X Mark II:** CHDK's port for it is not a stable release. Read its forum thread before putting it on a camera.
+- **G7 X Mark II:** CHDK's port for it is not a stable release (CHDK's `camera_list.csv`: 101a, 101b, 110b BETA, 120a ALPHA; 101b runs the 101a build). Read its forum thread before putting it on a camera. Its port notes say creating or deleting non-Canon files in the `A/DCIM` image folders may crash the camera, so the `d7` build keeps roll logs in `A/MFILM/ROLLS` and the probe never writes its test roll there. CHDK's ALT button on this camera defaults to the **Wi-Fi** button (Playback or Video can be chosen in the CHDK menu). Camera test plan: [G7XMARKII-TEST.md](G7XMARKII-TEST.md).
 
 ## 1. Build
 
@@ -91,7 +91,7 @@ CHDK_SRC=/path/to/chdk MF_GIT_HASH=$(git rev-parse --short=7 HEAD) bash scripts/
 
 | What | Where |
 |---|---|
-| Roll log | `ROLL_nnn.TXT` in the image folder Canon writes to (`get_target_dir_name`, e.g. `A/DCIM/100CANON`), the format Darkrooms reads. Rolls are found in every `A/DCIM` folder. |
+| Roll log | `ROLL_nnn.TXT` in the image folder Canon writes to (`get_target_dir_name`, e.g. `A/DCIM/100CANON`), the format Darkrooms reads. Rolls are found in every `A/DCIM` folder. **`d7` (G7 X Mark II):** `A/MFILM/ROLLS/ROLL_nnn.TXT` instead, and nothing of M-Film's is written in `A/DCIM` (build flag `MF_ROLLS_IN_MFILM`, set by `chdk/build_flt.sh`): CHDK's port notes for that camera (`platform/g7x2/notes.txt`) say creating or deleting non-Canon files in the DCIM image folders may crash it. The `START` line ends with `rolls DCIM` or `rolls A/MFILM/ROLLS`. |
 | RAW files | Looked up by name with `stat()` in every `A/DCIM` folder, however many (the PowerShots can make one per day); when the name is in more than one folder, the newest folder (highest name) wins. No folder list is kept. |
 | Prints | `A/MFILM/PRINTS/Rnnn/MF_rrffS.JPG` (8.3; `rr` = roll number mod 100, `ff` = frame) |
 | Film tables | `A/MFILM/LUT/LOOKnn.LUT`, `nn` from M-Film `TABLES.txt`. A missing table gives the neutral print. |

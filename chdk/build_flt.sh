@@ -82,7 +82,8 @@ for FAM in $FAMILIES; do
         # calls between CHDK and the module interwork through BLX on armv5te.
         d45) ARCH="-marm -mtune=arm946e-s -march=armv5te -DOPT_ARCHITECTURE=GCC_EABI_THUMB -DCAM_DRAW_8BIT" ;;
         d6)  ARCH="-mthumb -march=armv7-r -DTHUMB_FW -DOPT_ARCHITECTURE=GCC_EABI_THUMB2 -DCAM_DRAW_RGBA" ;;
-        d7)  ARCH="-mthumb -march=armv7-a -DTHUMB_FW -DOPT_ARCHITECTURE=GCC_EABI_THUMB2A -DCAM_DRAW_RGBA" ;;
+        # d7 also keeps roll logs out of A/DCIM (MF_ROLLS_IN_MFILM, see chdk/mfilm_mod.c)
+        d7)  ARCH="-mthumb -march=armv7-a -DTHUMB_FW -DOPT_ARCHITECTURE=GCC_EABI_THUMB2A -DCAM_DRAW_RGBA -DMF_ROLLS_IN_MFILM" ;;
         *)   echo "FAIL: unknown family $FAM (d45, d6, d7)"; exit 1 ;;
     esac
     D="$OUT/$FAM"

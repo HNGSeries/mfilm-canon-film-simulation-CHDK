@@ -37,7 +37,8 @@ b) CHDK 1.7.0 ("trunk" / development build), "full" package, for your
 
    Camera          Firmware
    G7 X            100b 100c 100d
-   G7 X Mark II    101a 110b 120a   (CHDK marks these BETA, 120a ALPHA)
+   G7 X Mark II    101a 101b 110b 120a   (CHDK marks these BETA, 120a ALPHA;
+                                         101b uses the 101a build)
    G5 X            100c 101a 101b 101c 101d 101e 110a
    G16             100h 101a 101b 101c
    G15             100b 100e

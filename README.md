@@ -82,7 +82,7 @@ Ten Canon PowerShot models across three `MFILM.FLT` processor builds. Check your
 | **G15**, **S110** | DIGIC 5 | `d45` | 🧪 Needs tester · **Medium** (may run short of RAM) | 12-bit `.CR2`, sliced · centred 3:2 of 4:3 |
 | **G1 X**, **SX50 HS** | DIGIC 5 | `d45` | 🧪 Needs tester · **Medium** (may run short of RAM) | 14/12-bit `.CR2`, unsliced · centred 3:2 of 4:3 |
 | **G12**, **S95** | DIGIC 4 | `d45` | 🧪 Needs tester · **Higher risk** (tight RAM, slowest) | 12-bit `.CR2`, sliced · centred 3:2 of 4:3 |
-| **G7 X Mark II** | DIGIC 7 | `d7` | ⚠️ **Experimental** (CHDK port itself is unstable; use an empty spare card) | 14-bit `.CR2`, unsliced · full 3:2 |
+| **G7 X Mark II** | DIGIC 7 | `d7` | ⚠️ **Experimental** (CHDK port itself is unstable; use an empty spare card; roll logs go to `MFILM/ROLLS`, see [test plan](docs/G7XMARKII-TEST.md)) | 14-bit `.CR2`, unsliced · full 3:2 |
 
 <sub>Prints are always 3:2 in v0; on 4:3 sensors M-Film crops the centred 3:2 area and ignores camera aspect settings (1:1 / 16:9 / 4:3).</sub>
 
@@ -120,6 +120,7 @@ Included in the optional `mfilm-chdk-0.1.0-alpha.1-films.zip` (unchanged copies 
 | Module build, card layout, screens, release zips | [docs/chdk-module.md](docs/chdk-module.md) |
 | Size S pipeline, RAM formula, PC results on all ten models | [docs/architecture-s-prototype.md](docs/architecture-s-prototype.md) |
 | Step-by-step tester guide and firmware table | [docs/TESTING.md](docs/TESTING.md) |
+| G7 X Mark II camera test plan (CHDK port facts, step list) | [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md) |
 | Pre-release changes and known limits | [docs/release-notes/v0.1.0-alpha.1.md](docs/release-notes/v0.1.0-alpha.1.md) |
 | Release install instructions | [scripts/release/INSTALL.txt](scripts/release/INSTALL.txt) |
 
