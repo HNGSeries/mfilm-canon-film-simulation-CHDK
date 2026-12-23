@@ -1,12 +1,9 @@
 /* The film OS's screen on a PowerShot: 720 x 480 palette indices (mf_shadow), turned into the RGBA
  * layer CHDK adds on top of Canon's screen (platform/<camera>/lib.c).
  *
- * CHDK is known to draw that layer at half the screen's size each way, 360 x 240, doubled by the
- * camera. So does this: each pixel is the average of 2 x 2, which keeps thin lines and small text
- * readable. The sharp screen (Settings) gives the camera a layer of 720 x 480 instead, in memory of
- * our own. Canon's own layer is one like it (MFILM.LOG of a G7 X Mark II: 720 x 480 of 960 x 480, not
- * scaled), but no camera has shown ours yet: it is off until somebody turns it on, and what is on the
- * screen has to be confirmed or it goes off again (mf_port.c). */
+ * That layer can be the size of the screen, 720 x 480, in memory of our own: the sharp screen. With it
+ * off in Settings, and on HDMI, it is CHDK's own of half that each way, doubled by the camera: each pixel
+ * is the average of 2 x 2, which keeps thin lines and small text readable. */
 
 #include "platform.h"
 #include "cache.h"
@@ -30,11 +27,12 @@ extern int mf_on_lcd(void);
 
 unsigned char *mf_shadow;
 static uint32_t lut[256];               /* three lanes of 10 bits, so that four pixels add up: see mix() */
+static uint32_t whole[256];             /* the same colours as the layer has them, 0xAARRGGBB; 0 is clear */
 static int dirty0 = FOS_H, dirty1;
 static int dimmed;
 #define SHARP_BYTES (FOS_W * FOS_H * 4)
 static uint32_t *sharp;                 /* 720 x 480, by its address without the cache */
-static void *sharp_mem;                 /* the memory it is in, as malloc gave it */
+static void *sharp_mem;                 /* the memory it is in, as it was given */
 static int t_convert, t_refresh, n_flush;
 
 #define CLEAR (1u << 30)                /* lut[0]: Canon's picture shows through */
@@ -76,10 +74,6 @@ static inline uint32_t mix(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
            ((sum & 0x3FFu) * k >> 8 & 0xFFu);
 }
 
-static inline uint32_t solid(uint32_t v) {
-    return v == CLEAR ? 0 : 0xFF000000u | (v >> 4 & 0xFF0000u) | (v >> 2 & 0xFF00u) | (v & 0xFFu);
-}
-
 void mf_screen_flush(void) {
     if (!chdk_rgba || !mf_shadow) return;
     if (display_needs_refresh) {        /* lib.c has just cleared the layer (LCD <-> HDMI) */
@@ -93,9 +87,12 @@ void mf_screen_flush(void) {
     int t0 = (int)get_tick_count();
     if (mf_sharp_layer && mf_on_lcd()) {
         for (int y = y0; y < y1; ++y) {
-            const uint8_t *s = mf_shadow + y * FOS_W;
+            const uint32_t *s = (const uint32_t *)(const void *)(mf_shadow + y * FOS_W);
             uint32_t *d = sharp + y * FOS_W;
-            for (int x = 0; x < FOS_W; ++x) d[x] = solid(lut[s[x]]);
+            for (int x = 0; x < FOS_W; x += 4, d += 4) {       /* four at a time: the memory is not cached */
+                uint32_t p = *s++, a = whole[p & 0xFF], b = whole[p >> 8 & 0xFF], c = whole[p >> 16 & 0xFF], e = whole[p >> 24];
+                d[0] = a; d[1] = b; d[2] = c; d[3] = e;
+            }
         }
     } else {
         int left = (bm_w - FOS_W / 2) / 2, top = (bm_h - FOS_H / 2) / 2;        /* HDMI: 480 x 270 */
@@ -136,6 +133,7 @@ static void put_lut(int i, uint32_t rgb) {
     uint32_t r = rgb >> 16 & 0xFF, g = rgb >> 8 & 0xFF, b = rgb & 0xFF;
     if (dimmed) { r /= 5; g /= 5; b /= 5; }
     lut[i] = r << 20 | g << 10 | (b ? b : 1);       /* never 0, so that a sum of 0 is four clear pixels */
+    whole[i] = 0xFF000000u | r << 16 | g << 8 | b;
 }
 
 /* the screen colour settings, as the film OS has them on Canon's EOS cameras */
@@ -182,7 +180,10 @@ void mf_screen_dim(int on) {
 
 int mf_screen_is_sharp(void) { return mf_sharp_layer != 0; }
 
-#define LINE        64                  /* a cache line, or two: ours shares none with its neighbours */
+/* The camera reads the layer from an address of so many bytes, rounded down. With 64 the picture was 16
+ * pixels too far to the right on a G7 X Mark II, and the end of each row stood at the left of the next.
+ * CHDK's own layer is at one of 256. It is more than a cache line, too: ours shares none with others. */
+#define ALIGN       256
 
 #ifdef UNCACHED                         /* tests/build_core_sim.sh */
 extern uint32_t *UNCACHED(void *mem);
@@ -200,18 +201,11 @@ static uint32_t *uncached(void *mem) {
 #define UNCACHED uncached
 #endif
 
-/* umalloc's memory is Canon's, which has not as much. This is at the low end of EXMEM, where nothing else
- * is: what is asked for next comes from the high end of the free block, and the darkroom gets this and the
- * free block above it back as one piece. */
+/* umalloc's memory is Canon's, which has not as much. This is in the lab's (mf_port.c). */
 static int sharp_alloc(void) {
-    const int size = SHARP_BYTES + 2 * LINE, room = size + 256;
-    cam_meminfo ex;
-    if (!GetExMemInfo(&ex) || ex.free_block_max_size < room) return 0;
-    void *above = ex.free_block_max_size - room > 1024 ? malloc(ex.free_block_max_size - room) : NULL;
-    sharp_mem = malloc(size);
-    if (above) free(above);
+    sharp_mem = fos_port_spare(SHARP_BYTES + 2 * ALIGN);
     if (!sharp_mem) return 0;
-    sharp = UNCACHED((void *)(((unsigned long)sharp_mem + LINE - 1) & ~(unsigned long)(LINE - 1)));
+    sharp = UNCACHED((void *)(((unsigned long)sharp_mem + ALIGN - 1) & ~(unsigned long)(ALIGN - 1)));
     return 1;
 }
 
@@ -231,7 +225,7 @@ int mf_screen_sharp(int on) {
         mf_sharp_layer = 0;
         if (chdk_rgba) vid_bitmap_refresh();
         msleep(100);                    /* the camera may still be reading it for the picture on show */
-        free(sharp_mem);
+        fos_port_free(sharp_mem);
         sharp = 0;
         mf_screen_dirty(0, FOS_H);
     }

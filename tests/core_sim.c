@@ -8,8 +8,8 @@
  * calls to ck_...; those are defined here and in core_sim_ck.c. The run goes through a whole roll the
  * way a person would: power on, Wi-Fi, load a film, shoot, wind on, rewind, develop, look at the prints,
  * delete them, change settings. "again" is the camera turned on once more with the same card, "sharp" a
- * new card and the sharp screen turned on after the shelf. It fails
- * when a key goes to the wrong side, the wrong screen shows (every text drawn is listed), a file is
+ * new card, the sharp screen off and on after the shelf, and a roll developed with a language's file in
+ * memory. It fails when a key goes to the wrong side, the wrong screen shows (every text drawn is listed), a file is
  * wrong, memory runs out, or the core calls rename() or remove() (Canon's rename crashes the G7 X Mark
  * II) or writes into A/DCIM. */
 
@@ -130,6 +130,7 @@ static void blocks(const char *what) {
 }
 
 void *ck_malloc(long n) {
+    if (on_pc && n > 720 * 480 * 6) return NULL;        /* not the lab's heap: each piece of it from the PC, for AddressSanitizer */
     pthread_mutex_lock(&mem_lock);
     void *p = on_pc ? NULL : sim_heap_alloc((int)n);
     if (!p) {
@@ -181,7 +182,10 @@ void ck_ufree(void *p) {
     free(h);
 }
 static const uint32_t *sharp_px;        /* the core's sharp layer */
-uint32_t *ck_sim_uncached(void *p) { return (uint32_t *)(sharp_px = p); }
+uint32_t *ck_sim_uncached(void *p) {
+    CHECK(((unsigned long)p & 255) == 0, "the camera would show the sharp layer from %d bytes before it", (int)((unsigned long)p & 255));
+    return (uint32_t *)(sharp_px = p);
+}
 void ck_GetMemInfo(ck_mem_t *m) { memset(m, 0, sizeof(*m)); m->free = m->max_block = CANON - canon_used; }
 int ck_GetExMemInfo(ck_mem_t *m) {
     int used, peak;
@@ -275,7 +279,7 @@ static void shown(uint8_t *rgb) {       /* 720 x 480 */
     int left = (ck_bm_w - 360) / 2, top = (ck_bm_h - 240) / 2;
     for (int y = 0; y < 480; ++y)
         for (int x = 0; x < 720; ++x, rgb += 3) {
-            uint32_t v = ck_mf_sharp_layer && sharp_px ? sharp_px[y * 720 + x] : layer[(top + y / 2) * 480 + left + x / 2], l = live(x, y);
+            uint32_t v = ck_mf_sharp_layer && sharp_px && ck_bm_w == 360 ? sharp_px[y * 720 + x] : layer[(top + y / 2) * 480 + left + x / 2], l = live(x, y);
             uint32_t a = v >> 24;
             a += a >> 7;
             for (int c = 0; c < 3; ++c) rgb[c] = (uint8_t)(((v >> (16 - 8 * c) & 255) * a + (l >> (16 - 8 * c) & 255) * (256 - a)) >> 8);
@@ -309,7 +313,17 @@ void ck_vid_bitmap_refresh(void) {
     fwrite(rgb, 1, sizeof(rgb), f);
     fclose(f);
 }
-static int layer_used(void) { int n = 0; for (int i = 0; i < 480 * 270; ++i) n += layer[i] != 0; return n; }
+static int on_sharp(void) { return ck_mf_sharp_layer && sharp_px && ck_bm_w == 360; }
+/* what is drawn on the screen, in CHDK's pixels, each of them four of the sharp layer's */
+static int layer_used(void) {
+    int n = 0;
+    if (on_sharp()) {
+        for (int i = 0; i < 720 * 480; ++i) n += sharp_px[i] != 0;
+        return (n + 3) / 4;
+    }
+    for (int i = 0; i < 480 * 270; ++i) n += layer[i] != 0;
+    return n;
+}
 
 /* ---- Every text the film OS draws ---- */
 
@@ -580,27 +594,11 @@ static void libc_parts(void) {
             }
 }
 
-/* the sharp screen, turned on with SET after a look along the shelf, whose canisters fill the memory */
-static int sharp_after_shelf(void) {
-    allowed_oom = 1;
-    start();
-    core_spytask_can_start();
-    ck_chdk_rgba = (unsigned char *)layer;
-    CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
-    press(WIFI);
-    CHECK(wait_for("HOME", 6000), "home after the boot animation");
-    usleep(900000);
-    hush();
-    press(SET);
-    CHECK(wait_for("COLOUR", 3000), "the shelf");
-    for (int i = 0; i < 10; ++i) press(RIGHT);
-    usleep(500000);
-    press(MENU);
-    usleep(900000);
+/* home, with or without a roll -> Settings > Advanced > Screen colour > Sharp screen, SET; and home again */
+static void set_sharp(int on) {
     hush();
     press(RING);
     CHECK(wait_for("Date stamp", 3000), "settings");
-    memory("settings after the shelf");
     for (int i = 0; i < 12 && !heard("LEDs, wind lever"); ++i) { press(DOWN); usleep(100000); }
     press(SET);
     CHECK(wait_for("LEDs on half-press", 3000), "advanced settings");
@@ -608,18 +606,90 @@ static int sharp_after_shelf(void) {
     press(SET);
     CHECK(wait_for("Sharp screen", 3000), "screen settings");
     press(SET);
-    usleep(300000);
-    CHECK(ck_mf_sharp_layer, "SET does not turn the sharp screen on");
+    usleep(400000);
+    CHECK(!ck_mf_sharp_layer == !on, "SET does not turn the sharp screen %s", on ? "on" : "off");
+    shot(on ? "sharp-on" : "sharp-off");
+    for (int i = 0; i < 3; ++i) press(MENU);
+    usleep(600000);
+}
+
+/* the sharp screen, off, and on again after a look along the shelf, whose canisters fill the memory */
+static int sharp_after_shelf(void) {
+    start();
+    core_spytask_can_start();
+    ck_chdk_rgba = (unsigned char *)layer;
+    CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
+    press(WIFI);
+    CHECK(wait_for("HOME", 6000), "home after the boot animation");
+    usleep(900000);
+    CHECK(ck_mf_sharp_layer, "the sharp screen is not on by itself");
+    set_sharp(0);
+    hush();
     press(UP);
-    usleep(SHARP_TRIAL_MS * 1000 + 500000);
-    CHECK(ck_mf_sharp_layer, "the sharp screen was not kept");
-    shot("sharp-after-shelf");
-    memory("sharp after the shelf");
-    press(MENU);
-    press(MENU);
-    press(MENU);
+    press(UP);
+    press(SET);
+    CHECK(wait_for("COLOUR", 3000), "the shelf");
+    for (int i = 0; i < 10; ++i) press(RIGHT);
     usleep(500000);
+    press(MENU);
+    usleep(900000);
+    memory("after the shelf");
+    set_sharp(1);
+    memory("sharp after the shelf");
     shot("sharp-home");
+
+    /* As on the first real camera: a roll loaded, a look along the shelf, a language's file (it stays in
+     * memory) taken while the canisters and the sharp screen have theirs, the roll finished and developed.
+     * The 2 MB have to be there in one piece. */
+    hush();
+    press(UP);
+    press(UP);
+    press(SET);
+    CHECK(wait_for("COLOUR", 3000), "the shelf");
+    press(SET);
+    for (int i = 0; i < 800 && shutdown_held; ++i) usleep(10000);
+    check_screen_gone("loaded");
+    shoot(101);
+    hush();
+    press(WIFI);
+    CHECK(wait_for("HOME", 3000), "home");
+    press(DOWN);
+    press(SET);
+    CHECK(wait_for("FILM", 3000), "the shelf");
+    for (int i = 0; i < 6; ++i) press(RIGHT);
+    usleep(500000);
+    press(MENU);
+    usleep(900000);
+    press(RING);
+    CHECK(wait_for("Date stamp", 3000), "settings");
+    for (int i = 0; i < 14 && !heard("Auto: the language of"); ++i) { press(DOWN); usleep(100000); }
+    for (int i = 0; i < 40 && !file_has("MFILM/MFILM.LOG", "language: th"); ++i) press(RIGHT);
+    CHECK(file_has("MFILM/MFILM.LOG", "language: th"), "the language does not change");
+    usleep(400000);
+    shot("thai");
+    memory("in Thai");
+    shoot(102);
+    check_screen_gone("half press");
+    shoot(103);
+    press(WIFI);
+    usleep(1500000);
+    memory("home, before developing");
+    int before = developed_times();
+    press(SET);
+    usleep(1200000);
+    press(SET);
+    usleep(600000);
+    press(SET);
+    CHECK(developed(before), "not developed");
+    CHECK(ck_mf_sharp_layer, "the sharp screen is not back after developing");
+    usleep(1500000);
+    shot("thai-developed");
+    memory("developed");
+    for (int i = 1; i <= 3; ++i) {
+        char p[60];
+        snprintf(p, sizeof(p), "MFILM/DARKROOM/R001/F%02d.BMP", i);
+        CHECK(file_has(p, NULL), "no print %d", i);
+    }
     press(WIFI);
     check_screen_gone("sharp");
     return done();
@@ -805,7 +875,7 @@ int main(int argc, char **argv) {
     CHECK(file_has("DCIM/762___01/IMG_0101.CR2", NULL), "a RAW file was touched");
     shot("darkroom-raws");
 
-    /* settings: a new roll first, then the date stamp, and the sharp screen that nobody confirms */
+    /* settings: a new roll first, then the date stamp */
     press(WIFI);
     usleep(900000);
     hush();
@@ -827,6 +897,7 @@ int main(int argc, char **argv) {
     usleep(700000);
     press(RING);
     CHECK(wait_for("Date stamp", 3000), "settings");
+    CHECK(ck_mf_sharp_layer, "the sharp screen is not on by itself, or not back after developing");
     CHECK(!heard("Print size") && !heard("Flash") && !heard("Manual lens") && !heard("Exposure simulation"), "a setting this camera has not");
     shot("settings");
     press(DOWN);
@@ -834,29 +905,6 @@ int main(int argc, char **argv) {
     usleep(300000);
     shot("settings-stamp");
     memory("settings");
-
-    /* the sharp screen: on trial, back by itself; then kept */
-    hush();
-    press(UP);
-    for (int i = 0; i < 4; ++i) press(DOWN);
-    press(RIGHT);
-    CHECK(wait_for("LEDs on half-press", 3000), "advanced settings");
-    for (int i = 0; i < 12 && !heard("Match these colours"); ++i) { press(DOWN); usleep(100000); }
-    press(RIGHT);
-    CHECK(wait_for("Sharp screen", 3000), "screen settings");
-    press(RIGHT);
-    usleep(300000);
-    CHECK(ck_mf_sharp_layer, "not sharp");
-    CHECK(heard("Press UP to keep it"), "the trial is not explained");
-    shot("sharp-trial");
-    usleep(SHARP_TRIAL_MS * 1000);
-    CHECK(!ck_mf_sharp_layer, "the sharp screen did not go back by itself");
-    press(RIGHT);
-    usleep(300000);
-    press(UP);
-    usleep(300000);
-    memory("sharp");
-    shot("sharp");
 
     /* a half press: closed at once, and Canon sees it on the same poll */
     key_down[HALF] = 1;

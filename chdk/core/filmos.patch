@@ -1,5 +1,5 @@
 diff --git a/filmos/fos.h b/filmos/fos.h
-index 3190273..45b8095 100644
+index 3190273..526353d 100644
 --- a/filmos/fos.h
 +++ b/filmos/fos.h
 @@ -143,6 +143,8 @@ enum
@@ -11,18 +11,20 @@ index 3190273..45b8095 100644
      FS_COUNT
  };
  #define FOS_SCR_STEPS 6
-@@ -242,6 +244,11 @@ int  fos_port_battery(int *exact);
-  * fos_port_palette() goes back to the film OS's own */
- void fos_port_photo(const uint8_t (*pal)[3], int n, int k);
- void fos_port_log(const char *msg);         /* the debug log, if it is on */
-+#ifdef FOS_POWERSHOT
-+/* FS_SHARP just turned on: how long until the port turns it off again (0: it stays as it is), unless it
-+ * is set to 1 once more, which nobody can do who does not see it */
-+int  fos_port_sharp_trial();
+@@ -204,6 +206,13 @@ void fos_port_present(const uint8_t *rows, int pitch, int y0, int y1);  /* rows
+ void fos_port_palette();                    /* load fos_pal[1..254] */
+ void *fos_port_alloc(int size);             /* big, temporary buffers */
+ void fos_port_free(void *p);
++#ifdef FOS_LOWMEM
++/* the lab's 2 MB, and what may be in their place while the lab does not work: all of it is given back before
++ * the lab starts, so nothing that stays may be asked for here */
++void *fos_port_spare(int size);
++#else
++#define fos_port_spare fos_port_alloc
 +#endif
- /* developing works in slices until a time budget is spent; the simulator's
-  * clock stands still meanwhile, so it caps the slices instead (0: no cap) */
- int  fos_port_dev_cap();
+ void *fos_port_keep(int size);              /* memory that stays: the chosen language's file */
+ void fos_port_unkeep(void *p);
+ /* files on the card, for developing; fos_port_open returns NULL on failure */
 diff --git a/filmos/fos_cams.h b/filmos/fos_cams.h
 index 8b9da48..628babd 100644
 --- a/filmos/fos_cams.h
@@ -55,7 +57,7 @@ index 8b9da48..628babd 100644
      { "Canon EOS Rebel SL1",           13583, XYZ_EOSM },
      { "Canon EOS Kiss X7",             13583, XYZ_EOSM },
 diff --git a/filmos/fos_dark.c b/filmos/fos_dark.c
-index fb78993..d55feb0 100644
+index fb78993..56f326b 100644
 --- a/filmos/fos_dark.c
 +++ b/filmos/fos_dark.c
 @@ -54,6 +54,10 @@ static int dark_mem()
@@ -176,7 +178,17 @@ index fb78993..d55feb0 100644
              ui_leave();
              break;
      }
-@@ -1078,6 +1113,9 @@ int develop_update(int dt)
+@@ -1065,6 +1100,9 @@ int develop_update(int dt)
+     if (!ghost || !img || !dry || !dm)
+     {
+         /* no memory for the scene: say so and stop */
++#ifdef FOS_LOWMEM
++        if (!finished) fos_dev_release();       /* first: the port takes the memory back */
++#endif
+         if (!finished) { finished = 1; fos_port_action(FA_BUSY, 0, 0); ui_toast(T("Not enough memory to develop")); }
+         return 0;
+     }
+@@ -1078,6 +1116,9 @@ int develop_update(int dt)
      /* the work: only once the screen has settled, and not while asking */
      if (!finished && !asking_stop && ui_settled() && stop_sheet.x < 0.002f)
      {
@@ -186,7 +198,7 @@ index fb78993..d55feb0 100644
          if (!dev) next_job();
          if (dev)
          {
-@@ -1569,6 +1607,9 @@ void prints_key(int k)
+@@ -1569,6 +1610,9 @@ void prints_key(int k)
      if (pv_state == PV_NONE)
      {
          if (k == FK_SET) ui_go(SCR_DARK, 0, GO_FADE);
@@ -196,7 +208,7 @@ index fb78993..d55feb0 100644
          else if (k == FK_MENU || k == FK_PLAY) { if (pv_alone) ui_leave(); else ui_go(SCR_HOME, HOME_DARK, GO_FADE); }
          return;
      }
-@@ -1654,6 +1695,9 @@ void prints_key(int k)
+@@ -1654,6 +1698,9 @@ void prints_key(int k)
              pv_go(NEXT_BACK);
              break;
          case FK_HOME:
@@ -207,7 +219,7 @@ index fb78993..d55feb0 100644
              break;
      }
 diff --git a/filmos/fos_dev.c b/filmos/fos_dev.c
-index 6b7319d..3aa0abd 100644
+index 6b7319d..f7b9600 100644
 --- a/filmos/fos_dev.c
 +++ b/filmos/fos_dev.c
 @@ -156,8 +156,25 @@ void fos_dev_cache(const char *dir)
@@ -220,7 +232,7 @@ index 6b7319d..3aa0abd 100644
 +static void *lab_sums;
 +void fos_dev_reserve()
 +{
-+    if (!lab_sums) lab_sums = fos_port_alloc(FOS_PRINT_W * FOS_PRINT_H * 3 * 2);
++    if (!lab_sums) lab_sums = fos_port_spare(FOS_PRINT_W * FOS_PRINT_H * 3 * 2);
 +}
 +static void sums_free(void *p) { if (p && p != lab_sums) fos_port_free(p); }
 +#else
@@ -962,14 +974,14 @@ index a92ce15..2e47f1c 100644
          if (!failed) each_log(logs_log, &f);
          for (int i = 0; i < f.n; i++) failed += remove_logged(f.paths[i]);
 diff --git a/filmos/fos_pages.c b/filmos/fos_pages.c
-index 7e0f330..62d88a0 100644
+index 7e0f330..f993f1c 100644
 --- a/filmos/fos_pages.c
 +++ b/filmos/fos_pages.c
 @@ -426,6 +426,7 @@ static const char *const std_choices[] = { "Canon", "Rec.709" };
  /* i18n: md sm */
  static const struct item screen_items[] =
  {
-+    { N_("Sharp screen"), IT_TOGGLE, FS_SHARP, 0, 0, N_("Twice as sharp. If the screen stays black, wait: it goes back by itself.") },
++    { N_("Sharp screen"), IT_TOGGLE, FS_SHARP, 0, 0, N_("On: twice as sharp. Off: coarser, a little quicker.") },
      { N_("Conversion"), IT_CHOICE, FS_SCR_STD, std_choices, 2, N_("How colours are sent to the screen. Canon's way suits the EOS M.") },
      { N_("Colour"), IT_LEVEL, FS_SCR_SAT, 0, 0, N_("Less or more saturated.") },
      { N_("Warmth"), IT_LEVEL, FS_SCR_WARM, 0, 0, N_("Towards blue or towards amber, white included.") },
@@ -1009,7 +1021,7 @@ index 7e0f330..62d88a0 100644
              break;
          case IT_CHOICE:
              pg_set(it->setting, fos_clamp(v + dir, 0, it->n - 1));
-@@ -618,11 +624,39 @@ static void page_damage(int what)
+@@ -618,6 +624,21 @@ static void page_damage(int what)
      if (what & D_HELP) ui_damage(HELP_RECT_Y0, HINTS_Y);
  }
  
@@ -1017,11 +1029,6 @@ index 7e0f330..62d88a0 100644
 +static const char *help_of(const struct item *it, char *b, int size)
 +{
 +#ifdef FOS_POWERSHOT
-+    if (it->setting == FS_SHARP && fos_port_sharp_trial())
-+    {
-+        snprintf(b, size, "Sharp? Press UP to keep it. It goes back in %d s.", (fos_port_sharp_trial() + 999) / 1000);
-+        return b;
-+    }
 +    const char *t = T(it->help), *at = it->setting == FS_DEBUG ? strstr(t, "ML/FILMROLL.LOG") : 0;
 +    if (at)
 +    {
@@ -1036,32 +1043,7 @@ index 7e0f330..62d88a0 100644
  void page_key(int k)
  {
      const struct item *items = pages[page].items;
-     int n = pages[page].n;
-     const struct item *it = &items[page_sel];
-+#ifdef FOS_POWERSHOT
-+    if (k == FK_UP && it->setting == FS_SHARP && fos_port_sharp_trial())
-+    {
-+        fos_port_set(FS_SHARP, 1);
-+        page_damage(D_ALL);
-+        return;
-+    }
-+#endif
-     /* moving the selection redraws the list, the help and the preview (which
-      * shows the selected row); changing a value, list and preview */
-     int dirty = k == FK_UP || k == FK_DOWN || k == FK_WHEEL_L || k == FK_WHEEL_R ? D_LIST | D_HELP | D_PREV
-@@ -700,6 +734,11 @@ int page_update(int dt)
-         if (spring_step(&knob[i], knob_target(&pages[page].items[i]), dt, 4.0f, 0.75f))
-             dirty |= D_LIST;
-     if (help_fade < 400) { help_fade += dt; dirty |= D_HELP; }
-+#ifdef FOS_POWERSHOT
-+    static int trial;
-+    if (trial || fos_port_sharp_trial()) dirty |= D_HELP;       /* the seconds, and once more when it is over */
-+    trial = fos_port_sharp_trial();
-+#endif
-     if (page == PAGE_LENS)
-     {
-         const struct item *it = &pages[page].items[page_sel];
-@@ -1223,8 +1262,9 @@ void page_draw()
+@@ -1223,8 +1244,9 @@ void page_draw()
      {
          /* help for the selected row, fading in */
          float a = clampf(help_fade / 260.0f, 0, 1);
@@ -1073,9 +1055,18 @@ index 7e0f330..62d88a0 100644
      if (!(what & D_LIST)) return;
      fos_clip(cv, 0, P_LIST_Y - 2, PV_X - 4, P_LIST_Y + P_ROWS * P_ROW_H + 2);
 diff --git a/filmos/fos_shelf.c b/filmos/fos_shelf.c
-index ed6f9d3..fb460df 100644
+index ed6f9d3..d5f5cbe 100644
 --- a/filmos/fos_shelf.c
 +++ b/filmos/fos_shelf.c
+@@ -542,7 +542,7 @@ static void stage_bg(int y0, int y1)
+     }
+     stage_work(y0, y1);
+     if (y0 != 0 || y1 != FOS_H || stage_no_room) return;
+-    stage_kept = fos_port_alloc(FOS_W * FOS_H);
++    stage_kept = fos_port_spare(FOS_W * FOS_H);
+     if (stage_kept) memcpy(stage_kept, ui_bg, FOS_W * FOS_H);
+     else stage_no_room = 1;
+ }
 @@ -677,6 +677,10 @@ static void sm_load()
      sm_have = 0;
      sample_path(path, sizeof(path), list[target]);
@@ -1099,10 +1090,41 @@ index ed6f9d3..fb460df 100644
              break;
      }
      shelf_damage();
+diff --git a/filmos/fos_spr.c b/filmos/fos_spr.c
+index 3257f4a..fa73ee8 100644
+--- a/filmos/fos_spr.c
++++ b/filmos/fos_spr.c
+@@ -70,7 +70,7 @@ struct fos_spr *fos_spr_take(const struct fos_canvas *cv, const uint8_t *bg, int
+     for (int j = 0; j < h; j++)
+         size += row_runs(cv->px + (y + j) * cv->pitch + x, bg + (y + j) * cv->pitch + x, w, 0);
+ 
+-    struct fos_spr *s = fos_port_alloc(size);
++    struct fos_spr *s = fos_port_spare(size);
+     if (!s) return 0;
+     s->w = w; s->h = h; s->ox = x; s->oy = y; s->size = size;
+     uint8_t *out = (uint8_t *)s;
 diff --git a/filmos/fos_ui.c b/filmos/fos_ui.c
-index 4bb102b..2cc8ec5 100644
+index 4bb102b..a5b2ace 100644
 --- a/filmos/fos_ui.c
 +++ b/filmos/fos_ui.c
+@@ -187,7 +187,7 @@ void ui_bg_plain()
+         }
+     }
+     /* keep it for the next page, if there is room */
+-    buf_plain = fos_port_alloc(FOS_W * FOS_H);
++    buf_plain = fos_port_spare(FOS_W * FOS_H);
+     if (buf_plain) memcpy(buf_plain, ui_bg, FOS_W * FOS_H);
+ }
+ 
+@@ -608,7 +608,7 @@ void ui_go(int to, int arg, int how)
+      * is off */
+     int fades = fos_port_get(FS_FADE), fade = how == GO_FADE && fades;
+     if (!fades && buf_snap) { fos_port_free(buf_snap); buf_snap = 0; }
+-    if (fade && !buf_snap) buf_snap = fos_port_alloc(FOS_W * FOS_H);
++    if (fade && !buf_snap) buf_snap = fos_port_spare(FOS_W * FOS_H);
+     if (fade && buf_snap) memcpy(buf_snap, cv->px, FOS_W * FOS_H);
+     else fade = 0;
+     screen_from = screen;
 @@ -655,6 +655,14 @@ void ui_leave()
  
  /* ---------------------------------------------------------------- the loop */
@@ -1151,7 +1173,7 @@ index 4bb102b..2cc8ec5 100644
 +void ui_snap_again()
 +{
 +    if (!tr_len) return;
-+    buf_snap = fos_port_alloc(FOS_W * FOS_H);
++    buf_snap = fos_port_spare(FOS_W * FOS_H);
 +    if (buf_snap) memcpy(buf_snap, cv->px, FOS_W * FOS_H);
 +    else tr_len = 0;
 +}

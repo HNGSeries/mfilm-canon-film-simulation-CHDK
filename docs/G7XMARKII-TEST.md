@@ -63,8 +63,9 @@ Canon menu: image quality **RAW** or **RAW + JPEG**, *File Numbering* **Continuo
 | 6 | **PLAYBACK** | The prints; **SET** the sheet, lens ring zooms |
 | 7 | Develop another roll, **MENU** during it | It asks, then stops; the rest can be developed later |
 | 8 | Off, on, **Wi-Fi** | The same roll, frame count and settings |
-| 9 | Settings > Advanced > *Screen colour* > *Sharp screen* | Text twice as sharp: press **up** to keep it. If the screen is black or wrong, wait 10 seconds |
-| 10 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera |
+| 9 | Look at the left edge of the screen in M-Film | Nothing of the right edge there. *Sharp screen* is on by itself; Settings > Advanced > *Screen colour* turns it off |
+| 10 | Look along the shelf, change the language, shoot and develop | The prints come out, whatever was open before |
+| 11 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera |
 
 ## What to send back
 

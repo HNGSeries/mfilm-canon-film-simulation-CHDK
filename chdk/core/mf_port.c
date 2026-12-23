@@ -15,15 +15,13 @@
 #include "time.h"
 
 #include "fos.h"
+#include "fos_dev.h"
 #include "fos_ui.h"
 #include "mf_core.h"
 
 #define CARD            "A/"
 #define HOME            "A/MFILM"       /* the film OS's own folder is ML, as on Canon's EOS cameras: see real_path */
 #define CANON_KEEPS     (500 * 1024)    /* of its own memory, however much the darkroom would like */
-#ifndef SHARP_TRIAL_MS
-#define SHARP_TRIAL_MS  10000
-#endif
 
 /* ---- time ---- */
 
@@ -58,14 +56,39 @@ void fos_port_clock(char *buf, int size) {
     mf_snprintf(buf, size, "%s", text);
 }
 
-/* ---- memory ---- */
+/* ---- memory ----
+ *
+ * Developing needs 2 MB in one piece. Of the 4 MB there are, much more than that is always free, but not in
+ * one piece for long: one small thing that stays, such as a language's file, may come to lie in the middle.
+ * So these 2 MB are taken before anything else and kept for good, as a heap of their own, the lab. While
+ * nothing is developed the sharp screen is in it, and what the film OS keeps only to save time (fos_port_spare). */
+
+extern void *suba_init(void *heap, unsigned size, unsigned mincell, char *name);        /* core/suba.c */
+extern void *suba_alloc(void *heap, unsigned size, unsigned zero);
+extern int suba_free(void *heap, void *p);
+extern void suba_getmeminfo(void *, int *, int *, int *, int *, int *, int *);
+
+#define LAB_BYTES (FOS_PRINT_W * FOS_PRINT_H * 6 + 2048)        /* + the heap's own, and the sharp screen's alignment */
+static char *lab_mem;
+static void *lab;
+
+void mf_lab_init(void) {
+    lab_mem = malloc(LAB_BYTES);
+    if (lab_mem) lab = suba_init(lab_mem, LAB_BYTES, 8, "mf_lab");
+}
+
+static int lab_used(void) {
+    int used = 0, peak, count, avail, largest, blocks;
+    if (lab) suba_getmeminfo(lab, &used, &peak, &count, &avail, &largest, &blocks);
+    return used;
+}
 
 void mf_mem_log(const char *when) {
     cam_meminfo canon, all;
     GetMemInfo(&canon);
     GetCombinedMemInfo(&all);
-    mf_log("memory %s: %d KB free of M-Film's and Canon's, largest %d; Canon's alone %d KB", when, all.free_size / 1024,
-           all.free_block_max_size / 1024, canon.free_size / 1024);
+    mf_log("memory %s: %d KB free of M-Film's and Canon's, largest %d; Canon's alone %d KB; the lab's %d KB: %d in use", when,
+           all.free_size / 1024, all.free_block_max_size / 1024, canon.free_size / 1024, lab ? LAB_BYTES / 1024 : 0, lab_used() / 1024);
 }
 
 /* malloc looks in ARAM, then EXMEM, then Canon's own memory, of which a big piece is not even tried. */
@@ -90,7 +113,16 @@ void *fos_port_alloc(int size) {
     return NULL;
 }
 
-void fos_port_free(void *p) { if (p) free(p); }
+void *fos_port_spare(int size) {
+    void *p = lab ? suba_alloc(lab, size, 0) : NULL;
+    return p ? p : fos_port_alloc(size);
+}
+
+void fos_port_free(void *p) {
+    if (!p) return;
+    if (lab && (char *)p >= lab_mem && (char *)p < lab_mem + LAB_BYTES) suba_free(lab, p);
+    else free(p);
+}
 void *fos_port_keep(int size) { return fos_port_alloc(size); }
 void fos_port_unkeep(void *p) { fos_port_free(p); }
 
@@ -282,10 +314,9 @@ int mf_last_roll;
 static int set[FS_COUNT] = {
     [FS_HUD] = 1, [FS_LEDS] = 1, [FS_FOCUS] = 1, [FS_WIND] = 1,
     [FS_PLAYLOCK] = 1, [FS_BOOTANIM] = 1, [FS_DEBUG] = 1,
-    [FS_HUD_BATT] = 1, [FS_FADE] = 1,
+    [FS_HUD_BATT] = 1, [FS_FADE] = 1, [FS_SHARP] = 1,
 };
 static int changed;
-static int sharp_until;                 /* the sharp screen is on trial until then; 0: it is not */
 
 /* Two files, written in turn: with the power gone in the middle of one, the other is still whole.
  * The numbers are by place (FS_), so a setting keeps its place for ever; new ones are added at the end
@@ -328,7 +359,6 @@ void mf_settings_save(void) {
     s.seq = saved_seq + 1;
     s.last_roll = mf_last_roll;
     for (int i = 0; i < FS_COUNT; ++i) s.v[i] = set[i];
-    if (sharp_until) s.v[FS_SHARP] = 0;         /* not confirmed yet */
     s.sum = saved_sum(&s);
     void *f = fos_port_open(saved_path[s.seq & 1], 1);
     int ok = f && fos_port_write(f, &s, sizeof(s)) == (int)sizeof(s);
@@ -357,41 +387,24 @@ int fos_port_get(int s) {
     return s >= 0 && s < FS_COUNT ? set[s] : 0;
 }
 
+/* the lab emptied for it: canisters, backgrounds, the screen a fade starts from. They are drawn again. */
+static int sharp_on(void) {
+    ui_cans_free();
+    ui_spare_free();
+    int on = mf_screen_sharp(1);
+    ui_snap_again();
+    return on;
+}
+
 void fos_port_set(int s, int value) {
     if (s == FS_SHARP) {
-        if (value && sharp_until) {     /* seen, and kept */
-            sharp_until = 0;
-            mf_log("screen: sharp, kept");
-        } else {
-            if (value) {                /* the shelf's canisters may have the memory it needs; they are drawn again */
-                ui_cans_free();
-                ui_plain_free();
-            }
-            int on = mf_screen_sharp(value);
-            sharp_until = on ? fos_port_ms() + SHARP_TRIAL_MS : 0;
-            value = on;
-        }
+        value = value ? sharp_on() : mf_screen_sharp(0);
     }
-    if (s < 0 || s >= FS_COUNT || set[s] == value) {
-        if (s == FS_SHARP) changed = 1;
-        return;
-    }
+    if (s < 0 || s >= FS_COUNT || set[s] == value) return;
     set[s] = value;
     changed = 1;
     if (s == FS_DEBUG) mf_log_on = value;
     if (s == FS_SCR_SAT || s == FS_SCR_WARM || s == FS_SCR_BRIGHT) fos_port_palette();
-}
-
-int fos_port_sharp_trial() {
-    if (!sharp_until) return 0;
-    int left = sharp_until - fos_port_ms();
-    if (left > 0) return left;
-    mf_log("screen: sharp was not confirmed, back");
-    sharp_until = 0;
-    mf_screen_sharp(0);
-    set[FS_SHARP] = 0;
-    changed = 1;
-    return 0;
 }
 
 void mf_sharp_restore(void) {
@@ -402,10 +415,7 @@ void mf_sharp_restore(void) {
 
 void fos_port_roll(struct fos_roll *r) { mf_rolls_get(r); }
 
-int fos_port_abort() {
-    fos_port_sharp_trial();             /* over, on whatever page */
-    return mf_must_leave();
-}
+int fos_port_abort() { return mf_must_leave(); }
 
 void fos_port_action(int action, int a, int b) {
     switch (action) {
@@ -423,12 +433,11 @@ void fos_port_action(int action, int a, int b) {
             mf_busy = a;
             /* the sharp screen's memory is the darkroom's while it works */
             if (a) {
-                was_sharp = mf_screen_is_sharp() && !sharp_until;
-                sharp_until = 0;
+                was_sharp = mf_screen_is_sharp();
                 mf_screen_sharp(0);
             } else if (was_sharp) {
                 was_sharp = 0;
-                mf_screen_sharp(1);
+                sharp_on();
             }
             mf_mem_log(a ? "at developing" : "after developing");
             break;

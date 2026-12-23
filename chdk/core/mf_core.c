@@ -450,6 +450,7 @@ static int load_data(void) {
 }
 
 static int core_init(void) {
+    mf_lab_init();                      /* before anything else has memory */
     mf_card_init();
     mf_log("START M-Film %s, core %s, %s %s, CHDK %s-%s", fos_port_version(), MF_GIT_HASH, camera_info.platform, camera_info.platformsub,
            camera_info.build_number, camera_info.build_svnrev);
