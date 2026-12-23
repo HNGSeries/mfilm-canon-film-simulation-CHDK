@@ -8,7 +8,7 @@ The **M-Film core** ([chdk/core](../chdk/core/README.md)) for the **Canon PowerS
 |---|---|---|
 | Firmware | The core is built for 1.01a and 1.01b (CHDK's `101a` build). CHDK also has 110b (BETA) and 120a (ALPHA) | Other firmware needs its own build; the core refuses to start on it. **Do not update Canon's firmware**: 1.2.0 is the least tested CHDK build and nobody on the CHDK forum has managed to roll this camera back. |
 | Processor / OS | DIGIC 7, DryOS r58, Thumb-2 armv7-a | |
-| RAM (measured 2026-12-23) | ARAM 136 KB, a 4 MB EXMEM heap, Canon's heap about 1,300 KB free | Small prints (`720 x 480`); the film OS and its darkroom are fitted into the 4 MB |
+| RAM (measured 2026-12-23) | ARAM 136 KB, a 4 MB EXMEM heap, Canon's heap about 1,300 KB free | Small prints (`720 x 480`); the film OS and its darkroom are fitted into 4 MB. A fifth is asked for, for a darkroom as sharp as the rest (not tried on the camera yet) |
 | RAW | Canon `.CR2`, 14-bit lossless, active area `132,40 5472 x 3648`, black about 2048 | Decode, colour and JPEG worked on the camera (2026-12-23, build `baf697f`) |
 | Canon's rename | `RenameFile_Fut` crashes with a data abort (`ROMLOG`, 2026-12-23): the module's develop turned the camera off at *Saving* | Prints are kept in memory until they are complete and written once, straight to `.JPG`. Nothing is renamed or deleted. |
 | Files in `A/DCIM` | CHDK's `platform/g7x2/notes.txt`: creating or deleting non-Canon files there may crash the camera | M-Film only reads `.CR2` files in `DCIM`. Roll logs are in `A/MFILM/ROLLS/`. |
@@ -59,13 +59,24 @@ Canon menu: image quality **RAW** or **RAW + JPEG**, *File Numbering* **Continuo
 | 2 | Press **Wi-Fi** | The aperture opens on the name, then Home: right colours, nothing cut off, moves smoothly |
 | 3 | *Load film*: left, right, up, down on the shelf, **SET** | Canisters glide, the film winds in; `MFILM/ROLLS/ROLL_nnn.TXT`; nothing new in `DCIM` |
 | 4 | Take a picture, **SET** to wind on, take another | The viewfinder's strip under LiveView; the frame count goes up; the camera focuses and shoots as usual |
-| 5 | **Wi-Fi**, *Change film* or the roll, finish it, *Darkroom*, develop | The red light; each print appears while it develops; the camera stays on; `MFILM/PRINTS/<day>/` holds 720 x 480 JPEGs that open on a computer |
+| 5 | **Wi-Fi**, *Change film* or the roll, finish it, *Darkroom*, develop | The red light, as sharp as the other screens; each print appears while it develops; the camera stays on; `MFILM/PRINTS/<day>/` holds 720 x 480 JPEGs that open on a computer |
 | 6 | **PLAYBACK** | The prints; **SET** the sheet, lens ring zooms |
 | 7 | Develop another roll, **MENU** during it | It asks, then stops; the rest can be developed later |
 | 8 | Off, on, **Wi-Fi** | The same roll, frame count and settings |
 | 9 | Look at the left edge of the screen in M-Film | Nothing of the right edge there. *Sharp screen* is on by itself; Settings > Advanced > *Screen colour* turns it off |
 | 10 | Look along the shelf, change the language, shoot and develop | The prints come out, whatever was open before |
 | 11 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera |
+
+## Touch test (test builds only)
+
+A build whose id ends in `-touch` starts with a test the first time **Wi-Fi** is pressed. It finds out how the camera reads its touch screen; M-Film itself does not use touch yet.
+
+1. **SET**. The camera's program is copied to the card (32 MB, about a minute). Leave the camera on.
+2. Fingers off the screen, **SET**.
+3. Hold a finger on each of the five squares and press **SET** with the other hand. The square turns red for a moment while the camera saves.
+4. Fingers off, **SET**, and "Done". The test does not come back; **MENU** at the start puts it off to the next time.
+
+Send the folder `MFILM/TOUCH` as a zip. It contains Canon's firmware from your own camera: do not publish it.
 
 ## What to send back
 

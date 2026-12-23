@@ -45,6 +45,9 @@ int mf_screen_ready(void);              /* Canon's screen has started: something
 void mf_screen_dim(int on);
 int mf_screen_sharp(int on);            /* 720 x 480 instead of 360 x 240; what it is now */
 int mf_screen_is_sharp(void);
+#define MF_SHARP_ALIGN 256              /* mf_screen.c */
+#define MF_SHARP_BYTES (720 * 480 * 4 + 2 * MF_SHARP_ALIGN)
+extern void *mf_sharp_home;             /* so many for it alone, NULL: not that much memory (mf_port.c) */
 void mf_screen_log(void);               /* how long the flushes took since the last call */
 
 /* ---- mf_port.c ---- */
@@ -54,7 +57,7 @@ void mf_settings_save(void);            /* if they changed */
 void mf_sharp_restore(void);            /* the sharp screen, if it was kept */
 void mf_card_init(void);                /* the folders of A/MFILM */
 void *mf_read_whole(const char *path, int *size);       /* a file in malloc'ed memory, NULL: none */
-void mf_lab_init(void);                 /* the lab's memory, first of all */
+void mf_lab_init(void);                 /* the lab's memory and the sharp screen's, first of all */
 void mf_mem_log(const char *when);
 void mf_stat_log(void);                 /* how the film OS's animations ran, since the last call */
 extern int mf_last_roll;                /* the highest roll number ever given out, kept with the settings */
@@ -70,5 +73,9 @@ void mf_rolls_sync(void);               /* before the film OS opens: any frame t
 void mf_rolls_load(int film, int exposures);
 void mf_rolls_rewind(void);
 void mf_rolls_get(struct fos_roll *r);
+
+/* ---- mf_touch.c, with MF_TOUCH_TEST only ---- */
+
+void mf_touch_test(void);
 
 #endif /* MF_CORE_H */

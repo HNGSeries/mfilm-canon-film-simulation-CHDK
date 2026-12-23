@@ -229,6 +229,9 @@ static void run_film_os(void) {
     booted = 1;
     want_menu = want_iso = 0;
     last_key = t;
+#ifdef MF_TOUCH_TEST
+    mf_touch_test();
+#endif
     fos_ui_run(screen);
 
     int by_shutter = !k_open;

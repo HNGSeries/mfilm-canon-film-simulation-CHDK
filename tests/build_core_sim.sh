@@ -6,6 +6,7 @@
 # CORE_DIR is the folder chdk/build_core.sh built the core in: it leaves CHDK and the film OS there, both
 # with this repository's patches. -> OUT_DIR/core_sim, and OUT_DIR/a.CR2, b.CR2: made-up pictures, laid
 # out as this camera writes them. SIM_SAN= (empty) builds without the sanitizers, for the speed.
+# MF_TOUCH_TEST=1: with the touch test, for core_sim's mode of that name.
 set -euo pipefail
 CORE="$(cd "$2" && pwd)"
 CHDK_SRC="$CORE/chdk"
@@ -23,10 +24,11 @@ CFLAGS="-nostdinc -std=gnu11 -fno-builtin $SAN $TIMES -Wall -Wextra -Werror -Wno
  -I$REPO/chdk/core/inc -I$REPO/src -I$REPO/chdk/core $FOS -DMF_TARGET_CHDK -DMF_ROLLS_IN_MFILM -DCAM_DRAW_RGBA -DTHUMB_FW -DLOW_LEVEL
  -DUNCACHED=sim_uncached -DMF_GIT_HASH=\"${MF_GIT_HASH:-sim}\"
  -DPLATFORM=\"g7x2\" -DPLATFORMSUB=\"101a\" -DPLATFORMID=12988 -DCAM_DRYOS_REL=58 -DBUILD_NUMBER=\"sim\" -DBUILD_SVNREV=\"0\""
+[ -z "${MF_TOUCH_TEST:-}" ] || TOUCH="-DMF_TOUCH_TEST -include $REPO/tests/core_sim_touch.h"
 OBJS=""
 cc1() { gcc "${@:3}" -c "$1" -o "$OUT/o/$2.o" & OBJS="$OBJS $OUT/o/$2.o"; }
-for s in chdk/core/mf_core chdk/core/mf_port chdk/core/mf_screen chdk/core/mf_rolls src/mfilm_fmt src/mfilm_roll; do
-    cc1 "$REPO/$s.c" "$(basename "$s")" $CFLAGS
+for s in chdk/core/mf_core chdk/core/mf_port chdk/core/mf_screen chdk/core/mf_rolls chdk/core/mf_touch src/mfilm_fmt src/mfilm_roll; do
+    cc1 "$REPO/$s.c" "$(basename "$s")" $CFLAGS ${TOUCH:-}
 done
 cc1 "$REPO/tests/core_sim_ck.c" sim_ck $CFLAGS
 cc1 "$CHDK_SRC/core/suba.c" suba $CFLAGS -w
@@ -42,7 +44,7 @@ nm -g $OBJS | awk 'NF == 3 {print $3}' | sort -u | grep -v '^camera_info$\|^mode
 nm $CK | awk '$1 == "U" {print $2}' | grep -v '^__\|^_GLOBAL' | sort -u | comm -23 - "$OUT/defined" |
     awk '{print $1, "ck_" $1}' > "$OUT/renames"
 for o in $CK; do objcopy --redefine-syms="$OUT/renames" "$o"; done
-gcc -std=gnu11 $SAN $TIMES -Wall -Wextra -Werror $FOS "$REPO/tests/core_sim.c" $OBJS -lpthread -lm -o "$OUT/core_sim"
+gcc -std=gnu11 $SAN $TIMES ${TOUCH:-} -Wall -Wextra -Werror $FOS "$REPO/tests/core_sim.c" $OBJS -lpthread -lm -o "$OUT/core_sim"
 gcc -O2 -w -o "$OUT/mkcr2" "$FOS_SRC/sim/tools/mkcr2.c" -lm
 [ -s "$OUT/a.CR2" ] || "$OUT/mkcr2" "$OUT/a.CR2" --g7x2 --wb 2.0,1.6 --portrait --scene street
 [ -s "$OUT/b.CR2" ] || "$OUT/mkcr2" "$OUT/b.CR2" --g7x2 --wb 2.0,1.6 --scene street

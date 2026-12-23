@@ -61,7 +61,11 @@ void fos_port_clock(char *buf, int size) {
  * Developing needs 2 MB in one piece. Of the 4 MB there are, much more than that is always free, but not in
  * one piece for long: one small thing that stays, such as a language's file, may come to lie in the middle.
  * So these 2 MB are taken before anything else and kept for good, as a heap of their own, the lab. While
- * nothing is developed the sharp screen is in it, and what the film OS keeps only to save time (fos_port_spare). */
+ * nothing is developed, what the film OS keeps only to save time is in it (fos_port_spare).
+ *
+ * The sharp screen's 1.3 MB are taken next and kept, too, so that the darkroom is as sharp as the rest. That
+ * asks for a fifth megabyte (chdk/core/chdk.patch, memmgmt.c). Should the camera give only four, the sharp
+ * screen is in the lab, and off while a roll develops. */
 
 extern void *suba_init(void *heap, unsigned size, unsigned mincell, char *name);        /* core/suba.c */
 extern void *suba_alloc(void *heap, unsigned size, unsigned zero);
@@ -69,12 +73,16 @@ extern int suba_free(void *heap, void *p);
 extern void suba_getmeminfo(void *, int *, int *, int *, int *, int *, int *);
 
 #define LAB_BYTES (FOS_PRINT_W * FOS_PRINT_H * 6 + 2048)        /* + the heap's own, and the sharp screen's alignment */
+#define THE_REST (1500 * 1024)          /* what must be left for all that is in neither: it takes 1.1 MB at most */
 static char *lab_mem;
 static void *lab;
+void *mf_sharp_home;
 
 void mf_lab_init(void) {
+    cam_meminfo ex;
     lab_mem = malloc(LAB_BYTES);
     if (lab_mem) lab = suba_init(lab_mem, LAB_BYTES, 8, "mf_lab");
+    if (GetExMemInfo(&ex) && ex.free_block_max_size >= MF_SHARP_BYTES + THE_REST) mf_sharp_home = malloc(MF_SHARP_BYTES);
 }
 
 static int lab_used(void) {
@@ -87,8 +95,9 @@ void mf_mem_log(const char *when) {
     cam_meminfo canon, all;
     GetMemInfo(&canon);
     GetCombinedMemInfo(&all);
-    mf_log("memory %s: %d KB free of M-Film's and Canon's, largest %d; Canon's alone %d KB; the lab's %d KB: %d in use", when,
-           all.free_size / 1024, all.free_block_max_size / 1024, canon.free_size / 1024, lab ? LAB_BYTES / 1024 : 0, lab_used() / 1024);
+    mf_log("memory %s: %d KB free of M-Film's and Canon's, largest %d; Canon's alone %d KB; the lab's %d KB: %d in use; %s", when,
+           all.free_size / 1024, all.free_block_max_size / 1024, canon.free_size / 1024, lab ? LAB_BYTES / 1024 : 0, lab_used() / 1024,
+           mf_sharp_home ? "the sharp screen's own" : "none for the sharp screen alone");
 }
 
 /* malloc looks in ARAM, then EXMEM, then Canon's own memory, of which a big piece is not even tried. */
@@ -389,6 +398,7 @@ int fos_port_get(int s) {
 
 /* the lab emptied for it: canisters, backgrounds, the screen a fade starts from. They are drawn again. */
 static int sharp_on(void) {
+    if (mf_sharp_home) return mf_screen_sharp(1);
     ui_cans_free();
     ui_spare_free();
     int on = mf_screen_sharp(1);
@@ -431,8 +441,10 @@ void fos_port_action(int action, int a, int b) {
         case FA_BUSY: {
             static int was_sharp;
             mf_busy = a;
-            /* the sharp screen's memory is the darkroom's while it works */
-            if (a) {
+            /* without memory of its own, the sharp screen's is the darkroom's while it works */
+            if (mf_sharp_home) {
+                was_sharp = 0;
+            } else if (a) {
                 was_sharp = mf_screen_is_sharp();
                 mf_screen_sharp(0);
             } else if (was_sharp) {

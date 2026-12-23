@@ -2,14 +2,14 @@
  * folder as the card, threads as the camera's tasks, a scripted keyboard, CHDK's RGBA layer, and the
  * camera's memory, handed out by CHDK's own allocator.
  *
- *   core_sim CARD_DIR SHOTS_DIR A.CR2 B.CR2 [again | sharp]
+ *   core_sim CARD_DIR SHOTS_DIR A.CR2 B.CR2 [again | sharp | touch]
  *
  * tests/build_core_sim.sh compiles the core against CHDK's headers and renames every CHDK function it
  * calls to ck_...; those are defined here and in core_sim_ck.c. The run goes through a whole roll the
  * way a person would: power on, Wi-Fi, load a film, shoot, wind on, rewind, develop, look at the prints,
  * delete them, change settings. "again" is the camera turned on once more with the same card, "sharp" a
  * new card, the sharp screen off and on after the shelf, and a roll developed with a language's file in
- * memory. It fails when a key goes to the wrong side, the wrong screen shows (every text drawn is listed), a file is
+ * memory. "touch", in a build for it, is the touch test. It fails when a key goes to the wrong side, the wrong screen shows (every text drawn is listed), a file is
  * wrong, memory runs out, or the core calls rename() or remove() (Canon's rename crashes the G7 X Mark
  * II) or writes into A/DCIM. */
 
@@ -96,10 +96,12 @@ void ck_DebugAssert(char *file, int line) { CHECK(0, "the heap is damaged: %s:%d
 long ck_sprintf(char *o, const char *f, ...) { *o = 0; puts(f); return 0; }
 
 /* Memory: ARAM, then EXMEM, then Canon's. SIM_HEAP=pc: a malloc of the PC's for each piece, so that a
- * sanitizer sees a write past the end of one; else CHDK's allocator in two blocks of the camera's size. */
+ * sanitizer sees a write past the end of one; else CHDK's allocator in two blocks of the camera's size.
+ * SIM_EXMEM=4096: the camera gives only 4 MB of the 5 that are asked for. */
 #define ARAM (136 * 1024)
-#define EXMEM (4096 * 1024)
+#define EXMEM_MAX (5120 * 1024)
 #define CANON (1200 * 1024)
+static int exmem_size = EXMEM_MAX, lab_size;
 static int on_pc, canon_used, canon_peak, pc_used, pc_peak;
 static pthread_mutex_t mem_lock = PTHREAD_MUTEX_INITIALIZER;
 struct head { long size, canon; };
@@ -130,11 +132,11 @@ static void blocks(const char *what) {
 }
 
 void *ck_malloc(long n) {
-    if (on_pc && n > 720 * 480 * 6) return NULL;        /* not the lab's heap: each piece of it from the PC, for AddressSanitizer */
+    if (on_pc && n > 720 * 480 * 6) return lab_size = (int)n, NULL;        /* not the lab's heap: each piece of it from the PC, for AddressSanitizer */
     pthread_mutex_lock(&mem_lock);
     void *p = on_pc ? NULL : sim_heap_alloc((int)n);
     if (!p) {
-        int canon = !on_pc || pc_used + n > ARAM + EXMEM;
+        int canon = !on_pc || pc_used + n > ARAM + exmem_size;
         if (!canon || canon_used + n <= CANON) {
             struct head *h = malloc(sizeof(*h) + (size_t)n);
             h->size = n;
@@ -190,14 +192,17 @@ void ck_GetMemInfo(ck_mem_t *m) { memset(m, 0, sizeof(*m)); m->free = m->max_blo
 int ck_GetExMemInfo(ck_mem_t *m) {
     int used, peak;
     memset(m, 0, sizeof(*m));
-    if (on_pc) m->free = m->max_block = ARAM + EXMEM - pc_used;
+    if (on_pc) {
+        m->free = m->max_block = exmem_size - lab_size - pc_used;
+        lab_size = 0;                   /* the core has just asked for the lab: from now on each piece of it counts */
+    }
     else sim_heap_info(1, &used, &peak, &m->free, &m->max_block);
     return 1;
 }
 void ck_GetCombinedMemInfo(ck_mem_t *m) {
     int used, peak, largest;
     ck_GetMemInfo(m);
-    if (on_pc) { m->free += ARAM + EXMEM - pc_used; m->max_block = m->free; return; }
+    if (on_pc) { m->free += ARAM + exmem_size - pc_used; m->max_block = m->free; return; }
     for (int i = 0; i < 2; ++i) {
         int left;
         sim_heap_info(i, &used, &peak, &left, &largest);
@@ -457,10 +462,10 @@ static int stack_used(void) {
 static void start(void) {
     pthread_t t;
     extern void fos_gfx_init(void);
-    static char aram[ARAM] __attribute__((aligned(16))), exmem[EXMEM] __attribute__((aligned(16)));
+    static char aram[ARAM] __attribute__((aligned(16))), exmem[EXMEM_MAX] __attribute__((aligned(16)));
     fos_text_trace = traced;
     sim_heap(0, aram, ARAM);
-    sim_heap(1, exmem, EXMEM);
+    sim_heap(1, exmem, exmem_size);
     sim_canon_menu(0);
     pthread_create(&t, NULL, kbd_task, NULL);
     pthread_attr_t a;
@@ -504,7 +509,12 @@ static int developed_times(void) {
     return n;
 }
 static int developed(int before) {
-    for (int i = 0; i < 900 && developed_times() == before; ++i) usleep(100000);
+    int coarse = 0;
+    for (int i = 0; i < 900 && developed_times() == before; ++i) {
+        coarse |= !ck_mf_sharp_layer;
+        usleep(100000);
+    }
+    CHECK(coarse == (exmem_size < EXMEM_MAX), "the darkroom is %s with %d KB", coarse ? "not sharp" : "sharp", exmem_size / 1024);
     return developed_times() == before + 1;
 }
 /* the camera turned on again: what it has to remember */
@@ -695,6 +705,83 @@ static int sharp_after_shelf(void) {
     return done();
 }
 
+#ifdef MF_TOUCH_TEST
+char ck_sim_rom[SIM_ROM_BYTES];
+unsigned ck_sim_data[SIM_DATA_WORDS];
+
+/* what a finger on square i changes: a word in the first piece that is compared, and the last word of all */
+static void finger(int i) {
+    ck_sim_data[77] = i ? 1000 + i : 0;
+    ck_sim_data[SIM_DATA_WORDS - 1] = i;
+}
+
+static int touch(void) {
+    for (int i = 0; i < SIM_ROM_BYTES; ++i) ck_sim_rom[i] = (char)(i * 7 + i / 4096);
+    for (int i = 0; i < SIM_DATA_WORDS - 1; ++i) ck_sim_data[i] = i == 77 ? 0 : i * 3;
+    start();
+    core_spytask_can_start();
+    ck_chdk_rgba = (unsigned char *)layer;
+    CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
+    press(WIFI);
+    CHECK(wait_for("Touch test", 4000), "the touch test does not begin");
+    usleep(300000);
+    shot("touch-ask");
+    press(MENU);
+    CHECK(wait_for("HOME", 6000), "MENU does not go past it to home");
+    CHECK(!file_has("MFILM/TOUCH/ROM.BIN", NULL), "written without being asked");
+    press(WIFI);
+    check_screen_gone("touch test not wanted");
+    hush();
+    press(WIFI);
+    CHECK(wait_for("Touch test", 4000), "the touch test is not asked again");
+    press(SET);
+    CHECK(wait_for("Take your fingers off", 20000), "the camera's program is not copied");
+    press(SET);
+    CHECK(wait_for("Hold a finger on the square", 8000), "no first square");
+    for (int i = 1; i <= 5; ++i) {
+        usleep(300000);
+        if (i < 3) shot(i == 1 ? "touch-1" : "touch-2");
+        finger(i);
+        hush();
+        press(SET);
+        CHECK(wait_for(i < 5 ? "The next square" : "Take your fingers off", 8000), "nothing after square %d", i);
+    }
+    finger(0);
+    press(SET);
+    CHECK(wait_for("Done", 8000), "not done");
+    shot("touch-done");
+    hush();
+    press(SET);
+    CHECK(wait_for("HOME", 6000), "home after the touch test");
+    size_t n;
+    char *b = file_text("MFILM/TOUCH/ROM.BIN", &n);
+    CHECK(b && n == SIM_ROM_BYTES && !memcmp(b, ck_sim_rom, n), "ROM.BIN");
+    free(b);
+    b = file_text("MFILM/TOUCH/RAM.BIN", &n);
+    CHECK(b && n == sizeof(ck_sim_data) && !memcmp(b, ck_sim_data, n), "RAM.BIN");
+    free(b);
+    for (int i = 0; i <= 6; ++i) {
+        char name[40];
+        unsigned at[2] = { (unsigned)(unsigned long)&ck_sim_data[77], (unsigned)(unsigned long)&ck_sim_data[SIM_DATA_WORDS - 1] };
+        snprintf(name, sizeof(name), "MFILM/TOUCH/DIFF_%d.BIN", i);
+        b = file_text(name, &n);
+        unsigned *d = (unsigned *)b, v = (unsigned)i;
+        if (i == 0 || i == 6) CHECK(b && n == 0, "DIFF_%d with no finger: %d bytes", i, (int)n);
+        else CHECK(b && n == 16 && d[0] == at[0] && d[1] == 1000 + v && d[2] == at[1] && d[3] == v, "DIFF_%d: %d bytes", i, (int)n);
+        free(b);
+    }
+    CHECK(file_has("MFILM/TOUCH/DONE.TXT", "DIFF_5 640,400"), "DONE.TXT");
+    press(WIFI);
+    check_screen_gone("touch");
+    hush();
+    press(WIFI);
+    CHECK(wait_for("HOME", 4000) && !heard("Touch test"), "the touch test comes back");
+    press(WIFI);
+    check_screen_gone("touch");
+    return done();
+}
+#endif
+
 int main(int argc, char **argv) {
     if (argc < 5) return 2;
     card = realpath(argv[1], NULL);
@@ -702,7 +789,11 @@ int main(int argc, char **argv) {
     sample[0] = realpath(argv[3], NULL);
     sample[1] = realpath(argv[4], NULL);
     if (!card || !shots || !sample[0] || !sample[1]) { fprintf(stderr, "no such file or folder\n"); return 2; }
+    if (getenv("SIM_EXMEM")) exmem_size = atoi(getenv("SIM_EXMEM")) * 1024;
     on_pc = getenv("SIM_HEAP") && !strcmp(getenv("SIM_HEAP"), "pc");
+#ifdef MF_TOUCH_TEST
+    if (argc > 5 && !strcmp(argv[5], "touch")) return touch();
+#endif
     if (argc > 5) return !strcmp(argv[5], "sharp") ? sharp_after_shelf() : again();
     libc_parts();
 

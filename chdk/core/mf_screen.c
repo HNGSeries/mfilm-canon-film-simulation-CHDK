@@ -183,7 +183,7 @@ int mf_screen_is_sharp(void) { return mf_sharp_layer != 0; }
 /* The camera reads the layer from an address of so many bytes, rounded down. With 64 the picture was 16
  * pixels too far to the right on a G7 X Mark II, and the end of each row stood at the left of the next.
  * CHDK's own layer is at one of 256. It is more than a cache line, too: ours shares none with others. */
-#define ALIGN       256
+#define ALIGN       MF_SHARP_ALIGN
 
 #ifdef UNCACHED                         /* tests/build_core_sim.sh */
 extern uint32_t *UNCACHED(void *mem);
@@ -201,9 +201,9 @@ static uint32_t *uncached(void *mem) {
 #define UNCACHED uncached
 #endif
 
-/* umalloc's memory is Canon's, which has not as much. This is in the lab's (mf_port.c). */
+/* umalloc's memory is Canon's, which has not as much. This is M-Film's own (mf_port.c). */
 static int sharp_alloc(void) {
-    sharp_mem = fos_port_spare(SHARP_BYTES + 2 * ALIGN);
+    sharp_mem = mf_sharp_home ? mf_sharp_home : fos_port_spare(MF_SHARP_BYTES);
     if (!sharp_mem) return 0;
     sharp = UNCACHED((void *)(((unsigned long)sharp_mem + ALIGN - 1) & ~(unsigned long)(ALIGN - 1)));
     return 1;
@@ -224,8 +224,10 @@ int mf_screen_sharp(int on) {
     } else if (!on && sharp) {
         mf_sharp_layer = 0;
         if (chdk_rgba) vid_bitmap_refresh();
-        msleep(100);                    /* the camera may still be reading it for the picture on show */
-        fos_port_free(sharp_mem);
+        if (sharp_mem != mf_sharp_home) {
+            msleep(100);                /* the camera may still be reading it for the picture on show */
+            fos_port_free(sharp_mem);
+        }
         sharp = 0;
         mf_screen_dirty(0, FOS_H);
     }

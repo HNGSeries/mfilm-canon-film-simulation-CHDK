@@ -7,6 +7,8 @@
 # cameras on top of it (chdk/core/README.md). It is built for the PowerShot G7 X Mark II with firmware
 # 1.01a or 1.01b (CHDK's g7x2 / 101a port) only.
 #
+# MF_TOUCH_TEST=1: a build for a test, which begins with chdk/core/mf_touch.c.
+#
 # Both source trees are only read. Steps:
 #   1. copy CHDK to out_dir/chdk and the film OS to out_dir/filmos, at the revisions below, and apply
 #      chdk/core/chdk.patch and chdk/core/filmos.patch
@@ -44,6 +46,7 @@ else
         GIT_HASH="$GIT_HASH-dirty"
     fi
 fi
+[ -z "${MF_TOUCH_TEST:-}" ] || GIT_HASH="$GIT_HASH-touch"
 case "$GIT_HASH" in *[!0-9a-z-]*) echo "FAIL: odd git hash '$GIT_HASH'"; exit 1 ;; esac
 echo "CHDK $CHDK_VER, arm-none-eabi-gcc $GCC_VER, git $GIT_HASH, $CAM $FW"
 
@@ -72,7 +75,7 @@ FOS_VER="$(tr -d ' \r\n' < "$E/VERSION")"
 mkdir -p "$T/bin"
 echo "BUILD_SVNREV := 0" > "$T/revision.inc"
 ARGS=(PLATFORM=$CAM PLATFORMSUB=$FW OPT_GEN_SIGS= OPT_GEN_STUBS= OPT_CAPSTONE_TOOLS= OPT_PTP= OPT_CURVES= OPT_DEBUGGING=
-      "MFILM_REPO=$REPO" "MFILM_FOS=$FOS" "MF_DEFS=-DMF_GIT_HASH=\\\"$GIT_HASH\\\" -DMFILM_VERSION=\\\"$FOS_VER\\\"")
+      "MFILM_REPO=$REPO" "MFILM_FOS=$FOS" "MF_DEFS=-DMF_GIT_HASH=\\\"$GIT_HASH\\\" -DMFILM_VERSION=\\\"$FOS_VER\\\"${MF_TOUCH_TEST:+ -DMF_TOUCH_TEST}")
 echo "building (log: $OUT/build.log)"
 : > "$OUT/build.log"
 mk() { make -C "$T/$1" "${ARGS[@]}" "${@:2}" >> "$OUT/build.log" 2>&1 || { tail -30 "$OUT/build.log"; echo "FAIL: $1"; exit 1; }; }
