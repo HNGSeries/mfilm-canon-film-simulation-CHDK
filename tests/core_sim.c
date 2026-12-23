@@ -17,7 +17,6 @@
 #include <execinfo.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -93,7 +92,7 @@ int ck_CreateBinarySemaphore(char *name, int start) { (void)name; (void)start; r
 int ck_TakeSemaphore(int s, int ms) { (void)s; (void)ms; return 0; }
 void ck_GiveSemaphore(int s) { (void)s; }
 void ck_DebugAssert(char *file, int line) { CHECK(0, "the heap is damaged: %s:%d", file, line); abort(); }
-long ck_sprintf(char *o, const char *f, ...) { va_list v; va_start(v, f); int n = vsprintf(o, f, v); va_end(v); puts(o); return n; }
+long ck_sprintf(char *o, const char *f, ...) { *o = 0; puts(f); return 0; }
 
 /* Memory: ARAM, then EXMEM, then Canon's. SIM_HEAP=pc: a malloc of the PC's for each piece, so that a
  * sanitizer sees a write past the end of one; else CHDK's allocator in two blocks of the camera's size. */
@@ -160,7 +159,12 @@ void ck_free(void *p) {
     }
     pthread_mutex_unlock(&mem_lock);
 }
-void *ck_umalloc(long n) { return ck_malloc(n); }
+static const uint32_t *sharp_px;        /* what the core asked for as its sharp layer */
+void *ck_umalloc(long n) {
+    void *p = ck_malloc(n);
+    if (n == 720 * 480 * 4) sharp_px = p;
+    return p;
+}
 void ck_ufree(void *p) { ck_free(p); }
 void ck_GetMemInfo(ck_mem_t *m) { memset(m, 0, sizeof(*m)); m->free = m->max_block = CANON - canon_used; }
 int ck_GetExMemInfo(ck_mem_t *m) {
@@ -250,7 +254,6 @@ static uint32_t live(int x, int y) {
     if (y > 290 + (x / 90 % 2) * 50 + x % 37 / 6) { r = 44; g = 38; b = 42; }
     return (uint32_t)(r << 16 | g << 8 | b);
 }
-static const uint32_t *sharp_px;        /* what the core asked for as its sharp layer */
 
 static void shown(uint8_t *rgb) {       /* 720 x 480 */
     int left = (ck_bm_w - 360) / 2, top = (ck_bm_h - 240) / 2;
@@ -315,8 +318,11 @@ static int heard(const char *t) {
 }
 static int wait_for(const char *t, int ms) {
     for (long t0 = ck_get_tick_count(); ck_get_tick_count() - t0 < ms; usleep(5000)) if (heard(t)) { usleep(450000); return 1; }
-    printf("  heard:");
-    for (int i = 0; i < said_n; i += (int)strlen(said + i) + 1) printf(" [%s]", said + i);
+    printf("  not [%s] but:", t);
+    for (int i = 0, k; i < said_n; i += (int)strlen(said + i) + 1) {
+        for (k = 0; k < i && strcmp(said + k, said + i); ) k += (int)strlen(said + k) + 1;
+        if (k == i) printf(" [%s]", said + i);
+    }
     printf("\n");
     return 0;
 }
@@ -437,10 +443,12 @@ static void memory(const char *what) {
     }
     printf(" Canon's %d KB, %d at most\n", canon_used / 1024, canon_peak / 1024);
 }
+static int allowed_oom;                 /* the sharp screen leaves less: the shelf then keeps fewer canisters */
 static int done(void) {
     size_t n = 0;
     char *log = file_text("MFILM/MFILM.LOG", &n);
-    CHECK(log && !strstr(log, "memory: no "), "memory ran out");
+    CHECK(log, "no log");
+    if (!allowed_oom) CHECK(!strstr(log, "memory: no "), "memory ran out");
     free(log);
     CHECK(open_files == 0, "%d files left open", open_files);
     printf(failed ? "core_sim: %d checks FAILED\n" : "core_sim: all checks passed\n", failed);
@@ -448,18 +456,30 @@ static int done(void) {
     _exit(failed != 0);
 }
 
-static int developed(void) {
-    for (int i = 0; i < 900 && !file_has("MFILM/MFILM.LOG", "after developing"); ++i) usleep(100000);
-    return file_has("MFILM/MFILM.LOG", "after developing");
+/* how often the log says that developing ended */
+static int developed_times(void) {
+    size_t len = 0;
+    int n = 0;
+    char *b = file_text("MFILM/MFILM.LOG", &len);
+    for (const char *p = b; p && (p = strstr(p, "after developing")); ++p) ++n;
+    free(b);
+    return n;
+}
+static int developed(int before) {
+    for (int i = 0; i < 900 && developed_times() == before; ++i) usleep(100000);
+    return developed_times() == before + 1;
 }
 /* the camera turned on again: what it has to remember */
 static int again(void) {
+    int before = developed_times();
+    allowed_oom = 1;
     start();
     core_spytask_can_start();
     ck_chdk_rgba = (unsigned char *)layer;
     CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
     press(WIFI);
     CHECK(wait_for("HOME", 6000), "home after the boot animation");
+    CHECK(ck_mf_sharp_layer, "the sharp screen was not remembered");
     CHECK(heard("2 of 36"), "the roll in the camera");
     shot("again-home");
     /* all over the shelf, a photograph of a film, and then the darkroom: 2 MB in one piece all the same */
@@ -472,6 +492,7 @@ static int again(void) {
     press(PLAYBACK);
     usleep(1500000);
     shot("again-sample");
+    CHECK(!heard("No sample"), "no sample");
     press(RIGHT);
     usleep(1200000);
     shot("again-sample-2");
@@ -484,6 +505,8 @@ static int again(void) {
     press(DOWN);
     press(SET);
     CHECK(wait_for("Darkroom", 3000), "the darkroom");
+    usleep(400000);
+    press(UP);
     press(SET);                                     /* finish the roll in the camera */
     usleep(500000);
     press(SET);
@@ -495,17 +518,15 @@ static int again(void) {
     usleep(600000);
     shot("again-ask");
     press(SET);
-    CHECK(developed(), "not developed");
+    CHECK(developed(before), "not developed");
+    CHECK(ck_mf_sharp_layer, "the sharp screen is not back after developing");
     usleep(1500000);
     shot("again-developed");
     memory("developed again");
     CHECK(file_has("MFILM/DARKROOM/R002/F02.BMP", NULL), "no print");
     press(WIFI);
     check_screen_gone("developed");
-    press(WIFI);
-    CHECK(wait_for("COLOUR", 3000), "the shelf");
-    press(MENU);
-    usleep(300000);
+    hush();
     press(WIFI);
     CHECK(wait_for("HOME", 3000), "home");
     press(RING);
@@ -545,14 +566,19 @@ int main(int argc, char **argv) {
     usleep(3700000);
     CHECK(!layer_used(), "the power-on label stays");
 
-    /* Wi-Fi: the boot animation, then the shelf: there is no film in the camera */
+    /* Wi-Fi: the boot animation, then home, and SET opens the shelf: there is no film in the camera */
     hush();
     filming = 1;
     press_ours(WIFI);
     CHECK(shutdown_held, "auto power off is not held");
     usleep(500000);
     shot("boot");
-    CHECK(wait_for("FILM", 6000), "the shelf");
+    CHECK(wait_for("HOME", 6000), "home");
+    usleep(600000);
+    shot("home-empty");
+    hush();
+    press(SET);
+    CHECK(wait_for("COLOUR", 3000), "the shelf");
     usleep(900000);
     shot("shelf");
     for (int i = 0; i < 3; ++i) turn(101);
@@ -639,7 +665,7 @@ int main(int argc, char **argv) {
     usleep(200000);
     shot("developing-dim");
     press(RING);
-    CHECK(developed(), "not developed");
+    CHECK(developed(0), "not developed");
     usleep(1500000);
     shot("developed");
     memory("developed");
@@ -694,7 +720,10 @@ int main(int argc, char **argv) {
     usleep(900000);
     hush();
     press(WIFI);
-    CHECK(wait_for("FILM", 3000), "the shelf with no roll in");
+    CHECK(wait_for("HOME", 3000), "home with no roll in");
+    hush();
+    press(SET);
+    CHECK(wait_for("COLOUR", 3000), "the shelf");
     press(SET);
     for (int i = 0; i < 800 && shutdown_held; ++i) usleep(10000);
     check_screen_gone("loaded 2");
@@ -716,6 +745,29 @@ int main(int argc, char **argv) {
     shot("settings-stamp");
     memory("settings");
 
+    /* the sharp screen: on trial, back by itself; then kept */
+    hush();
+    press(UP);
+    for (int i = 0; i < 4; ++i) press(DOWN);
+    press(RIGHT);
+    CHECK(wait_for("LEDs on half-press", 3000), "advanced settings");
+    for (int i = 0; i < 12 && !heard("Match these colours"); ++i) { press(DOWN); usleep(100000); }
+    press(RIGHT);
+    CHECK(wait_for("Sharp screen", 3000), "screen settings");
+    press(RIGHT);
+    usleep(300000);
+    CHECK(ck_mf_sharp_layer, "not sharp");
+    CHECK(heard("Press UP to keep it"), "the trial is not explained");
+    shot("sharp-trial");
+    usleep(SHARP_TRIAL_MS * 1000);
+    CHECK(!ck_mf_sharp_layer, "the sharp screen did not go back by itself");
+    press(RIGHT);
+    usleep(300000);
+    press(UP);
+    usleep(300000);
+    memory("sharp");
+    shot("sharp");
+
     /* a half press: closed at once, and Canon sees it on the same poll */
     key_down[HALF] = 1;
     wait_polls(2);
@@ -734,6 +786,7 @@ int main(int argc, char **argv) {
     usleep(300000);
     CHECK(layer_used() == 360 * 240, "HDMI: %d pixels", layer_used());
     CHECK(layer[15 * 480 + 60] && !layer[14 * 480 + 60] && !layer[15 * 480 + 59], "HDMI: not centred");
+    shot("hdmi");
     ck_bm_w = 360; ck_bm_h = 240;
     ck_vid_bitmap_erase();
     ck_display_needs_refresh = 1;

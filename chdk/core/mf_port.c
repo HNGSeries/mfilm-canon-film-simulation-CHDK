@@ -15,12 +15,15 @@
 #include "time.h"
 
 #include "fos.h"
+#include "fos_ui.h"
 #include "mf_core.h"
 
 #define CARD            "A/"
 #define HOME            "A/MFILM"       /* the film OS's own folder is ML, as on Canon's EOS cameras: see real_path */
 #define CANON_KEEPS     (500 * 1024)    /* of its own memory, however much the darkroom would like */
+#ifndef SHARP_TRIAL_MS
 #define SHARP_TRIAL_MS  10000
+#endif
 
 /* ---- time ---- */
 
@@ -66,7 +69,7 @@ void mf_mem_log(const char *when) {
 }
 
 /* malloc looks in ARAM, then EXMEM, then Canon's own memory, of which a big piece is not even tried. */
-void *fos_port_alloc(int size) {
+static void *get(int size) {
     cam_meminfo canon, ex;
     GetMemInfo(&canon);
     void *p = canon.free_size - size >= CANON_KEEPS || (GetExMemInfo(&ex) && ex.free_block_max_size >= size + 32) ? malloc(size) : NULL;
@@ -75,6 +78,13 @@ void *fos_port_alloc(int size) {
         if (canon.free_size >= CANON_KEEPS) return p;
         free(p);
     }
+    return NULL;
+}
+
+void *fos_port_alloc(int size) {
+    void *p = get(size);
+    if (!p && ui_plain_free()) p = get(size);
+    if (p) return p;
     mf_log("memory: no %d KB", size / 1024);
     mf_mem_log("then");
     return NULL;

@@ -178,9 +178,21 @@ void mf_screen_dim(int on) {
 
 int mf_screen_is_sharp(void) { return mf_sharp_layer != 0; }
 
+/* At the low end of EXMEM, where nothing else is: what is asked for next comes from the high end of the
+ * free block, and the darkroom gets this and the free block above it back as one piece. */
+static uint32_t *sharp_alloc(void) {
+    const int size = FOS_W * FOS_H * 4 + 256;
+    cam_meminfo ex;
+    if (!GetExMemInfo(&ex) || ex.free_block_max_size < size) return NULL;
+    void *above = ex.free_block_max_size - size > 1024 ? malloc(ex.free_block_max_size - size) : NULL;
+    uint32_t *p = umalloc(FOS_W * FOS_H * 4);
+    if (above) free(above);
+    return p;
+}
+
 int mf_screen_sharp(int on) {
     if (on && !sharp) {
-        sharp = umalloc(FOS_W * FOS_H * 4);
+        sharp = sharp_alloc();
         if (!sharp) {
             mf_log("screen: no memory for the sharp one");
             return 0;

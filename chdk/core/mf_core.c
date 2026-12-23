@@ -225,10 +225,7 @@ static void run_film_os(void) {
     disable_shutdown();
     mf_screen_clear();
     mf_rolls_sync();
-    if (screen == FOS_OPEN_HOME) {
-        if (!booted && fos_port_get(FS_BOOTANIM)) screen = FOS_OPEN_BOOT;       /* then the shelf, or home with a roll in */
-        else if (!mf_roll.loaded) screen = FOS_OPEN_SHELF;
-    }
+    if (screen == FOS_OPEN_HOME && !booted && fos_port_get(FS_BOOTANIM)) screen = FOS_OPEN_BOOT;        /* and then home */
     booted = 1;
     want_menu = want_iso = 0;
     last_key = t;
