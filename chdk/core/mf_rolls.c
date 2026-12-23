@@ -35,7 +35,7 @@ static char top[12];                    /* its folder, "" = there is none yet */
 static int newest;                      /* its number, 0 = the folder is empty */
 
 static long counter;                    /* Canon's, when it was last looked at */
-static int look_until, look_next;       /* a picture is expected on the card */
+static int look_until, look_next, look_folder;  /* a picture is expected on the card */
 static int shot_av96;
 
 /* the lab writes numbers up to 999 only */
@@ -123,10 +123,7 @@ static int add_frame(const char *folder, const char *file, int av96) {
     mf_snprintf(path, sizeof(path), DCIM "/%s/%s", folder, file);
     mf_time_text(when, sizeof(when), stat(path, &st) == 0 ? st.st_mtime : 0);
     fstop[0] = 0;
-    if (av96 > 0) {
-        int i = (av96 + 16) / 32;
-        fos_format_fstop(fstop, sizeof(fstop), i >= fos_nfstops ? fos_nfstops - 1 : i);
-    }
+    if (av96 > 0) fos_format_fstop(fstop, sizeof(fstop), mf_fstop(av96));
     if (strcmp(folder, log_folder) != 0) {
         if (mf_roll_append_folder(log_file, folder) != MF_ERR_NONE) return 0;
         mf_snprintf(log_folder, sizeof(log_folder), "%s", folder);
@@ -151,8 +148,9 @@ static void known(void *ctx, int no, const char *file) {
     mf_roll_sync_known(ctx, file);
 }
 
-/* Every picture on the card that is newer than the roll and not in its log. Reads whole folders. */
-static int full_sync(void) {
+/* Every picture on the card that is newer than the roll and not in its log. Reads whole folders. av96 is
+ * the aperture of the picture just taken, if it is the only one. */
+static int full_sync(int av96) {
     find_newest();
     if (!mf_roll.loaded || mf_roll.shot >= mf_roll.exposures) return 0;
     mf_roll_sync_t *s = malloc(sizeof(*s));
@@ -174,7 +172,7 @@ static int full_sync(void) {
             closedir(d);
         }
         if (all) closedir(all);
-        while (added < s->n && add_frame(s->items[added].folder, s->items[added].file, 0)) ++added;
+        while (added < s->n && add_frame(s->items[added].folder, s->items[added].file, s->n == 1 ? av96 : 0)) ++added;
     }
     free(s);
     return added;
@@ -198,7 +196,7 @@ void mf_rolls_init(void) {
         roll_path(n);
         if (!read_log(NULL, NULL)) mf_roll.loaded = 0;
     }
-    int added = full_sync();
+    int added = full_sync(0);
     mf_roll.need_wind = 0;
     mf_log("rolls: %d, film %s, loaded %d, %d of %d shot (%d new); newest %s %d, counter %d", n, n ? fos_films[mf_roll.film].key : "-",
            mf_roll.loaded, mf_roll.shot, mf_roll.exposures, added, top[0] ? top : "-", newest, (int)counter);
@@ -224,6 +222,20 @@ static int look(void) {
     return added;
 }
 
+/* Canon starts a new folder every month (or day). The numbers go on in it, unless Canon was told to begin
+ * again at 1: the full_sync at the end of the wait finds those. */
+static int in_new_folder(void) {
+    int folder = mf_dcim_folder_num(top), newer = 0, before = newest, added;
+    struct dirent *e;
+    DIR *d = opendir(DCIM);
+    while (d && (e = readdir(d)) != NULL) newer |= mf_dcim_folder_num(e->d_name) > folder;
+    if (d) closedir(d);
+    if (!newer) return 0;
+    added = full_sync(shot_av96);
+    if (!newest) newest = before % 9999;        /* the folder is there and its picture not yet */
+    return added;
+}
+
 int mf_rolls_poll(void) {
     long c = get_exposure_counter();
     int now = fos_port_ms(), added = 0;
@@ -232,15 +244,17 @@ int mf_rolls_poll(void) {
         shot_av96 = mf_av96();
         look_until = now + LOOK_FOR_MS;
         look_next = now;
+        look_folder = now + 1000;
     }
     if (!look_until || now - look_next < 0) return 0;
     added = look();
     look_next = fos_port_ms() + LOOK_EVERY_MS;
+    if (!added && now - look_folder > 0) added = in_new_folder();
     if (added) return added;
     if (now - look_until > 0) {
         /* A new folder, a movie, a JPEG: look at everything, once. It is quiet by now. */
         look_until = 0;
-        added = full_sync();
+        added = full_sync(shot_av96);
     }
     return added;
 }

@@ -442,6 +442,7 @@ static int load_data(void) {
         mf_log("no usable A/MFILM/DATA/" FOS_FONT_FILE ": M-Film stays off. Copy the whole MFILM folder.");
         return 0;
     }
+    fos_port_palette();
     fos_ui_lang();
     p = mf_read_whole("A/MFILM/DATA/" FOS_FILM_FILE, &size);
     if (!p || !fos_films_load(p, size)) {

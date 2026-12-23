@@ -29,6 +29,7 @@ extern int mf_log_on;
 
 void mf_time_text(char *buf, int size, unsigned long t);        /* "2026-12-23 09:15:15"; t 0: now */
 int mf_av96(void);                      /* the aperture now, in 1/96 stop */
+int mf_fstop(int av96);                 /* the nearest of fos_fstops */
 
 /* ---- mf_screen.c ---- */
 

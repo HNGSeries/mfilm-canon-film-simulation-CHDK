@@ -14,6 +14,7 @@
 
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <execinfo.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -103,6 +104,31 @@ static int on_pc, canon_used, canon_peak, pc_used, pc_peak;
 static pthread_mutex_t mem_lock = PTHREAD_MUTEX_INITIALIZER;
 struct head { long size, canon; };
 
+/* SIM_BLOCKS=1: print the blocks in use, and who asked for them, each time memory() is called */
+static struct { void *p; long n; void *who[8]; } block[2000];
+static void block_add(void *p, long n) {
+    if (!getenv("SIM_BLOCKS") || !p) return;
+    int i = 0;
+    while (block[i].p) ++i;
+    void *who[10];
+    backtrace(who, 10);
+    memcpy(block[i].who, who + 2, sizeof(block[i].who));
+    block[i].n = n;
+    block[i].p = p;
+}
+static void blocks(const char *what) {
+    static int no;
+    extern const char __executable_start;
+    ++no;
+    printf("(%s is list %d)\n", what, no);
+    for (int i = 0; i < 2000; ++i) {
+        if (!block[i].p || block[i].n < 8000) continue;
+        printf("BLOCK %d %ld", no, block[i].n);
+        for (int k = 0; k < 6; ++k) printf(" %#lx", (long)((const char *)block[i].who[k] - &__executable_start) - 1);
+        printf("\n");
+    }
+}
+
 void *ck_malloc(long n) {
     pthread_mutex_lock(&mem_lock);
     void *p = on_pc ? NULL : sim_heap_alloc((int)n);
@@ -118,6 +144,7 @@ void *ck_malloc(long n) {
             p = h + 1;
         }
     }
+    block_add(p, n);
     pthread_mutex_unlock(&mem_lock);
     if (p) memset(p, 0xA5, (size_t)n);
     return p;
@@ -125,6 +152,7 @@ void *ck_malloc(long n) {
 void ck_free(void *p) {
     if (!p) return;
     pthread_mutex_lock(&mem_lock);
+    for (int i = 0; i < 2000; ++i) if (block[i].p == p) block[i].p = NULL;
     if (on_pc || !sim_heap_free(p)) {
         struct head *h = (struct head *)p - 1;
         if (h->canon) canon_used -= h->size; else pc_used -= h->size;
@@ -135,6 +163,13 @@ void ck_free(void *p) {
 void *ck_umalloc(long n) { return ck_malloc(n); }
 void ck_ufree(void *p) { ck_free(p); }
 void ck_GetMemInfo(ck_mem_t *m) { memset(m, 0, sizeof(*m)); m->free = m->max_block = CANON - canon_used; }
+int ck_GetExMemInfo(ck_mem_t *m) {
+    int used, peak;
+    memset(m, 0, sizeof(*m));
+    if (on_pc) m->free = m->max_block = ARAM + EXMEM - pc_used;
+    else sim_heap_info(1, &used, &peak, &m->free, &m->max_block);
+    return 1;
+}
 void ck_GetCombinedMemInfo(ck_mem_t *m) {
     int used, peak, largest;
     ck_GetMemInfo(m);
@@ -355,9 +390,10 @@ static int is_jpeg(const char *rel) {
     free(b);
     return yes;
 }
+static const char *folder = "762___01";
 static void put_picture(int n, const char *ext) {
     char cmd[1600];
-    snprintf(cmd, sizeof(cmd), "mkdir -p '%s/DCIM/762___01' && ln -sf '%s' '%s/DCIM/762___01/IMG_%04d.%s'", card, sample[n & 1], card, n, ext);
+    snprintf(cmd, sizeof(cmd), "mkdir -p '%s/DCIM/%s' && ln -sf '%s' '%s/DCIM/%s/IMG_%04d.%s'", card, folder, sample[n & 1], card, folder, n, ext);
     CHECK(system(cmd) == 0, "%s", cmd);
 }
 /* the shutter button: half down, a picture, Canon's counter first and the file a moment later */
@@ -391,6 +427,7 @@ static void start(void) {
     pthread_create(&t, &a, (void *(*)(void *))(void *)core_spytask, NULL);
 }
 static void memory(const char *what) {
+    if (getenv("SIM_BLOCKS")) blocks(what);
     int used, peak, left, largest;
     if (on_pc) { printf("memory, %s: %d KB of M-Film's at most, %d of Canon's\n", what, pc_peak / 1024, canon_peak / 1024); return; }
     printf("memory, %s:", what);
@@ -411,6 +448,10 @@ static int done(void) {
     _exit(failed != 0);
 }
 
+static int developed(void) {
+    for (int i = 0; i < 900 && !file_has("MFILM/MFILM.LOG", "after developing"); ++i) usleep(100000);
+    return file_has("MFILM/MFILM.LOG", "after developing");
+}
 /* the camera turned on again: what it has to remember */
 static int again(void) {
     start();
@@ -418,9 +459,55 @@ static int again(void) {
     ck_chdk_rgba = (unsigned char *)layer;
     CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
     press(WIFI);
-    CHECK(wait_for("HOME", 4000), "home after the boot animation");
-    CHECK(heard("2 / 36") || heard("2/36") || heard("of 36"), "the roll in the camera");
+    CHECK(wait_for("HOME", 6000), "home after the boot animation");
+    CHECK(heard("2 of 36"), "the roll in the camera");
     shot("again-home");
+    /* all over the shelf, a photograph of a film, and then the darkroom: 2 MB in one piece all the same */
+    hush();
+    press(DOWN);
+    press(SET);
+    CHECK(wait_for("FILM", 3000), "the shelf");
+    for (int i = 0; i < 14; ++i) { press(RIGHT); if (i % 5 == 4) turn(103); }
+    usleep(500000);
+    press(PLAYBACK);
+    usleep(1500000);
+    shot("again-sample");
+    press(RIGHT);
+    usleep(1200000);
+    shot("again-sample-2");
+    press(MENU);
+    usleep(900000);
+    press(MENU);
+    usleep(500000);
+    memory("after the shelf");
+    hush();
+    press(DOWN);
+    press(SET);
+    CHECK(wait_for("Darkroom", 3000), "the darkroom");
+    press(SET);                                     /* finish the roll in the camera */
+    usleep(500000);
+    press(SET);
+    usleep(1500000);
+    CHECK(file_has("MFILM/ROLLS/ROLL_002.TXT", "# rewound"), "not rewound from the darkroom");
+    shot("again-darkroom");
+    hush();
+    press(RING);
+    usleep(600000);
+    shot("again-ask");
+    press(SET);
+    CHECK(developed(), "not developed");
+    usleep(1500000);
+    shot("again-developed");
+    memory("developed again");
+    CHECK(file_has("MFILM/DARKROOM/R002/F02.BMP", NULL), "no print");
+    press(WIFI);
+    check_screen_gone("developed");
+    press(WIFI);
+    CHECK(wait_for("COLOUR", 3000), "the shelf");
+    press(MENU);
+    usleep(300000);
+    press(WIFI);
+    CHECK(wait_for("HOME", 3000), "home");
     press(RING);
     CHECK(wait_for("Date stamp", 3000), "settings");
     shot("again-settings");
@@ -446,6 +533,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 400 && !file_has("MFILM/MFILM.LOG", "READY"); ++i) usleep(10000);
     CHECK(led == 0, "the loader's light is still on");
     CHECK(file_has("MFILM/MFILM.LOG", "READY"), "not ready");
+    if (failed) return done();
     memory("at start");
     usleep(200000);
     CHECK(!layer_used(), "drew before Canon's screen was up");
@@ -544,13 +632,14 @@ int main(int argc, char **argv) {
     CHECK(wait_for("DARKROOM", 8000), "developing");
     CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# rewound"), "not rewound");
     usleep(2500000);
+    memory("developing");
     shot("developing");
     filming = 0;
     press(RING);                                    /* dims */
     usleep(200000);
     shot("developing-dim");
     press(RING);
-    for (int i = 0; i < 1800 && !(file_has("MFILM/MFILM.LOG", "after developing")); ++i) usleep(100000);
+    CHECK(developed(), "not developed");
     usleep(1500000);
     shot("developed");
     memory("developed");
@@ -563,7 +652,7 @@ int main(int argc, char **argv) {
     char jpeg[3][200] = { "", "", "" };
     while (f && jpegs < 3 && fgets(jpeg[jpegs], 200, f)) jpeg[jpegs][strcspn(jpeg[jpegs], "\n")] = 0, ++jpegs;
     if (f) fclose(f);
-    CHECK(jpegs == 3, "%d JPEGs, not two prints and a contact sheet", jpegs);
+    CHECK(jpegs == 2, "%d JPEGs, not two prints", jpegs);
     for (int i = 0; i < jpegs; ++i) CHECK(is_jpeg(jpeg[i]), "%s is no whole JPEG", jpeg[i]);
 
     /* look at them */
@@ -611,7 +700,10 @@ int main(int argc, char **argv) {
     check_screen_gone("loaded 2");
     CHECK(file_has("MFILM/ROLLS/ROLL_002.TXT", "# shots after 762___01/IMG_0103.CR2"), "roll 2 log");
     shoot(104);
+    folder = "763___02";                            /* a new month */
     shoot(105);
+    usleep(800000);
+    CHECK(file_has("MFILM/ROLLS/ROLL_002.TXT", "# in 763___02") && file_has("MFILM/ROLLS/ROLL_002.TXT", "2  IMG_0105.CR2"), "a picture in a new folder");
     press(WIFI);
     usleep(700000);
     press(RING);

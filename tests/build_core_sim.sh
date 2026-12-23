@@ -34,11 +34,11 @@ for s in gfx film ui shelf spr pages hud print dark dev lab looks jpeg lang; do
 done
 for j in $(jobs -p); do wait "$j"; done
 # Every function and variable the core takes from CHDK becomes ck_<name>, defined in core_sim.c
-nm $OBJS | awk 'NF == 3 {print $3}' | sort -u | grep -v '^camera_info$\|^mode_get$\|^canon_menu_active$' > "$OUT/defined"
+nm -g $OBJS | awk 'NF == 3 {print $3}' | sort -u | grep -v '^camera_info$\|^mode_get$\|^canon_menu_active$' > "$OUT/defined"
 nm $CK | awk '$1 == "U" {print $2}' | grep -v '^__\|^_GLOBAL' | sort -u | comm -23 - "$OUT/defined" |
     awk '{print $1, "ck_" $1}' > "$OUT/renames"
 for o in $CK; do objcopy --redefine-syms="$OUT/renames" "$o"; done
 gcc -std=gnu11 $SAN $IDLE -Wall -Wextra -Werror $FOS "$REPO/tests/core_sim.c" $OBJS -lpthread -lm -o "$OUT/core_sim"
 gcc -O2 -w -o "$OUT/mkcr2" "$FOS_SRC/sim/tools/mkcr2.c" -lm
-[ -s "$OUT/a.CR2" ] || "$OUT/mkcr2" "$OUT/a.CR2" --g7x2 --scene street
-[ -s "$OUT/b.CR2" ] || "$OUT/mkcr2" "$OUT/b.CR2" --g7x2 --scene chart
+[ -s "$OUT/a.CR2" ] || "$OUT/mkcr2" "$OUT/a.CR2" --g7x2 --wb 2.0,1.6 --portrait --scene street
+[ -s "$OUT/b.CR2" ] || "$OUT/mkcr2" "$OUT/b.CR2" --g7x2 --wb 2.0,1.6 --scene street

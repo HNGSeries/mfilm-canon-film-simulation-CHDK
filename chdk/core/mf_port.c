@@ -65,13 +65,14 @@ void mf_mem_log(const char *when) {
            all.free_block_max_size / 1024, canon.free_size / 1024);
 }
 
-/* malloc looks in ARAM, then EXMEM, then Canon's own memory. */
+/* malloc looks in ARAM, then EXMEM, then Canon's own memory, of which a big piece is not even tried. */
 void *fos_port_alloc(int size) {
-    void *p = malloc(size);
+    cam_meminfo canon, ex;
+    GetMemInfo(&canon);
+    void *p = canon.free_size - size >= CANON_KEEPS || (GetExMemInfo(&ex) && ex.free_block_max_size >= size + 32) ? malloc(size) : NULL;
     if (p) {
-        cam_meminfo m;
-        GetMemInfo(&m);
-        if (m.free_size >= CANON_KEEPS) return p;
+        GetMemInfo(&canon);
+        if (canon.free_size >= CANON_KEEPS) return p;
         free(p);
     }
     mf_log("memory: no %d KB", size / 1024);
@@ -328,6 +329,11 @@ void mf_settings_save(void) {
     changed = 0;
 }
 
+int mf_fstop(int av96) {
+    int i = 1 + (av96 + 16) / 32;       /* thirds of a stop from f/1, which is the second of them */
+    return i < 1 ? 1 : i >= fos_nfstops ? fos_nfstops - 1 : i;
+}
+
 int fos_port_get(int s) {
     switch (s) {
         /* what this camera has not, or Canon's own menu does: not shown */
@@ -336,10 +342,7 @@ int fos_port_get(int s) {
             return -1;
         case FS_CAF: return 0;
         case FS_SHARP: return mf_screen_is_sharp();
-        case FS_FSTOP: {
-            int i = (mf_av96() + 16) / 32;
-            return i < 0 ? 0 : i >= fos_nfstops ? fos_nfstops - 1 : i;
-        }
+        case FS_FSTOP: return mf_fstop(mf_av96());
     }
     return s >= 0 && s < FS_COUNT ? set[s] : 0;
 }
@@ -431,7 +434,20 @@ int fos_port_battery(int *exact) {
     return pct < 10 ? 5 : pct < 35 ? 30 : 100;
 }
 
-void fos_port_log(const char *msg) { mf_log("%s", msg); }
+/* with the names the files have here */
+void fos_port_log(const char *msg) {
+    char s[256];
+    int n = 0;
+    for (const char *p = msg; *p && n < (int)sizeof(s) - 8; ++p) {
+        if (!strncmp(p, "ML/", 3) && (p == msg || p[-1] == '/' || p[-1] == ' ')) {
+            memcpy(s + n, "MFILM", 5);
+            n += 5;
+            ++p;                        /* on the L, and past it */
+        } else s[n++] = *p;
+    }
+    s[n] = 0;
+    mf_log("%s", s);
+}
 
 /* summed while the film OS runs, said when it closes: a card write would stall an animation */
 static struct fos_stat total;

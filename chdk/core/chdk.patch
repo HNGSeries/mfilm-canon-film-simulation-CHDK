@@ -13,6 +13,34 @@ index 08f16b0..a88139b 100644
  CFLAGS+=-I$(include) -I$(include)/std -I$(core) -I$(modules) -I$(cam)
  CFLAGS+=-DVER_$(VER) -DHDK_VERSION=\"$(VER)\" -DBUILD_NUMBER=\"$(BUILD_NUMBER)\" -DBUILD_SVNREV=\"$(BUILD_SVNREV)\"
  CFLAGS+=-Wall -Wno-unused -Wno-format
+diff --git a/core/suba.c b/core/suba.c
+index e44ef91..a2597aa 100644
+--- a/core/suba.c
++++ b/core/suba.c
+@@ -314,13 +314,19 @@ suba_alloc(allocator *suba, size_t size, int zero)
+ 
+ 	if (!TakeSemaphore(suba->sem_id, SUBA_SEMAPHORE_TIMEOUT))
+ 	{
+-	    // Find first block big enough to satisfy request
+-	    cell *prev_cell = &suba->head;
++	    // M-Film: the smallest block big enough, not the first: developing needs 2 MB in one piece of the
++	    // 4 MB there are, and the first block is that piece
++	    cell *prev_cell = &suba->head, *p = prev_cell, *best = NULL;
+         this_cell = check_cell(suba, prev_cell->next, "suba_alloc", __LINE__);
+-        while (this_cell->h.size > 0 && this_cell->h.size < cellsize) {
+-            prev_cell = this_cell;
++        while (this_cell->h.size > 0) {
++            if (this_cell->h.size >= cellsize && (!best || this_cell->h.size < best->h.size)) {
++                best = this_cell;
++                prev_cell = p;
++            }
++            p = this_cell;
+             this_cell = check_cell(suba, this_cell->next, "suba_alloc", __LINE__);
+         }
++        if (best) this_cell = best;
+ 
+         // Check if block large enough was found
+         if (this_cell->h.size > 0) {
 diff --git a/platform/g7x2/lib.c b/platform/g7x2/lib.c
 index d88dd1b..33abbd0 100644
 --- a/platform/g7x2/lib.c

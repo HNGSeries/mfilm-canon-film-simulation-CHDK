@@ -55,7 +55,7 @@ index 8b9da48..628babd 100644
      { "Canon EOS Rebel SL1",           13583, XYZ_EOSM },
      { "Canon EOS Kiss X7",             13583, XYZ_EOSM },
 diff --git a/filmos/fos_dark.c b/filmos/fos_dark.c
-index fb78993..c72064f 100644
+index fb78993..14b6ee9 100644
 --- a/filmos/fos_dark.c
 +++ b/filmos/fos_dark.c
 @@ -316,6 +316,7 @@ void dark_key(int k)
@@ -118,8 +118,49 @@ index fb78993..c72064f 100644
                which ? T("Prints only") : T("Delete"), which ? T("Whole roll") : 0, which ? T("Cancel") : T("Keep"));
  }
  
+@@ -1055,6 +1067,10 @@ void develop_key(int k)
+             if (finished) ui_go(SCR_PRINTS, nqueue ? queue[0] : 0, GO_FADE);
+             break;
+         case FK_HOME:
++#ifdef FOS_POWERSHOT
++            /* the key that closes the film OS anywhere: not the developing, without asking */
++            if (!finished) { asking_stop = 1; ui_clobbered = 1; break; }
++#endif
+             ui_leave();
+             break;
+     }
+@@ -1078,6 +1094,9 @@ int develop_update(int dt)
+     /* the work: only once the screen has settled, and not while asking */
+     if (!finished && !asking_stop && ui_settled() && stop_sheet.x < 0.002f)
+     {
++#ifdef FOS_LOWMEM
++        if (!dev) ui_spare_free();
++#endif
+         if (!dev) next_job();
+         if (dev)
+         {
+@@ -1569,6 +1588,9 @@ void prints_key(int k)
+     if (pv_state == PV_NONE)
+     {
+         if (k == FK_SET) ui_go(SCR_DARK, 0, GO_FADE);
++#ifdef FOS_POWERSHOT
++        else if (k == FK_HOME) ui_leave();
++#endif
+         else if (k == FK_MENU || k == FK_PLAY) { if (pv_alone) ui_leave(); else ui_go(SCR_HOME, HOME_DARK, GO_FADE); }
+         return;
+     }
+@@ -1654,6 +1676,9 @@ void prints_key(int k)
+             pv_go(NEXT_BACK);
+             break;
+         case FK_HOME:
++#ifdef FOS_POWERSHOT
++            pv_alone = 1;               /* Wi-Fi closes the film OS from anywhere */
++#endif
+             pv_go(NEXT_BACK);
+             break;
+     }
 diff --git a/filmos/fos_dev.c b/filmos/fos_dev.c
-index 6b7319d..799e50c 100644
+index 6b7319d..6722989 100644
 --- a/filmos/fos_dev.c
 +++ b/filmos/fos_dev.c
 @@ -360,6 +360,7 @@ struct fos_dev
@@ -425,7 +466,17 @@ index 6b7319d..799e50c 100644
          memset(lin + 3 * y * W, 0, 6 * xa);
          memset(lin + 3 * (y * W + xb), 0, 6 * (W - xb));
          expose_lin(d, d->pos, lin + 3 * (y * W + xa), xb - xa, g, xa);
-@@ -3259,10 +3377,11 @@ static __attribute__((noinline)) void stage_finish(struct fos_dev *d, int y)
+@@ -2901,6 +3019,9 @@ static int plate_make(int which, unsigned seed, int nf, int w, int h, int q3, in
+ static void plate_build(unsigned seed, int nf, int pw, int q3, int q2, int q1, int q0)
+ {
+     plate_tried = seed;                 /* one attempt to a frame, not one to a row: the pool runs short */
++#ifdef FOS_LOWMEM
++    return;                             /* there never is a megabyte beside the frame's two: drawn */
++#endif
+     int w, h;
+     plate_size_for(pw, nf, &w, &h);
+     if (!plate_make(0, seed, nf, w, h, q3, q2, q1, q0))
+@@ -3259,10 +3380,11 @@ static __attribute__((noinline)) void stage_finish(struct fos_dev *d, int y)
          for (int j = 0; j < GW; j++) grow[j] = g0[j] * (8 - fy) + g1[j] * fy;
      }
      uint8_t *o = d->rgb + 3 * y * W;
@@ -439,7 +490,7 @@ index 6b7319d..799e50c 100644
      finish_lut(d->pos, o + 3 * px0, pw);
      int c = grain_clump(L, pw, grain_ref(d)), q3, q2, q1, q0;
      grain_taps(c, &q3, &q2, &q1, &q0);
-@@ -3562,7 +3681,7 @@ int fos_dev_step(struct fos_dev *d, int budget_ms)
+@@ -3562,7 +3684,7 @@ int fos_dev_step(struct fos_dev *d, int budget_ms)
  static int dev_step(struct fos_dev *d, int budget_ms)
  {
      int t0 = fos_port_ms(), cap = fos_port_dev_cap(), slices = 0;
@@ -448,7 +499,7 @@ index 6b7319d..799e50c 100644
      for (;;)
      {
          int now = fos_port_ms();
-@@ -3573,6 +3692,7 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+@@ -3573,6 +3695,7 @@ static int dev_step(struct fos_dev *d, int budget_ms)
          switch (d->stage)
          {
              case ST_OPEN:
@@ -456,7 +507,7 @@ index 6b7319d..799e50c 100644
                  if (!tables_ready()) return fail_mem(d, (int) sizeof(*tab));
                  d->f = fos_port_open(d->cr2, 0);
                  if (!d->f) return fail(d, /* i18n: xs */ N_("can't open the RAW file"));
-@@ -3614,8 +3734,14 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+@@ -3614,8 +3737,14 @@ static int dev_step(struct fos_dev *d, int budget_ms)
                      fos_port_close(d->f);
                      d->f = 0;
                      fos_port_free(d->buf); d->buf = 0;
@@ -473,7 +524,7 @@ index 6b7319d..799e50c 100644
  #ifdef FOS_DEV_TEST
                      /* FOS_BARE: the film stock's table and nothing else of its
                       * look: no glow round the highlights and no grain. For the
-@@ -3643,7 +3769,14 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+@@ -3643,7 +3772,14 @@ static int dev_step(struct fos_dev *d, int budget_ms)
                  }
                  break;
              case ST_KEY:
@@ -488,7 +539,7 @@ index 6b7319d..799e50c 100644
                  d->stage = ST_EXPOSE;
                  d->row = 0;
                  break;
-@@ -3670,7 +3803,11 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+@@ -3670,7 +3806,11 @@ static int dev_step(struct fos_dev *d, int budget_ms)
                              stamp_row(d->smask[0], d->sm_w[0], d->sm_h[0], d->rgb + 3 * (y * W + px0), pw, H, y, d->look->mono);
                      }
                      make_thumb(d);
@@ -500,7 +551,7 @@ index 6b7319d..799e50c 100644
                      /* the bigger print comes after the palette, which its zoom file is in; it is the JPEG then */
                      if (!d->big) { fos_port_free(d->glow); d->glow = 0; }
                      d->stage = d->big ? ST_QUANT : d->jpeg[0] ? ST_JPEG : ST_QUANT;
-@@ -3795,12 +3932,19 @@ int fos_dev_preview(const struct fos_dev *d, uint8_t *lum, int w, int h)
+@@ -3795,12 +3935,19 @@ int fos_dev_preview(const struct fos_dev *d, uint8_t *lum, int w, int h)
              int rx, ry;
              raw_of(d, px, py, &rx, &ry);
              int reached = d->done >= d->total || rx < d->sx0 || (rx < d->sx0 + d->sw && ry < d->sy);
@@ -924,7 +975,7 @@ index ed6f9d3..1a2c3b5 100644
      }
      shelf_damage();
 diff --git a/filmos/fos_ui.c b/filmos/fos_ui.c
-index 4bb102b..4c821e0 100644
+index 4bb102b..7a63de2 100644
 --- a/filmos/fos_ui.c
 +++ b/filmos/fos_ui.c
 @@ -655,6 +655,14 @@ void ui_leave()
@@ -951,7 +1002,24 @@ index 4bb102b..4c821e0 100644
              break;
          case SCR_SHELF: shelf_key(k); break;
          case SCR_HOME:  home_key(k);  break;
-@@ -923,7 +931,7 @@ void fos_ui_run(int open)
+@@ -754,6 +762,16 @@ static void ui_free()
+     buf_cv = buf_bg = buf_snap = 0;
+ }
+ 
++#ifdef FOS_LOWMEM
++/* the two screens kept only to save time, taken again when next wanted: 675 KB for the lab. Once the
++ * screen has settled (ui_settled): a fade is drawn from one of them */
++void ui_spare_free()
++{
++    fos_port_free(buf_plain); buf_plain = 0;
++    fos_port_free(buf_snap); buf_snap = 0;
++}
++#endif
++
+ void fos_ui_init()
+ {
+     fos_gfx_init();
+@@ -923,7 +941,7 @@ void fos_ui_run(int open)
                  boot_t = -100000;           /* once */
              }
              else if (boot_t > 1700)
@@ -960,6 +1028,20 @@ index 4bb102b..4c821e0 100644
          }
          else
          {
+diff --git a/filmos/fos_ui.h b/filmos/fos_ui.h
+index ba7bdf2..5e42b97 100644
+--- a/filmos/fos_ui.h
++++ b/filmos/fos_ui.h
+@@ -155,6 +155,9 @@ void prints_draw();
+ /* the canisters, kept while the UI is open (fos_shelf.c) */
+ struct fos_can *ui_can(int film);
+ void ui_cans_free();
++#ifdef FOS_LOWMEM
++void ui_spare_free();
++#endif
+ extern int ui_cans_ms;              /* time spent drawing canisters, for the frame stats */
+ extern int ui_paint_ms, ui_paints;             /* time spent painting labels (the card is read for each): not the frame's own */
+ extern int ui_coarse;               /* the shelf's canisters, as drawn last, are coarse (fos_can_pose) */
 diff --git a/filmos/sim/devtest.c b/filmos/sim/devtest.c
 index ee1319e..610f7c5 100644
 --- a/filmos/sim/devtest.c
