@@ -198,7 +198,7 @@ index 82b0315..cb22117 100644
 +# M-Film: chdk/core/*.c and two files of src/ of the M-Film repository (MFILM_REPO), and the film OS of M-Film for
 +# Canon's EOS cameras (MFILM_FOS, patched by chdk/core/filmos.patch), which asks for a standard C library's headers
 +MF_OBJS=mf_core.mf.o mf_port.mf.o mf_screen.mf.o mf_rolls.mf.o mf_touch.mf.o mf_libc.mf.o mfilm_fmt.mf.o mfilm_roll.mf.o
-+FOS_OBJS=$(addprefix fos_,$(addsuffix .fos.o,gfx film ui shelf spr pages hud print dark dev lab looks jpeg lang touch tfont dial eos_pages eos_dark lite))
++FOS_OBJS=$(addprefix fos_,$(addsuffix .fos.o,gfx film ui shelf spr pages hud print dark dev lab looks jpeg lang lens touch tfont dial eos_pages eos_dark lite))
 +OBJS+=$(MF_OBJS) $(FOS_OBJS)
 +vpath mf%.c $(MFILM_REPO)/chdk/core $(MFILM_REPO)/src
 +vpath fos_%.c $(MFILM_REPO)/chdk/core $(MFILM_FOS)

@@ -17,7 +17,8 @@
    G7 X Mark II core into build/core, and tests/core_sim.c runs that core here against a pretend camera
    (keys, touch screen, screen, card, memory; tests/run_core_sim.sh): each of the four looks, with CHDK's
    allocator in the camera's 5 MB and in 4, turned on a second time on the same card, with another firmware,
-   and under the sanitizers.
+   and under the sanitizers. tests/core_prints.py then compares its prints with those of the EOS darkroom
+   (numpy and Pillow).
 5. Optional real CR2 files (CC0 samples, never committed): set MF_CR2_DIR to a folder with any of
    G7X, G5X, G7X2, G16, G15, S110, G1X, SX50, G12, S95 (.CR2), and MF_LUT_PATH to a LOOKnn.LUT. Each
    is developed in Mode B and Mode C by tests/mf_dev_cli.c; results go to
@@ -179,6 +180,8 @@ def chdk_module():
        "bash chdk/build_core.sh build/core")
     print("=== The core against a pretend camera (tests/core_sim.c) ===")
     sh("bash tests/run_core_sim.sh build/core_sim build/core")
+    print("=== Its prints: each size and the lens put right, against the EOS darkroom's (tests/core_prints.py) ===")
+    sh(f"{'python3' if use_wsl() else python_for_tests()} tests/core_prints.py build/core_prints build/core")
 
 
 def darkrooms_dir():

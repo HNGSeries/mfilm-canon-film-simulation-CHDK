@@ -40,7 +40,7 @@ done
 for s in eos_pages eos_dark; do
     cc1 "$REPO/chdk/core/fos_$s.c" "fos_$s" $FOS $SAN -Dsnprintf=mf_snprintf -w
 done
-for s in touch tfont dial lite; do
+for s in touch tfont dial lite lens; do
     cc1 "$REPO/chdk/core/fos_$s.c" "fos_$s" $FOS $SAN -Dsnprintf=mf_snprintf -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
 done
 for j in $(jobs -p); do wait "$j"; done
@@ -52,5 +52,5 @@ nm $CK | awk '$1 == "U" {print $2}' | grep -v '^__\|^_GLOBAL' | sort -u | comm -
 for o in $CK; do objcopy --redefine-syms="$OUT/renames" "$o"; done
 gcc -std=gnu11 $SAN $TIMES $TOUCH -Wall -Wextra -Werror $FOS "$REPO/tests/core_sim.c" $OBJS -lpthread -lm -o "$OUT/core_sim"
 gcc -O2 -w -o "$OUT/mkcr2" "$FOS_SRC/sim/tools/mkcr2.c" -lm
-[ -s "$OUT/a.CR2" ] || "$OUT/mkcr2" "$OUT/a.CR2" --g7x2 --wb 2.0,1.6 --portrait --scene street
-[ -s "$OUT/b.CR2" ] || "$OUT/mkcr2" "$OUT/b.CR2" --g7x2 --wb 2.0,1.6 --scene street
+[ -s "$OUT/a.CR2" ] || "$OUT/mkcr2" "$OUT/a.CR2" --g7x2 --wb 2.0,1.6 --lens 8.8,1.8 --portrait --scene street
+[ -s "$OUT/b.CR2" ] || "$OUT/mkcr2" "$OUT/b.CR2" --g7x2 --wb 2.0,1.6 --lens 11.3,4 --scene street

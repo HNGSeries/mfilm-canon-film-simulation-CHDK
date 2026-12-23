@@ -15,6 +15,9 @@ It is made of
     https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK
   - parts of newlib's libm (float functions), https://sourceware.org/newlib,
     under its permissive licences (COPYING.NEWLIB there)
+  - the measurements of the camera's lens (tables in chdk/core/fos_lens.c),
+    by the contributors of Lensfun, https://lensfun.github.io,
+    data/db/compact-canon.xml, under CC BY-SA 3.0
 
 Complete source: the M-Film CHDK repository at the commit in the "START" line
 of MFILM/MFILM.LOG. chdk/build_core.sh builds this file from it and from the

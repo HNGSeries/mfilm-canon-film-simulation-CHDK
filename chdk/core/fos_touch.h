@@ -192,6 +192,7 @@ int  dk_raws(int i);                                    /* its RAW files on the 
 const char *dk_name(int i);
 const char *dk_date(int i);
 void dk_time(char *buf, int size, int frames);          /* "about 7 min" */
+void dk_size_note(char *buf, int size, int k);          /* "1824 x 1216, about 42 s a frame" */
 void dk_develop(int i);                                 /* roll i, or with -1 all that wait: leaves for the darkroom */
 void dk_develop_these(const uint8_t *these);            /* those of them that wait and have these[i] */
 int  dk_clear(int i, int whole);                        /* its prints, or the roll; what could not be deleted */

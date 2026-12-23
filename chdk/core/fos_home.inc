@@ -395,6 +395,7 @@ static void page_panel(const struct item *it)
     snprintf(t, sizeof(t), v[0] && it->kind != IT_INFO ? "%s: %s" : "%s", T(it->label), v);
     y += 38;
     y += 30 * ui_text_wrap(&fos_font_lg, x, y, 30, w, 2, t, C_TEXT) + 2;
+    if (it->kind == IT_CHOICE && it->setting == FS_SIZE) y += 25 * ui_text_wrap(&fos_font_md, x, y, 25, w, 2, opt_note(it, opt_at(it)), C_ACCENT) + 6;
     ui_text_wrap(&fos_font_md, x, y, 25, w, (PV_Y + PV_H - 10 - y) / 25 + 1, help_of(it, hb, sizeof(hb)), FC(RAMP_GRAY, 196));
 }
 
@@ -582,6 +583,7 @@ static const char *opt_note(const struct item *it, int k)
                                           N_("Bright frame lines"), N_("Only the picture and the frame"), N_("Canon's own screen") };
     static const char *const mode[] = { N_("A finished roll can be developed"), N_("A finished roll is rewound first") };
     static const char *const iso[] = { N_("Turn it as you like"), N_("It stays at the film's") };
+    static char sizes[FOS_SIZES][64];
     if (it->kind != IT_CHOICE) return 0;
     switch (it->setting)
     {
@@ -589,6 +591,7 @@ static const char *opt_note(const struct item *it, int k)
         case FS_LOOK:     return T(ui_look_note(ui_look_at(k)));
         case FS_MODE:     return T(mode[k]);
         case FS_ISO_LOCK: return T(iso[k]);
+        case FS_SIZE:     dk_size_note(sizes[k], sizeof(sizes[k]), k); return sizes[k];
     }
     return 0;
 }

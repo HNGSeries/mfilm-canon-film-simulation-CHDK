@@ -400,7 +400,7 @@ int fos_port_get(int s) {
     switch (s) {
         /* what this camera has not, or Canon's own menu does: not shown */
         case FS_LENS_WIDE: case FS_SCR_STD: case FS_SCR_FLIP: case FS_EXPSIM: case FS_CANON_OFF: case FS_FLASH:
-        case FS_CAM_LANG: case FS_SIZE:
+        case FS_CAM_LANG:
             return -1;
         case FS_CAF: return 0;
         case FS_SHARP: return mf_screen_is_sharp();

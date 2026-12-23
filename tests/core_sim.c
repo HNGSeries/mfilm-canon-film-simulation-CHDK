@@ -1129,7 +1129,7 @@ static int touch_buttons(void) {
     touch_at(550, 410);
     CHECK(wait_for("Date stamp", 3000), "the settings");
     hush();
-    touch_at(200, 240);                             /* the one with a switch */
+    touch_at(200, 340);                             /* the one with a switch */
     CHECK(wait_for("Date stamp: On", 2000), "a switch");
     touch_at(200, 160);
     CHECK(wait_for("Rangefinder", 2000), "the choices of the viewfinder");
@@ -1381,8 +1381,7 @@ static int dial_look(void) {
     CHECK(wait_for("One big dial", 2000), "the settings");
     shot("dial-settings");
     hush();
-    turn(101);
-    turn(101);
+    for (int i = 0; i < 3; ++i) turn(101);
     CHECK(wait_for("Date stamp", 2000), "the dial does not turn the settings");
     int stamp = fos_port_get(FS_STAMP);
     press(SET);
@@ -1689,8 +1688,7 @@ static int touch_lite(void) {
     CHECK(wait_for("Date stamp", 3000), "the settings");
     shot("lite-settings");
     CHECK(!heard("Fade") && !heard("Boot"), "a setting of what this look has not");
-    press(DOWN);
-    press(DOWN);
+    for (int i = 0; i < 3; ++i) press(DOWN);
     press(SET);
     usleep(300000);
     CHECK(fos_port_get(FS_STAMP) == 1, "SET does not turn the date stamp on");
@@ -1702,7 +1700,7 @@ static int touch_lite(void) {
     press(SET);
     usleep(500000);
     shot("lite-settings-page");
-    for (int i = 0; i < 4; ++i) press(UP);
+    for (int i = 0; i < 3; ++i) press(UP);
     hush();
     press(SET);
     CHECK(wait_for(FOS_NAME " " MF_VERSION_CORE, 2000), "the version is not in About");
@@ -1808,7 +1806,7 @@ static int classic_look(void) {
     usleep(900000);
     shot("classic-settings");
     int stamp = fos_port_get(FS_STAMP);
-    touch_at(200, 233);
+    touch_at(200, 279);
     usleep(400000);
     CHECK(fos_port_get(FS_STAMP) == !stamp, "a finger does not change the date stamp");
     shot("classic-stamp");
@@ -2134,6 +2132,120 @@ static int two_days(void) {
     return done();
 }
 
+/* a JPEG's size and which way is up in it (EXIF, 1: as it lies); 0 if it is not whole */
+static int jpeg_shape(const char *rel, int *w, int *h, int *turn) {
+    size_t n = 0;
+    if (!is_jpeg(rel)) return 0;
+    uint8_t *b = (uint8_t *)file_text(rel, &n), *exif = memmem(b, 4096, "\x12\x01\x03\x00\x01\x00\x00\x00", 8);
+    *w = *h = 0;
+    for (size_t i = 2; i + 9 < n && b[i] == 0xFF; i += 2 + (size_t)(b[i + 2] << 8 | b[i + 3])) {
+        if (b[i + 1] != 0xC0) continue;
+        *h = b[i + 5] << 8 | b[i + 6];
+        *w = b[i + 7] << 8 | b[i + 8];
+        break;
+    }
+    *turn = exif ? exif[8] : 1;
+    free(b);
+    return 1;
+}
+static void two_jpegs(int w, int h) {
+    char jpeg[3][200];
+    int jw = 0, jh = 0, turn = 0;
+    CHECK(list_jpegs(jpeg) == 2, "%d JPEGs, not two", list_jpegs(jpeg));
+    for (int i = 0; i < 2; ++i) {
+        CHECK(jpeg_shape(jpeg[i], &jw, &jh, &turn), "%s is no whole JPEG", jpeg[i]);
+        CHECK(jw == w && jh == h, "%s is %d x %d, not %d x %d", jpeg[i], jw, jh, w, h);
+        CHECK(turn == (i ? 6 : 1), "%s: which way is up: %d", jpeg[i], turn);
+    }
+}
+
+/* Settings > Print size, then a landscape and a portrait picture developed at it, developed again and stopped in the
+ * middle of the bigger print, and developed after all */
+static int bigger_prints(int look) {
+    static const char *const first[] = { [LOOK_TOUCHABLE] = HOME, [LOOK_DIAL] = DIAL, [LOOK_CLASSIC] = "Load film", [LOOK_LITE] = HOME };
+    int large = look == LOOK_CLASSIC || look == LOOK_LITE, w = large ? 2736 : 1824, h = large ? 1824 : 1216;
+    char jpeg[3][200];
+    size_t n = 0;
+    old_roll(1, 101, 2, 3, 0, 0);
+    open_look(look, first[look]);
+    usleep(700000);
+    if (look == LOOK_DIAL) { for (int i = 0; i < 3; ++i) press(RIGHT); usleep(700000); turn(101); turn(101); }
+    else { press(RING); usleep(700000); press(DOWN); press(DOWN); }
+    usleep(700000);
+    CHECK(heard("Print size") && fos_port_get(FS_SIZE) == FOS_SIZE_S, "the size of the prints is not in the settings, or not small");
+    if (look == LOOK_LITE) { press(SET); usleep(500000); press(DOWN); press(DOWN); shot("size-pick"); press(SET); }
+    else if (look == LOOK_DIAL) press(DOWN);
+    else if (look == LOOK_CLASSIC) { press(RIGHT); press(RIGHT); }
+    else press(SET);
+    usleep(1700000);
+    shot("size-settings");
+    CHECK(saved_setting(FS_SIZE) == (large ? FOS_SIZE_L : FOS_SIZE_M), "not kept: %d", saved_setting(FS_SIZE));
+
+    /* the darkroom says how long it takes at that size */
+    press_ours(WIFI);
+    check_screen_gone("the settings");
+    hush();
+    press_ours(WIFI);
+    CHECK(wait_for(first[look], 4000), "Wi-Fi");
+    usleep(700000);
+    hush();
+    if (look == LOOK_DIAL) press(RIGHT);
+    else { press(DOWN); press(SET); }
+    usleep(1500000);
+    if (look == LOOK_TOUCHABLE || look == LOOK_CLASSIC) { press(look == LOOK_CLASSIC ? RING : SET); usleep(700000); }
+    shot("size-ask");
+    if (look == LOOK_TOUCHABLE) CHECK(heard("Print size: Medium"), "the size is not in the question");
+    CHECK(heard(large ? "about 2 min" : "about 1 min"), "the time of two frames");
+    press(SET);
+    CHECK(developed(0), "not developed");
+    usleep(1500000);
+    shot("size-developed");
+    memory("bigger prints");
+    CHECK(prints_of(1) == 2, "%d prints, not 2", prints_of(1));
+    two_jpegs(w, h);
+    CHECK(file_has("MFILM/MFILM.LOG", "put right"), "the lens is not put right");
+    CHECK(!file_has("MFILM/MFILM.LOG", "no memory"), "no memory for it");
+
+    /* again, and stopped once the file of the first is begun */
+    list_jpegs(jpeg);
+    int before = developed_times();
+    press(MENU);
+    usleep(1500000);
+    hush();
+    if (look == LOOK_DIAL) { press(SET); usleep(400000); CHECK(heard("Press again"), "no question"); press(SET); }
+    else if (look == LOOK_LITE) { press(RING); usleep(400000); CHECK(heard("Press again"), "no question"); press(RING); }
+    else { press(RIGHT); usleep(700000); CHECK(heard("again?"), "no question"); shot("size-again"); press(SET); }
+    for (int i = 0; i < 2000 && file_has(jpeg[0], NULL); ++i) usleep(5000);
+    for (int i = 0; i < 6000 && !file_has(jpeg[0], NULL); ++i) usleep(5000);
+    press(MENU);
+    shot("size-stop");
+    press(SET);
+    usleep(1500000);
+    CHECK(developed_times() == before + 1, "not stopped");
+    char *b = file_text(jpeg[0], &n);
+    CHECK(b && !n, "%d bytes of a print that was stopped", (int)n);
+    free(b);
+    shot("size-stopped");
+    memory("stopped");
+    if (look == LOOK_TOUCHABLE || look == LOOK_CLASSIC) { press(look == LOOK_CLASSIC ? RING : SET); usleep(700000); }
+    press(SET);
+    CHECK(developed(before + 1), "not developed after all");
+    usleep(1500000);
+    CHECK(prints_of(1) == 2, "%d prints, not 2", prints_of(1));
+    two_jpegs(w, h);
+    press(SET);
+    usleep(1800000);
+    if (look == LOOK_CLASSIC || look == LOOK_TOUCHABLE) { press(SET); usleep(1300000); }
+    if (look != LOOK_DIAL) press(RIGHT);
+    usleep(1300000);
+    if (look == LOOK_CLASSIC) { turn(101); usleep(500000); CHECK(heard("NO ZOOM ON THIS CAMERA"), "a zoom"); }
+    shot("size-print");
+    press_ours(WIFI);
+    check_screen_gone("at the end");
+    memory("at the end");
+    return done();
+}
+
 int main(int argc, char **argv) {
     if (argc < 5) return 2;
     card = realpath(argv[1], NULL);
@@ -2156,6 +2268,10 @@ int main(int argc, char **argv) {
     if (argc > 5 && !strcmp(argv[5], "gone-classic")) return gone_files(LOOK_CLASSIC);
     if (argc > 5 && !strcmp(argv[5], "gone-dial")) return gone_files(LOOK_DIAL);
     if (argc > 5 && !strcmp(argv[5], "gone-lite")) return gone_files(LOOK_LITE);
+    if (argc > 5 && !strcmp(argv[5], "size-touchable")) return bigger_prints(LOOK_TOUCHABLE);
+    if (argc > 5 && !strcmp(argv[5], "size-classic")) return bigger_prints(LOOK_CLASSIC);
+    if (argc > 5 && !strcmp(argv[5], "size-dial")) return bigger_prints(LOOK_DIAL);
+    if (argc > 5 && !strcmp(argv[5], "size-lite")) return bigger_prints(LOOK_LITE);
     if (argc > 5 && !strcmp(argv[5], "many")) return many_rolls();
     if (argc > 5 && !strcmp(argv[5], "days")) return two_days();
     if (argc > 5) return !strcmp(argv[5], "sharp") ? sharp_after_shelf() : again();
@@ -2359,10 +2475,10 @@ int main(int argc, char **argv) {
     press(RING);
     CHECK(wait_for("Date stamp", 3000), "settings");
     CHECK(ck_mf_sharp_layer, "the sharp screen is not on by itself, or not back after developing");
-    CHECK(!heard("Print size") && !heard("Flash") && !heard("Manual lens") && !heard("Exposure simulation"), "a setting this camera has not");
+    CHECK(heard("Print size"), "the size of the prints");
+    CHECK(!heard("Flash") && !heard("Manual lens") && !heard("Exposure simulation"), "a setting this camera has not");
     shot("settings");
-    press(DOWN);
-    press(DOWN);
+    for (int i = 0; i < 3; ++i) press(DOWN);
     press(RIGHT);
     usleep(300000);
     shot("settings-stamp");
