@@ -168,7 +168,8 @@ class ProbeScriptAndDarkroomsRollCompat(unittest.TestCase):
         self.assertIn("@title M-Film CHDK Probe v0", raw_src)
         # The probe reports the same M-Film version as the module (src/mfilm_config.h)
         cfg = (ROOT / "src" / "mfilm_config.h").read_text(encoding="utf-8")
-        version = re.search(r'#define MF_VERSION_STR\s+"([^"]+)"', cfg).group(1)
+        num = re.search(r'#define MF_VERSION_NUM\s+"([^"]+)"', cfg).group(1)
+        version = num + re.search(r'#define MF_VERSION_STR\s+MF_VERSION_NUM "([^"]+)"', cfg).group(1)
         self.assertIn(f'local MF_VERSION = "{version}"', raw_src)
         self.assertIn('local MF_GIT = "dev"', raw_src)     # scripts/make_release.sh replaces "dev"
         # CHDK Lua disables float math functions like math.floor / math.ceil / math.sqrt
@@ -248,6 +249,15 @@ dofile({str(ROOT / "scripts" / "mfilm_probe.lua")!r})
             r4 = subprocess.run([lua_bin, "-e", tiny], capture_output=True, text=True)
             self.assertEqual(r4.returncode, 0, r4.stderr)
             self.assertIn("s_verdict   = E-MEM_SYS_HEAP_BELOW_248KB_FLOOR", r4.stdout)
+            # G7 X Mark II: t=1 never writes a test file in DCIM (CHDK g7x2 notes: fopen/remove of
+            # non-Canon files in DCIM may crash the camera)
+            for p in dcim.iterdir():
+                p.unlink()
+            g7x2 = harness.replace('platform="g7x", platsub="100d"', 'platform="g7x2", platsub="101a"')
+            r5 = subprocess.run([lua_bin, "-e", g7x2], capture_output=True, text=True)
+            self.assertEqual(r5.returncode, 0, r5.stderr)
+            self.assertIn("roll_test   = SKIPPED (G7 X Mark II", r5.stdout)
+            self.assertEqual(list(dcim.iterdir()), [])
 
     def test_c_and_lua_roll_logs_parse_cleanly_in_darkrooms(self):
         darkrooms_app = find_darkrooms_app()

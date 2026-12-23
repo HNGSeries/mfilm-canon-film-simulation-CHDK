@@ -1,0 +1,36 @@
+M-Film core for the Canon PowerShot G7 X Mark II
+================================================
+
+DISKBOOT.BIN is free software under the GNU General Public License, version 2
+(LICENSE.txt). It comes with ABSOLUTELY NO WARRANTY.
+
+It is made of
+  - CHDK 1.7.0, https://chdk.fandom.com, (c) the CHDK developers, GPL-2.0,
+    source revision 3d8aa10 of https://github.com/eoschdk/trunk, changed by
+    chdk/core/chdk.patch of the M-Film CHDK repository
+  - the film OS of M-Film for Canon 0.3.0, GPL-2.0, source revision 47b0a57 of
+    https://github.com/HNGSeries/mfilm-canon-film-simulation, changed by
+    chdk/core/filmos.patch of the M-Film CHDK repository
+  - M-Film CHDK, GPL-2.0,
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK
+  - parts of newlib's libm (float functions), https://sourceware.org/newlib,
+    under its permissive licences (COPYING.NEWLIB there)
+  - the measurements of the camera's lens (tables in chdk/core/fos_lens.c),
+    by the contributors of Lensfun, https://lensfun.github.io,
+    data/db/compact-canon.xml, under CC BY-SA 3.0
+
+Complete source: the M-Film CHDK repository at the commit in the "START" line
+of MFILM/MFILM.LOG. chdk/build_core.sh builds this file from it and from the
+two revisions above.
+
+The other files come from M-Film for Canon 0.3.0:
+  MFILM/DATA       fonts (Barlow and others, SIL Open Font License 1.1), film
+                   list, canister labels, languages
+  MFILM/DARKROOM   film tables. Most are under CC BY-SA 4.0, not GPL-2.0:
+                   credits and changes in THIRD_PARTY.txt and
+                   SPEKTRAFILM_LICENSE.txt
+  MFILM/SAMPLES    M-Film's own photographs, printed through those tables
+THIRD_PARTY.txt names every source. In it, "ML/" is "MFILM/" on this card, and
+ML-SETUP.FIR and the Magic Lantern files are not here.
+
+M-Film is not made or approved by Canon. Film names belong to their owners.

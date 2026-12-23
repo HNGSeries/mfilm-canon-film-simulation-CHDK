@@ -1,7 +1,5 @@
 #include "mfilm_fmt.h"
 
-#include <stdarg.h>
-
 typedef struct {
     char *dst;
     size_t cap;
@@ -22,7 +20,8 @@ static void put_field(out_t *o, const char *s, int n, int width, int left, char 
         for (int i = 0; i < fill; ++i) put_ch(o, ' ');
 }
 
-static void put_num(out_t *o, unsigned v, int neg, unsigned base, int width, int left, int zero) {
+/* sign: '-', '+' or 0 */
+static void put_num(out_t *o, unsigned v, char sign, unsigned base, int width, int left, int zero) {
     char tmp[12];
     int n = 0;
     do {
@@ -32,10 +31,10 @@ static void put_num(out_t *o, unsigned v, int neg, unsigned base, int width, int
     } while (v);
     char buf[13];
     int k = 0;
-    if (neg) buf[k++] = '-';
-    if (neg && zero && !left) {
+    if (sign) buf[k++] = sign;
+    if (sign && zero && !left) {
         /* "-007": the sign comes before the zero padding */
-        put_ch(o, '-');
+        put_ch(o, sign);
         k = 0;
         width = width > 0 ? width - 1 : 0;
     }
@@ -43,29 +42,45 @@ static void put_num(out_t *o, unsigned v, int neg, unsigned base, int width, int
     put_field(o, buf, k, width, left, (zero && !left) ? '0' : ' ');
 }
 
-int mf_snprintf(char *dst, size_t cap, const char *fmt, ...) {
+int mf_vsnprintf(char *dst, size_t cap, const char *fmt, va_list ap) {
     out_t o = { dst, cap, 0 };
-    va_list ap;
-    va_start(ap, fmt);
     for (const char *p = fmt; p && *p; ++p) {
         if (*p != '%') {
             put_ch(&o, *p);
             continue;
         }
         ++p;
-        int left = 0, zero = 0, width = 0;
+        int left = 0, zero = 0, plus = 0, width = 0, prec = -1;
         for (;; ++p) {
             if (*p == '-') left = 1;
             else if (*p == '0') zero = 1;
+            else if (*p == '+') plus = 1;
             else break;
         }
+        if (*p == '*') {
+            width = va_arg(ap, int);
+            if (width < 0) {
+                left = 1;
+                width = -width;
+            }
+            ++p;
+        }
         while (*p >= '0' && *p <= '9') width = width * 10 + (*p++ - '0');
+        if (*p == '.') {
+            ++p;
+            prec = 0;
+            if (*p == '*') {
+                prec = va_arg(ap, int);
+                ++p;
+            }
+            while (*p >= '0' && *p <= '9') prec = prec * 10 + (*p++ - '0');
+        }
         while (*p == 'l') ++p;
         switch (*p) {
             case 'd': {
                 int v = va_arg(ap, int);
                 unsigned mag = (v < 0) ? 0u - (unsigned)v : (unsigned)v;
-                put_num(&o, mag, v < 0, 10u, width, left, zero);
+                put_num(&o, mag, v < 0 ? '-' : plus ? '+' : 0, 10u, width, left, zero);
                 break;
             }
             case 'u':
@@ -83,7 +98,7 @@ int mf_snprintf(char *dst, size_t cap, const char *fmt, ...) {
                 const char *s = va_arg(ap, const char *);
                 if (!s) s = "";
                 int n = 0;
-                while (s[n]) ++n;
+                while ((prec < 0 || n < prec) && s[n]) ++n;
                 put_field(&o, s, n, width, left, ' ');
                 break;
             }
@@ -99,7 +114,14 @@ int mf_snprintf(char *dst, size_t cap, const char *fmt, ...) {
                 break;
         }
     }
-    va_end(ap);
     if (cap > 0) dst[(o.len < cap) ? o.len : cap - 1] = '\0';
     return (int)o.len;
+}
+
+int mf_snprintf(char *dst, size_t cap, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = mf_vsnprintf(dst, cap, fmt, ap);
+    va_end(ap);
+    return n;
 }

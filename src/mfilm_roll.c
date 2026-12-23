@@ -1,42 +1,10 @@
 #include "mfilm_roll.h"
 
 #include "mfilm_fmt.h"
+#include "mfilm_io.h"
 
 #include <stdio.h>
 #include <string.h>
-
-#if defined(MF_TARGET_CHDK)
-/* CHDK include/std/stdlib.h declares open/write/close/stat, the O_* values and struct stat. */
-#include <stdlib.h>
-#define MF_OPEN(p, f, m) open((p), (f), (m))
-#define MF_WRITE(fd, b, n) write((fd), (b), (long)(n))
-#define MF_CLOSE(fd) close(fd)
-#define MF_CREAT_MODE 0777
-#define MF_STAT_T struct stat
-#define MF_STAT(p, st) stat((p), (st))
-/* CHDK has no O_EXCL: the header writer relies on its stat() check alone on the camera. */
-#define O_EXCL 0
-#elif defined(_WIN32)
-#include <fcntl.h>
-#include <io.h>
-#include <sys/stat.h>
-#define MF_OPEN(p, f, m) _open((p), (f) | _O_BINARY, (m))
-#define MF_WRITE(fd, b, n) _write((fd), (b), (unsigned int)(n))
-#define MF_CLOSE(fd) _close(fd)
-#define MF_CREAT_MODE (_S_IREAD | _S_IWRITE)
-#define MF_STAT_T struct _stat
-#define MF_STAT(p, st) _stat((p), (st))
-#else
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#define MF_OPEN(p, f, m) open((p), (f), (m))
-#define MF_WRITE(fd, b, n) write((fd), (b), (n))
-#define MF_CLOSE(fd) close(fd)
-#define MF_CREAT_MODE 0644
-#define MF_STAT_T struct stat
-#define MF_STAT(p, st) stat((p), (st))
-#endif
 
 /* DryOS file systems may ignore O_EXCL; the header writer then relies on its stat() check alone. */
 static int g_excl_supported = 1;
@@ -118,6 +86,18 @@ mf_err_t mf_roll_append_frame(const char *log_path, int frame_no, const char *fi
     return write_all(log_path, O_WRONLY | O_CREAT | O_APPEND, buf, (size_t)n);
 }
 
+mf_err_t mf_roll_append_folder(const char *log_path, const char *folder) {
+    if (!log_path || !folder || !folder[0]) {
+        return MF_ERR_LOG;
+    }
+    char buf[40];
+    int n = mf_snprintf(buf, sizeof(buf), "# in %s\n", folder);
+    if (n <= 0 || (size_t)n >= sizeof(buf)) {
+        return MF_ERR_LOG;
+    }
+    return write_all(log_path, O_WRONLY | O_CREAT | O_APPEND, buf, (size_t)n);
+}
+
 mf_err_t mf_roll_append_rewind(const char *log_path, const char *rewound_at,
                                int shot_count, int exposures) {
     if (!log_path || !rewound_at || !rewound_at[0] || shot_count < 0 || exposures <= 0) {
@@ -163,6 +143,18 @@ static void read_token(const char *p, char *dst, size_t cap) {
     dst[n] = '\0';
 }
 
+/* The rest of the line into dst, up to cap - 1 characters */
+static void read_rest(const char *p, char *dst, size_t cap) {
+    size_t n = 0;
+    while (*p && *p != '\r' && *p != '\n' && n + 1 < cap) dst[n++] = *p++;
+    dst[n] = '\0';
+}
+
+static const char *next_token(const char *p) {
+    while (*p && *p != ' ' && *p != '\t') ++p;
+    return skip_sp(p);
+}
+
 /* "key = value": the value after '=' when the line starts with key, else NULL */
 static const char *value_of(const char *line, const char *key) {
     size_t k = strlen(key);
@@ -193,6 +185,10 @@ mf_err_t mf_roll_read(const char *log_path, mf_roll_info_t *info, mf_roll_frame_
             read_token(v, info->film_key, sizeof(info->film_key));
         } else if ((v = value_of(p, "exposures")) != NULL) {
             read_int(v, &info->exposures);
+        } else if ((v = value_of(p, "loaded")) != NULL) {
+            read_rest(v, info->loaded_at, sizeof(info->loaded_at));
+        } else if (strncmp(p, "# in ", 5) == 0) {
+            read_token(skip_sp(p + 5), info->folder, sizeof(info->folder));
         } else if (strncmp(p, "# rewound", 9) == 0) {
             info->rewound = 1;
         } else if (strncmp(p, "# shots after ", 14) == 0) {
@@ -206,6 +202,13 @@ mf_err_t mf_roll_read(const char *log_path, mf_roll_info_t *info, mf_roll_frame_
             read_token(p, name, sizeof(name));
             if (n > 0 && name[0]) {
                 info->frame_count++;
+                for (int i = MF_ROLL_LAST - 1; i > 0; --i) info->last[i] = info->last[i - 1];
+                info->last[0].no = n;
+                p = next_token(p);
+                read_rest(p, info->last[0].when, sizeof(info->last[0].when));       /* date and time: 19 */
+                p = next_token(next_token(p));
+                info->last[0].fstop[0] = '\0';
+                if (p[0] == 'f' && p[1] == '/') read_token(p + 2, info->last[0].fstop, sizeof(info->last[0].fstop));
                 if (on_frame) on_frame(ctx, n, name);
             }
         }
@@ -283,8 +286,9 @@ void mf_roll_sync_init(mf_roll_sync_t *s, int start_key, int room) {
     s->room = room < 0 ? 0 : (room > MF_SYNC_MAX ? MF_SYNC_MAX : room);
 }
 
-void mf_roll_sync_known(mf_roll_sync_t *s, const char *file) {
+void mf_roll_sync_known(mf_roll_sync_t *s, const char *folder, const char *file) {
     if (!s || !file || s->known_n >= MF_SYNC_MAX) return;
+    s->known_dir[s->known_n] = mf_dcim_folder_num(folder);
     mf_snprintf(s->known[s->known_n++], sizeof(s->known[0]), "%s", file);
 }
 
@@ -298,7 +302,7 @@ int mf_roll_sync_offer(mf_roll_sync_t *s, const char *folder, const char *file) 
     int key = mf_dcim_key(folder, file);
     if (key < 0 || key <= s->start_key || !ci_eq(file + 8, ".CR2")) return 0;
     for (int i = 0; i < s->known_n; ++i)
-        if (ci_eq(file, s->known[i])) return 0;
+        if (ci_eq(file, s->known[i]) && (s->known_dir[i] < 0 || s->known_dir[i] == key / 10000)) return 0;
     int at = s->n;                      /* insertion point, oldest first */
     for (int i = 0; i < s->n; ++i) {
         if (s->items[i].key == key) return 0;

@@ -43,6 +43,13 @@
 #define MF_PRINT_DIR    "A/MFILM/PRINTS"
 #define MF_LOG_PATH     "A/MFILM/MFILM.LOG"
 #define MF_DCIM         "A/DCIM"
+/* Roll logs live next to the pictures in A/DCIM/<folder>, where Darkrooms reads them, except in a
+ * build with MF_ROLLS_IN_MFILM (chdk/build_flt.sh sets it for d7, the G7 X Mark II): CHDK's port
+ * notes for that camera (platform/g7x2/notes.txt) say creating or deleting non-Canon files in the
+ * DCIM image folders may crash it, so there every roll log goes to one folder outside DCIM. */
+#if defined(MF_ROLLS_IN_MFILM)
+#define MF_ROLL_DIR     "A/MFILM/ROLLS"
+#endif
 #define DEV_TASK_PRIO   0x1A        /* as CHDK's own module tasks (dng.c, scrdump.c); 0x19 is SpyTask */
 #define DEV_TASK_STACK  0x2000
 
@@ -59,6 +66,9 @@ static volatile int w_busy, w_task_live, w_done, w_cancel, w_step, w_pct, w_savi
 static mf_dev_request_t w_req;
 static mf_dev_result_t w_res;
 static char w_cr2[64], w_out[64], w_lut[40];
+#if defined(MF_ROLLS_IN_MFILM)
+static uint8_t *w_jpg;                  /* the finished JPEG waits here for its one write */
+#endif
 /* Canon system heap free bytes when the develop starts and the lowest seen while it runs (sampled
  * by the GUI task), for the MEM line in MFILM.LOG */
 static size_t w_sys_start, w_sys_min;
@@ -177,11 +187,16 @@ static int dcim_find(const char *file, char *buf, size_t cap) {
     return 1;
 }
 
-/* ROLL_nnn.TXT in whichever image folder holds it. Returns 0 when there is none. */
+/* ROLL_nnn.TXT in whichever image folder holds it (or in MF_ROLL_DIR). Returns 0 when there is none. */
 static int roll_path(char *buf, size_t cap, int number) {
     char name[16];
     mf_snprintf(name, sizeof(name), "ROLL_%03d.TXT", number);
+#if defined(MF_ROLL_DIR)
+    mf_snprintf(buf, cap, MF_ROLL_DIR "/%s", name);
+    return path_exists(buf);
+#else
     return dcim_find(name, buf, cap);
+#endif
 }
 
 /* A/MFILM/PRINTS/R012/MF_1201S.JPG (8.3 names) */
@@ -218,14 +233,21 @@ static void log_camera(const char *model, const char *file) {
     log_write(line, n, (int)sizeof(line));
 }
 
+#if defined(MF_ROLL_DIR)
+#define MF_ROLLS_AT     MF_ROLL_DIR
+#else
+#define MF_ROLLS_AT     "DCIM"
+#endif
+
 /* First line of each session, so a tester's log says what ran where:
- * "2026-12-10 09:00:00 START M-Film 0.1.0-alpha.1 d6 0df514b g7x 100d CHDK 1.7.0-6358" */
+ * "2026-12-10 09:00:00 START M-Film 0.1.2 Beta d6 0df514b g7x 100d CHDK 1.7.0-6358 rolls DCIM"
+ * ("rolls A/MFILM/ROLLS" in the G7 X Mark II build) */
 static void log_start(void) {
     char ts[24], line[160];
     now_text(ts, sizeof(ts));
-    int n = mf_snprintf(line, sizeof(line), "%s START M-Film %s %s %s CHDK %s-%s\n", ts, MF_BUILD_ID,
+    int n = mf_snprintf(line, sizeof(line), "%s START M-Film %s %s %s CHDK %s-%s rolls %s\n", ts, MF_BUILD_ID,
                         OR_DASH(camera_info.platform), OR_DASH(camera_info.platformsub),
-                        OR_DASH(camera_info.build_number), OR_DASH(camera_info.build_svnrev));
+                        OR_DASH(camera_info.build_number), OR_DASH(camera_info.build_svnrev), MF_ROLLS_AT);
     log_write(line, n, (int)sizeof(line));
 }
 
@@ -244,41 +266,50 @@ static int parse_roll_name(const char *name) {
     return n;
 }
 
-/* All rolls in every image folder (no folder limit), newest first. Returns the count. */
+/* The rolls in one folder ("A/DCIM/100CANON" or MF_ROLL_DIR), added to out newest first */
+static void scan_roll_folder(const char *dir, mf_roll_item_t *out, int max, int *count,
+                             mf_roll_info_t *latest) {
+    char path[48];
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (parse_roll_name(de->d_name) <= 0) continue;
+        mf_roll_info_t info;
+        mf_snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
+        if (mf_roll_read(path, &info, NULL, NULL) != MF_ERR_NONE) continue;
+        if (latest && info.roll_number > latest->roll_number) *latest = info;
+        if (*count >= max) continue;
+        int film = mf_film_find(info.film_key);
+        mf_roll_item_t it = { info.roll_number, film < 0 ? 0 : film, info.frame_count, 0 };
+        int i = (*count)++;
+        while (i > 0 && out[i - 1].number < it.number) {     /* insertion sort, newest first */
+            out[i] = out[i - 1];
+            --i;
+        }
+        out[i] = it;
+    }
+    closedir(d);
+}
+
+/* All rolls in every image folder (no folder limit) or in MF_ROLL_DIR, newest first. Returns the count. */
 static int scan_rolls(mf_roll_item_t *out, int max, mf_roll_info_t *latest) {
     int count = 0;
     if (latest) memset(latest, 0, sizeof(*latest));
-    char path[48];
+#if defined(MF_ROLL_DIR)
+    scan_roll_folder(MF_ROLL_DIR, out, max, &count, latest);
+#else
+    char dir[32];
     DIR *top = opendir(MF_DCIM);
     if (!top) return 0;
     struct dirent *te;
     while ((te = readdir(top)) != NULL) {
         if (!dcim_dir_ok(te->d_name)) continue;
-        char dir[16];
-        mf_snprintf(dir, sizeof(dir), "%s", te->d_name);
-        mf_snprintf(path, sizeof(path), MF_DCIM "/%s", dir);
-        DIR *d = opendir(path);
-        if (!d) continue;
-        struct dirent *de;
-        while ((de = readdir(d)) != NULL) {
-            if (parse_roll_name(de->d_name) <= 0) continue;
-            mf_roll_info_t info;
-            mf_snprintf(path, sizeof(path), MF_DCIM "/%s/%s", dir, de->d_name);
-            if (mf_roll_read(path, &info, NULL, NULL) != MF_ERR_NONE) continue;
-            if (latest && info.roll_number > latest->roll_number) *latest = info;
-            if (count >= max) continue;
-            int film = mf_film_find(info.film_key);
-            mf_roll_item_t it = { info.roll_number, film < 0 ? 0 : film, info.frame_count, 0 };
-            int i = count++;
-            while (i > 0 && out[i - 1].number < it.number) {     /* insertion sort, newest first */
-                out[i] = out[i - 1];
-                --i;
-            }
-            out[i] = it;
-        }
-        closedir(d);
+        mf_snprintf(dir, sizeof(dir), MF_DCIM "/%s", te->d_name);
+        scan_roll_folder(dir, out, max, &count, latest);
     }
     closedir(top);
+#endif
     return count;
 }
 
@@ -370,7 +401,7 @@ static void newest_picture(char *buf, size_t cap) {
 
 static void on_known_frame(void *ctx, int frame_no, const char *filename) {
     (void)frame_no;
-    mf_roll_sync_known(ctx, filename);
+    mf_roll_sync_known(ctx, "", filename);         /* this build's logs do not say the folder */
 }
 
 /* Add the CR2 files shot since the film was loaded (or since the last open) to the roll in the
@@ -448,12 +479,19 @@ static void load_roll(int old_open, int old_number, int old_shot, int old_exposu
     hdr.exposures = g_st.exposures;
     mf_snprintf(hdr.loaded_at, sizeof(hdr.loaded_at), "%s", ts);
     newest_picture(hdr.start_after, sizeof(hdr.start_after));  /* N5: later pictures are its frames */
+#if defined(MF_ROLL_DIR)
+    /* New roll log in MF_ROLL_DIR: nothing of M-Film's is written in A/DCIM on this camera */
+    mf_snprintf(dir, sizeof(dir), "%s", MF_ROLL_DIR);
+    ensure_dir(MF_DIR);
+    ensure_dir(dir);
+#else
     /* New roll log in the folder Canon writes the next pictures to (e.g. A/DCIM/100CANON) */
     memset(dir, 0, sizeof(dir));
     get_target_dir_name(dir);
     if (!dir[0]) mf_snprintf(dir, sizeof(dir), MF_DCIM "/100CANON");
     ensure_dir(MF_DCIM);
     ensure_dir(dir);
+#endif
     mf_snprintf(path, sizeof(path), "%s/ROLL_%03d.TXT", dir, g_st.roll_number);
     if (mf_roll_write_header(path, &hdr) != MF_ERR_NONE) {
         log_line("E-LOG", path, g_st.roll_number, 0);
@@ -499,6 +537,13 @@ static void dev_task(void) {
     ExitTask();
 }
 
+static void free_jpg(void) {
+#if defined(MF_ROLLS_IN_MFILM)
+    free(w_jpg);
+    w_jpg = NULL;
+#endif
+}
+
 static void start_develop(void) {
     /* One develop at a time: the menu locks SET while dev_busy; this is the second guard. A
      * second task would overwrite w_req / w_cr2 / w_out under the first one. */
@@ -525,6 +570,16 @@ static void start_develop(void) {
     print_path(w_out, sizeof(w_out), r->number, f->number);
     mf_snprintf(w_lut, sizeof(w_lut), MF_LUT_DIR "/LOOK%02d.LUT", film->lut_index);
 
+#if defined(MF_ROLLS_IN_MFILM)
+    /* No .TMP and no rename() on the G7 X Mark II: Canon's rename crashes there (seen on the camera,
+     * 2026-12-23). Without this buffer the develop would have to rename, so it does not start. */
+    w_jpg = malloc(MF_JPG_RAM_BYTES);
+    if (!w_jpg) {
+        log_line("E-MEM", "jpg", (int)(MF_JPG_RAM_BYTES / 1024u), 0);
+        mf_menu_finish_dev(&g_st, MF_ERR_MEM, 0, NULL);
+        return;
+    }
+#endif
     cam_meminfo all, sys;
     memset(&all, 0, sizeof(all));
     memset(&sys, 0, sizeof(sys));
@@ -549,6 +604,10 @@ static void start_develop(void) {
     w_req.lut_path = path_exists(w_lut) ? w_lut : NULL;   /* no table on the card: neutral print */
     w_req.film_ev_q16 = film->ev_q16;
     w_req.film_slide = film->slide;
+#if defined(MF_ROLLS_IN_MFILM)
+    w_req.jpg_ram = w_jpg;
+    w_req.jpg_ram_cap = MF_JPG_RAM_BYTES;
+#endif
     w_req.on_progress = cb_progress;
     w_req.on_enter_saving = cb_saving;
     w_req.should_cancel = cb_cancel;
@@ -562,6 +621,7 @@ static void start_develop(void) {
         w_task_live = 0;
         w_busy = 0;
         borrow_give_back();
+        free_jpg();
         log_line("E-DEV", "CreateTask", 0, 0);
         mf_menu_finish_dev(&g_st, MF_ERR_DEV, 0, NULL);
     }
@@ -578,6 +638,7 @@ static void poll_develop(void) {
     if (!w_done) return;
     w_busy = 0;
     borrow_give_back();                 /* the task touches no buffer after w_done */
+    free_jpg();
     if (w_res.unknown_camera) log_camera(w_res.model, w_cr2);
     /* "MEM sys-free-kb <at start> <lowest seen during the develop>" */
     log_line("MEM", "sys-free-kb", (int)(w_sys_start / 1024u), (int)(w_sys_min / 1024u));

@@ -29,6 +29,12 @@ typedef struct {
     const char *lut_path;       /* Film table LOOKnn.LUT ("FOL1", 33^3 x 3); NULL: neutral print */
     int32_t film_ev_q16;        /* Film stock + photographer exposure, stops in Q16 (65536 = +1 EV) */
     int film_slide;             /* 1: slide film, the scanner adds a fixed +1 EV instead of metering */
+    /* Keep the finished JPEG in this caller's buffer and write it once, straight to out_jpg_path, with
+     * open / write / close: no .TMP, no .OLD, no rename() or remove(). For a camera whose firmware
+     * crashes in rename (G7 X Mark II). A canceled or failed develop then leaves the card untouched;
+     * power loss during the one write can damage the print (never the RAW). NULL: .TMP -> .JPG. */
+    uint8_t *jpg_ram;
+    size_t jpg_ram_cap;         /* MF_JPG_RAM_BYTES; too small ends with E-MEM */
     void *cb_ctx;
     void (*on_progress)(void *cb_ctx, int step, int percent);
     void (*on_enter_saving)(void *cb_ctx, int percent);
@@ -45,6 +51,7 @@ typedef struct {
     int black_q4;               /* Black level used, 1/16 raw units */
     int32_t ev_q16;             /* Total exposure applied (scanner + film), stops in Q16 */
     int mean_rgb[3];            /* Mean of the written print, 8-bit R, G, B */
+    size_t jpg_bytes;           /* size of the JPEG written from jpg_ram (0 without jpg_ram) */
     int lut_loaded;             /* 1: film table from lut_path, 0: neutral print fallback */
     /* 1: the CR2's model has no colour data in MF_CAMERAS, so the print uses an identity colour
      * matrix and RGGB (colours may be wrong). Set as soon as the CR2 header is read, also when the

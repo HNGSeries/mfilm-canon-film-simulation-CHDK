@@ -13,6 +13,12 @@
 4. Optional CHDK module: with CHDK_SRC set to a CHDK 1.7.0 source tree, chdk/build_flt.sh builds the
    real MFILM.FLT for each family into build/chdk/<family> and fails on any symbol CHDK does not
    export, any 64-bit helper, soft-float, libm or VFP instruction. Without CHDK_SRC this prints SKIP.
+   With MFILM_EOS set to a clone of mfilm-canon-film-simulation as well, chdk/build_core.sh builds the
+   G7 X Mark II core into build/core, and tests/core_sim.c runs that core here against a pretend camera
+   (keys, touch screen, screen, card, memory; tests/run_core_sim.sh): each of the four looks, with CHDK's
+   allocator in the camera's 5 MB and in 4, turned on a second time on the same card, with another firmware,
+   and under the sanitizers. tests/core_prints.py then compares its prints with those of the EOS darkroom
+   (numpy and Pillow).
 5. Optional real CR2 files (CC0 samples, never committed): set MF_CR2_DIR to a folder with any of
    G7X, G5X, G7X2, G16, G15, S110, G1X, SX50, G12, S95 (.CR2), and MF_LUT_PATH to a LOOKnn.LUT. Each
    is developed in Mode B and Mode C by tests/mf_dev_cli.c; results go to
@@ -49,7 +55,9 @@ SRC = [
     "src/mfilm_cr2.c",
     "src/mfilm_dev_s.c",
 ]
-C_SOURCES = SRC + ["tests/test_mfilm_core.c"]
+C_TESTS = {
+    "test_mfilm_core": SRC + ["tests/test_mfilm_core.c"],
+}
 CLI_SOURCES = ["src/mfilm_mem.c", "src/mfilm_cr2.c", "src/mfilm_dev_s.c", "tests/mf_dev_cli.c"]
 CFLAGS = "-Wall -Wextra -Werror -std=c99"
 # The camera processor families, with the instruction set chdk/build_flt.sh builds each in
@@ -108,16 +116,17 @@ def check_tables():
 def compile_and_run_c():
     BUILD.mkdir(parents=True, exist_ok=True)
     OUT.mkdir(parents=True, exist_ok=True)
-    srcs = " ".join(C_SOURCES)
     if os.name == "nt" and not use_wsl():
         raise SystemExit("WSL is required on Windows (GCC, sanitizers, arm-none-eabi-gcc).")
-    print(f"=== C core tests: gcc {CFLAGS} -O2, no -lm ===")
-    sh(f"gcc {CFLAGS} -O2 -Isrc {srcs} -o build/test_mfilm_core && ./build/test_mfilm_core")
-    print("=== C core tests under ASan + UBSan (leaks checked, first error fatal) ===")
-    sh(f"gcc {CFLAGS} -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer "
-       f"-Isrc {srcs} -o build/test_mfilm_core_san && "
-       f"ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 "
-       f"./build/test_mfilm_core_san")
+    for name, sources in C_TESTS.items():
+        srcs = " ".join(sources)
+        print(f"=== {name}: gcc {CFLAGS} -O2, no -lm ===")
+        sh(f"gcc {CFLAGS} -O2 -Isrc {srcs} -o build/{name} && ./build/{name}")
+        print(f"=== {name} under ASan + UBSan (leaks checked, first error fatal) ===")
+        sh(f"gcc {CFLAGS} -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer "
+           f"-Isrc {srcs} -o build/{name}_san && "
+           f"ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 "
+           f"./build/{name}_san")
 
 
 def check_no_float():
@@ -163,6 +172,16 @@ def chdk_module():
         return
     print("=== CHDK 1.7.0 module: chdk/build_flt.sh -> build/chdk/{d45,d6,d7}/MFILM.FLT ===")
     sh(f"CHDK_SRC='{chdk_src}' bash chdk/build_flt.sh build/chdk")
+    if not os.environ.get("MFILM_EOS"):
+        print("SKIP: the G7 X Mark II core (set MFILM_EOS to a clone of mfilm-canon-film-simulation, as a WSL path on Windows)")
+        return
+    print("=== G7 X Mark II core: chdk/build_core.sh -> build/core/card ===")
+    sh(f"CHDK_SRC='{chdk_src}' MFILM_EOS='{os.environ['MFILM_EOS']}' MF_CARD_DIR='{os.environ.get('MF_CARD_DIR', '')}' "
+       "bash chdk/build_core.sh build/core")
+    print("=== The core against a pretend camera (tests/core_sim.c) ===")
+    sh("bash tests/run_core_sim.sh build/core_sim build/core")
+    print("=== Its prints: each size and the lens put right, against the EOS darkroom's (tests/core_prints.py) ===")
+    sh(f"{'python3' if use_wsl() else python_for_tests()} tests/core_prints.py build/core_prints build/core")
 
 
 def darkrooms_dir():

@@ -2,6 +2,7 @@
 
 #include "mfilm_cr2.h"
 #include "mfilm_div.h"
+#include "mfilm_io.h"
 #include "mfilm_tables.h"
 
 #include <stdio.h>
@@ -17,6 +18,7 @@
  *                                  -> camera matrix -> exposure -> vignette -> Cineon place
  *                                  -> tetrahedral 33^3 film table -> integer DCT JPEG, band by band
  *   Step 4  Saving                 .JPG -> .OLD, .TMP -> .JPG, remove .OLD
+ *           or, with req->jpg_ram  the whole JPEG was kept in RAM: open / write / close the .JPG once
  * ========================================================================= */
 
 #define METER_W         720         /* the exposure meter works on a 720 x 480 print */
@@ -258,8 +260,9 @@ static const uint8_t AC_C_VALS[162] = {
 };
 
 typedef struct {
-    FILE *fp;
+    FILE *fp;                   /* NULL: the whole JPEG stays in buf (req->jpg_ram) */
     uint8_t *buf;
+    size_t cap;
     size_t pos;
     int io_err;
     uint32_t bitbuf;
@@ -284,6 +287,10 @@ static void build_huff(const uint8_t *bits, const uint8_t *vals, uint16_t *codes
 }
 
 static void jpg_flush(jpg_writer_t *w) {
+    if (!w->fp) {
+        w->io_err = 1;                      /* RAM is full: only reached with bytes still to come */
+        return;
+    }
     if (w->pos > 0 && !w->io_err) {
         if (fwrite(w->buf, 1, w->pos, w->fp) != w->pos) {
             w->io_err = 1;
@@ -294,8 +301,11 @@ static void jpg_flush(jpg_writer_t *w) {
 
 static void jpg_putb(jpg_writer_t *w, uint8_t b) {
     if (w->io_err) return;
+    if (w->pos == w->cap) {
+        jpg_flush(w);
+        if (w->io_err) return;
+    }
     w->buf[w->pos++] = b;
-    if (w->pos == JPG_BUF_SIZE) jpg_flush(w);
 }
 
 static void jpg_put_bytes(jpg_writer_t *w, const uint8_t *p, size_t n) {
@@ -331,10 +341,11 @@ static void jpg_write_dqt(jpg_writer_t *w, uint8_t id, const uint8_t *q) {
     jpg_put_bytes(w, zz, 64);
 }
 
-static void jpg_start(jpg_writer_t *w, FILE *fp, uint8_t *io_buf, int width, int height) {
+static void jpg_start(jpg_writer_t *w, FILE *fp, uint8_t *io_buf, size_t cap, int width, int height) {
     memset(w, 0, sizeof(*w));
     w->fp = fp;
     w->buf = io_buf;
+    w->cap = cap;
     build_huff(DC_Y_BITS, DC_Y_VALS, w->dc_y_code, w->dc_y_len);
     build_huff(DC_C_BITS, DC_C_VALS, w->dc_c_code, w->dc_c_len);
     build_huff(AC_Y_BITS, AC_Y_VALS, w->ac_y_code, w->ac_y_len);
@@ -527,7 +538,7 @@ static int jpg_finish(jpg_writer_t *w) {
     }
     jpg_putb(w, 0xFF);
     jpg_putb(w, 0xD9);
-    jpg_flush(w);
+    if (w->fp) jpg_flush(w);
     return !w->io_err;
 }
 
@@ -658,9 +669,14 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         res.err = MF_ERR_SAVE;
         return res;
     }
-    recover_old(req->out_jpg_path, old_path);
-    /* A stale .TMP from an earlier power loss is never a finished print */
-    remove(tmp_path);
+    /* req->jpg_ram: no .TMP / .OLD file, no rename() and no remove() anywhere in the develop. The
+     * G7 X Mark II crashes inside Canon's rename (seen on the camera, 2026-12-23). */
+    const int in_ram = (req->jpg_ram != NULL);
+    if (!in_ram) {
+        recover_old(req->out_jpg_path, old_path);
+        /* A stale .TMP from an earlier power loss is never a finished print */
+        remove(tmp_path);
+    }
 
     /* Pre-flight order of the UX spec, section 6: 1) CR2 -> 2) RAM -> 3) Card -> 4) Battery */
     mf_cr2_info_t info;
@@ -889,13 +905,17 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
     for (int x = 0; x < out_w; ++x) vx[x] = (uint16_t)vignette_q12(x, out_w);
     cell_starts(cs, out_w, bw);
 
-    fp = fopen(tmp_path, "wb");
-    if (!fp) {
-        res.err = MF_ERR_SAVE;
-        goto cleanup;
+    if (in_ram) {
+        jpg_start(jw, NULL, req->jpg_ram, req->jpg_ram_cap, out_w, out_h);
+    } else {
+        fp = fopen(tmp_path, "wb");
+        if (!fp) {
+            res.err = MF_ERR_SAVE;
+            goto cleanup;
+        }
+        tmp_created = 1;
+        jpg_start(jw, fp, jpg_buf, sz_jbuf, out_w, out_h);
     }
-    tmp_created = 1;
-    jpg_start(jw, fp, jpg_buf, out_w, out_h);
     progress(req, 1, 25);
 
     /* ---- Steps 2 & 3: Developing + Streaming JPEG band by band (25% -> 85%) ---- */
@@ -950,7 +970,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         if (g_band_hook) g_band_hook(g_band_ctx, band_rgb, out_w, oy0, cur_h);
         jpg_encode_band(jw, band_rgb, out_w, cur_h);
         if (jw->io_err) {
-            res.err = MF_ERR_SAVE;
+            res.err = in_ram ? MF_ERR_MEM : MF_ERR_SAVE;
             goto cleanup;
         }
         int pct = 25 + ((bi + 1) * 60) / nbands;
@@ -977,6 +997,16 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
     /* ---- Step 4: Saving (85% -> 100%, keys locked, .JPG -> .OLD, .TMP -> .JPG, remove .OLD) ---- */
     if (req->on_enter_saving) req->on_enter_saving(req->cb_ctx, 90);
     int ok_finish = jpg_finish(jw);
+    if (in_ram) {
+        if (!ok_finish) res.err = MF_ERR_MEM;
+        else if (!mf_write_file(req->out_jpg_path, req->jpg_ram, jw->pos)) res.err = MF_ERR_SAVE;
+        else {
+            res.jpg_bytes = jw->pos;
+            progress(req, 4, 100);
+            res.err = MF_ERR_NONE;
+        }
+        goto cleanup;
+    }
     int ok_close = (fclose(fp) == 0);
     fp = NULL;
     if (!ok_finish || !ok_close) {

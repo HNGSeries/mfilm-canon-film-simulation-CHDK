@@ -24,7 +24,7 @@
 --    Tester: delete the dummy ROLL_001.TXT after verifying read-back in Darkrooms.
 
 -- Build id in the first PROBE.LOG line. scripts/make_release.sh puts the git short hash in MF_GIT.
-local MF_VERSION = "0.1.0-alpha.1"
+local MF_VERSION = "0.1.2 Beta"
 local MF_GIT = "dev"
 
 local FILMS = { [0] = "portra400", [1] = "gold200", [2] = "hp5" }
@@ -237,7 +237,13 @@ local report = {
     "s_verdict   = " .. verdict,
 }
 
-if t == 1 then
+-- G7 X Mark II: CHDK's port notes (platform/g7x2/notes.txt) say creating or deleting a non-Canon
+-- file in the A/DCIM image folders with fopen/fwrite/remove may crash the camera. Lua io.open is
+-- that fopen, so the DCIM write test never runs there (M-Film keeps its roll logs in A/MFILM/ROLLS
+-- on that camera instead).
+if t == 1 and bi.platform == "g7x2" then
+    table.insert(report, "roll_test   = SKIPPED (G7 X Mark II: no test file is written in DCIM)")
+elseif t == 1 then
     local film_key = FILMS[f] or "portra400"
     local status, msg = test_write_roll_log(film_key)
     table.insert(report, "roll_test   = " .. status .. " " .. msg)

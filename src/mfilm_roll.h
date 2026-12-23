@@ -24,11 +24,16 @@ mf_err_t mf_roll_write_header(const char *log_path, const mf_roll_header_t *hdr)
 mf_err_t mf_roll_append_frame(const char *log_path, int frame_no, const char *filename,
                               const char *taken_at, const char *fstop_or_null);
 
+/* Append "# in 762___01": the frame lines after it are pictures in A/DCIM/762___01. For a log that is
+ * not kept beside its pictures (MF_ROLLS_IN_MFILM); Darkrooms skips comment lines. */
+mf_err_t mf_roll_append_folder(const char *log_path, const char *folder);
+
 /* Append rewind footer ("# rewound YYYY-MM-DD HH:MM:SS after N of M frames\n"). */
 mf_err_t mf_roll_append_rewind(const char *log_path, const char *rewound_at,
                                int shot_count, int exposures);
 
 /* What mf_roll_read finds in a ROLL_nnn.TXT */
+#define MF_ROLL_LAST 5
 typedef struct {
     int roll_number;
     char film_key[24];
@@ -37,6 +42,13 @@ typedef struct {
     int rewound;            /* 1: "# rewound ..." footer present (the roll was ended) */
     int has_start;          /* 1: "# shots after ..." marker present (frames can be synced) */
     int start_key;          /* mf_dcim_key of the marker; -1 for "none" (every picture is newer) */
+    char loaded_at[20];     /* "2026-12-23 09:15:15" */
+    char folder[12];        /* the last "# in ..." folder, "" when there is none */
+    struct {                /* the last frames, newest first; no 0: none */
+        int no;
+        char when[20];
+        char fstop[8];      /* "2.8", "" when the log does not say */
+    } last[MF_ROLL_LAST];
 } mf_roll_info_t;
 
 /* Called once per frame line, in file order. filename is the 8.3 name ("IMG_0101.CR2"). */
@@ -77,6 +89,7 @@ typedef struct {
     int room;                       /* frames left on the roll, at most MF_SYNC_MAX */
     int known_n;
     char known[MF_SYNC_MAX][16];    /* file names already in the roll log */
+    int known_dir[MF_SYNC_MAX];     /* and their folders' numbers, -1 where the log does not say */
     int n;
     mf_sync_item_t items[MF_SYNC_MAX];  /* new frames, oldest first */
 } mf_roll_sync_t;
@@ -84,8 +97,10 @@ typedef struct {
 /* room = exposures - frames already logged (never below 0, at most MF_SYNC_MAX) */
 void mf_roll_sync_init(mf_roll_sync_t *s, int start_key, int room);
 
-/* A file name already in the roll log (mf_roll_read on_frame). Its picture is never added twice. */
-void mf_roll_sync_known(mf_roll_sync_t *s, const char *file);
+/* A picture already in the roll log (mf_roll_read on_frame), which is never added twice. folder: mf_roll_info_t's
+ * at that moment, "" when the log does not say. With it, IMG_0001 of a new folder is another picture than the
+ * IMG_0001 before it (File Numbering > Auto Reset); without it any picture of that name is the known one. */
+void mf_roll_sync_known(mf_roll_sync_t *s, const char *folder, const char *file);
 
 /* 1 when folder can hold pictures newer than the marker (skip the others without reading them) */
 int mf_roll_sync_folder_ok(const mf_roll_sync_t *s, const char *folder);
