@@ -20,6 +20,7 @@
 #define LINE    FC(RAMP_GRAY, 52)
 #define PRESSED FC(RAMP_GRAY, 40)
 #define C_WARN  FC(RAMP_RED, 200)
+#define INK     FC(RAMP_GRAY, 12)       /* on amber */
 #define FOOT_Y  (FOS_H - LITE_FOOT)
 enum { SPOT_LINE = 1, SPOT_KIND_NO, SPOT_FAV };       /* what can be touched and is no key (SPOT) */
 
@@ -94,6 +95,18 @@ void lite_photo_bar(const char *name, const char *info, const struct lite_key *k
     int nw = fos_text_w(&fos_font_s23, name, 0), iw = fos_text_w(&fos_font_md, info, 0);
     ui_photo_text(24 + nw <= x ? &fos_font_s23 : &fos_font_mdb, 24, y + 36, name, 0, 0);
     if (24 + nw + 14 + iw <= x) ui_photo_text(&fos_font_md, 24 + nw + 14, y + 36, info, 0, 0);
+}
+
+/* The row the keys are on is amber all over, with black letters: a thin line beside it is not seen on a small
+ * screen in daylight. row_ground lays the ground of a row; what is written on it takes its colours through on() */
+static int lit;
+static fcol on(fcol c) { return lit ? INK : c; }
+
+static void row_ground(int x, int y, int w, int h, int chosen, int id)
+{
+    lit = chosen;
+    if (lit) fos_rrect(cv, x, y, w, h, 6, ui_pressed(id) ? FC(RAMP_AMBER, 214) : C_ACCENT, OPAQUE);
+    else if (ui_pressed(id)) fos_rrect(cv, x, y, w, h, 6, PRESSED, OPAQUE);
 }
 
 /* the name, the page's, the time and the battery */
@@ -325,11 +338,11 @@ static void list_draw(void (*draw)(int i, int y))
         int y = row_y(i), id = SPOT(SPOT_LINE, i);
         if (y <= li.y - li.h || y >= y1) continue;
         ui_spot(0, y, FOS_W, li.h, id);
-        if (ui_pressed(id)) fos_fill(cv, 0, y, FOS_W, li.h - 1, PRESSED);
-        if (i == li.sel) fos_fill(cv, 24, y + 11, 4, li.h - 22, C_ACCENT);
-        draw(i, y);
         fos_fill(cv, 24, y + li.h - 1, FOS_W - 48, 1, LINE);
+        row_ground(12, y + 1, FOS_W - 24, li.h - 3, i == li.sel, id);
+        draw(i, y);
     }
+    lit = 0;
     *cv = save;
     if (li.n > li.rows)
     {
@@ -341,17 +354,17 @@ static void list_draw(void (*draw)(int i, int y))
 }
 
 /* a round or a square mark at the left of a row */
-static void box(int y, int square, int on)
+static void box(int y, int square, int full)
 {
     int cx = 24 + 36, cy = y + li.h / 2;
     if (square)
     {
-        fos_rrect_line(cv, cx - 13, cy - 13, 26, 26, 2, 2, on ? C_ACCENT : DIM, OPAQUE);
-        if (on) ui_tick(cx, cy, 8, C_ACCENT);
+        fos_rrect_line(cv, cx - 13, cy - 13, 26, 26, 2, 2, on(full ? C_ACCENT : DIM), OPAQUE);
+        if (full) ui_tick(cx, cy, 8, on(C_ACCENT));
         return;
     }
-    fos_ring(cv, cx * 256, cy * 256, 12 * 256, 2 * 256 + 128, on ? C_ACCENT : DIM, OPAQUE);
-    if (on) fos_disc(cv, cx * 256, cy * 256, 6 * 256, C_ACCENT, OPAQUE);
+    fos_ring(cv, cx * 256, cy * 256, 12 * 256, 2 * 256 + 128, on(full ? C_ACCENT : DIM), OPAQUE);
+    if (full) fos_disc(cv, cx * 256, cy * 256, 6 * 256, on(C_ACCENT), OPAQUE);
 }
 
 /* ---------------------------------------------------------------- choosing a film */
@@ -359,14 +372,16 @@ static void box(int y, int square, int on)
 #define LB_X    ((FOS_W - LB_W) / 2)
 #define LB_Y    117
 #define STEP_MS 70                      /* the next label comes from this side for so long, then it is there */
-#define TOLD_MS 1100
+#define WIND_MS 1300                    /* a film goes in: its strip is out of the can and on frame 1 */
+#define TOLD_MS 2300                    /* .. and for how long that is told, in all */
 
 enum { K_STAR = FOS_NGROUPS, KINDS };   /* the kinds of film are FOS_GROUP_*, and the starred ones */
 static int kind, at[KINDS], count;
 static uint8_t films[128];
 static int exp_at;                      /* index into fos_exposure_choices */
 static int asked;                       /* there is a roll in the camera: SET once more */
-static int told, told_at;               /* the roll that has just been loaded, and when */
+static int told, told_t;                /* the roll that has just been loaded, and for how long that is told by now */
+static int told_said;                   /* the words under it are there */
 static int dx, dx_t;                    /* the label is off its place: with a finger, or for a moment */
 static int calm_drawn;
 static int down_at;                     /* DOWN is held since then; -1: held, and starred already */
@@ -450,7 +465,7 @@ static void load(void)
     asked = 0;
     ui_load(here(), exp_at);
     told = ui_roll.number;
-    told_at = ui_now;
+    told_t = 0;
 }
 
 static void star(void)
@@ -606,7 +621,12 @@ static int choose_finger(int what, const struct finger *f)
 static int choose_update(int dt)
 {
     if (s_state != S_OFF) return sample_update();
-    if (told && ui_now - told_at >= TOLD_MS) ui_leave();
+    if (told)
+    {
+        /* by the time that was drawn, not the clock's: writing the roll to the card takes a while */
+        d_part = 1;
+        if ((told_t += dt < 60 ? dt : 60) >= TOLD_MS) ui_leave();
+    }
     if (dx_t > 0 && (dx_t -= dt) <= 0) { dx = dx_t = 0; d_part = 1; }
     if (down_at > 0 && ui_now - down_at >= 400) { down_at = -1; star(); }
     if (d_all) ui_damage_all();
@@ -639,12 +659,64 @@ static void choose_keys(void)
 {
     struct lite_key k[4];
     int n = 0;
-    if (told) return;
     if (count) k[n++] = (struct lite_key) { FK_SET, asked ? T("Yes, load") : T("Load film"), C_ACCENT };
     if (count && !asked) k[n++] = (struct lite_key) { FK_INFO, "EXP", C_TEXT };
     if (count && !asked && has_samples) k[n++] = (struct lite_key) { FK_PLAY, T("Sample"), C_TEXT };
     k[n++] = (struct lite_key) { FK_MENU, asked ? T("Cancel") : T("Back"), C_TEXT };
     lite_keys(k, n);
+}
+
+/* ---- a film goes in: its label moves aside, and the strip is pulled out of it over to the right as onto the
+ * camera's spool, the narrow tongue first, until frame 1 is where the shutter is */
+
+#define CAN_X   24
+#define STRIP_Y (LB_Y + 22)
+#define STRIP_H 136
+#define FRAME_W 146
+#define FRAME_1 260                     /* from the tongue's end to the first frame's */
+#define PITCH   158
+
+static void film_strip(int x0, int out, int ready)
+{
+    struct fos_canvas save = *cv;
+    int end = x0 + out;                 /* the tongue's */
+    fos_clip(cv, x0, STRIP_Y, FOS_W, STRIP_Y + STRIP_H);
+    fos_fill(cv, x0, STRIP_Y, out - 110, STRIP_H, FC(RAMP_LEADER, 128));
+    fos_rrect(cv, end - 130, STRIP_Y + 56, 130, STRIP_H - 56, 14, FC(RAMP_LEADER, 128), OPAQUE);
+    for (int u = 14; u < out + 10; u += 26)
+    {
+        int x = end - u - 10;
+        if (x >= FOS_W || x < x0 - 10) continue;
+        if (u > 110) fos_fill(cv, x, STRIP_Y + 7, 10, 13, FC(RAMP_GRAY, 0));
+        fos_fill(cv, x, STRIP_Y + STRIP_H - 20, 10, 13, FC(RAMP_GRAY, 0));
+    }
+    for (int i = 0; i < 4; i++)
+    {
+        int x = end - FRAME_1 - i * PITCH - FRAME_W, now = ready && !i;
+        char b[12];
+        if (x >= FOS_W || x + FRAME_W <= x0) continue;
+        fos_fill(cv, x, STRIP_Y + 27, FRAME_W, STRIP_H - 54, now ? C_ACCENT : FC(RAMP_LEADER, 58));
+        snprintf(b, sizeof(b), "%d", i + 1);
+        fos_text_c(cv, &fos_font_b32, x + FRAME_W / 2, STRIP_Y + STRIP_H / 2 + 11, b, now ? INK : FC(RAMP_LEADER, 235), OPAQUE, 0);
+    }
+    *cv = save;
+}
+
+static void told_draw(void)
+{
+    char b[120];
+    int ready = told_t >= WIND_MS;
+    int x = LB_X - (int) ((LB_X - CAN_X) * ease_in_out(clampf(told_t / 350.0f, 0, 1)));
+    int out = (int) (585 * ease_in_out(clampf((told_t - 250) / (WIND_MS - 250.0f), 0, 1)));
+    ui_bg_restore(0, LB_Y, FOS_W, LB_ALL);
+    if (out > 0) film_strip(x + LB_W, out, ready);
+    label(here(), fos_exposure_choices[exp_at], ready ? told : 0, x, LB_Y);
+    ui_damage(LB_Y, LB_Y + LB_ALL);
+    if (!ready || told_said) return;
+    told_said = 1;
+    snprintf(b, sizeof(b), T("%s is in the camera"), fos_films[here()].name);
+    fos_text_cfit(cv, &fos_font_lg, FOS_W / 2, LB_Y + LB_ALL + 62, b, C_TEXT, OPAQUE, 0, FOS_W - 40);
+    ui_damage(LB_Y + LB_ALL, FOOT_Y);
 }
 
 /* all but the label: what of it stands beside the label is away while that is moved */
@@ -656,21 +728,27 @@ static void around_label(void)
     const struct fos_film *f = &fos_films[here()];
     snprintf(b, sizeof(b), "%d/%d", at[kind] + 1, count);
     fos_text(cv, &fos_font_md, 26, 88, b, SOFT, OPAQUE, 0);
-    if (ui_roll.loaded && here() == ui_roll.film && !told) fos_text_fit(cv, &fos_font_md, 82, 88, T("In the camera"), C_ACCENT, OPAQUE, 0, 230);
+    if (ui_roll.loaded && here() == ui_roll.film) fos_text_fit(cv, &fos_font_md, 82, 88, T("In the camera"), C_ACCENT, OPAQUE, 0, 230);
     int favs[FOS_NFAV], fav = 0;
     for (int i = fos_fav_list(favs); i-- > 0; ) fav |= favs[i] == here();
     ui_star(680, 80, 14, fav ? C_ACCENT : DIM, fav);
     ui_spot(634, 56, 86, 78, SPOT(SPOT_FAV, 0));
-    if (told) snprintf(b, sizeof(b), T("%s is in the camera"), f->name);
-    else if (asked) snprintf(b, sizeof(b), T("%s goes to the darkroom first"), fos_films[ui_roll.film].name);
+    if (asked) snprintf(b, sizeof(b), T("%s goes to the darkroom first"), fos_films[ui_roll.film].name);
     else snprintf(b, sizeof(b), "%s", T(f->desc));
-    fos_text_cfit(cv, &fos_font_md, FOS_W / 2, LB_Y + LB_ALL + 42, b, asked || told ? C_ACCENT : SOFT, OPAQUE, 0, FOS_W - 40);
+    fos_text_cfit(cv, &fos_font_md, FOS_W / 2, LB_Y + LB_ALL + 42, b, asked ? C_ACCENT : SOFT, OPAQUE, 0, FOS_W - 40);
 }
 
 static void choose_draw(void)
 {
     if (s_state != S_OFF) { sample_draw(); return; }
     int calm = dx > -60 && dx < 60, all = page_wanted();
+    if (told)
+    {
+        if (all) told_said = 0;
+        if (all || d_part) told_draw();
+        d_part = 0;
+        return;
+    }
     if (all) { kinds(); choose_keys(); }
     if (!all && !d_part) return;
     if (all || calm != calm_drawn || calm)
@@ -690,12 +768,12 @@ static void choose_draw(void)
         return;
     }
     ui_bg_restore(0, LB_Y, FOS_W, LB_ALL);
-    if (count > 1 && !told)
+    if (count > 1)
     {
         ui_chevron(30, LB_Y + LB_ALL / 2, 2, 18, DIM, OPAQUE);
         ui_chevron(FOS_W - 30, LB_Y + LB_ALL / 2, 0, 18, DIM, OPAQUE);
     }
-    label(here(), fos_exposure_choices[exp_at], told, LB_X + dx, LB_Y);
+    label(here(), fos_exposure_choices[exp_at], 0, LB_X + dx, LB_Y);
     ui_damage(LB_Y, LB_Y + LB_ALL);
 }
 
@@ -821,12 +899,12 @@ static void lite_home_draw(void)
             case DO_DARK: title = T("Darkroom"); sub = dark_note; break;
             case DO_SETTINGS: title = T("Settings"); sub = T("Look, viewfinder, prints"); break;
         }
-        if (ui_pressed(id)) fos_fill(cv, ROW_X, y, FOS_W - ROW_X, ROW_H, PRESSED);
-        if (i == row) fos_fill(cv, ROW_X, y + 10, 4, ROW_H - 20, C_ACCENT);
-        ui_text_in(f, ROW_X + 24, y + 39, title, C_TEXT, OPAQUE, FOS_W - ROW_X - 40);
-        fos_text_fit(cv, &fos_font_md, ROW_X + 24, y + 64, sub, SOFT, OPAQUE, 0, FOS_W - ROW_X - 40);
+        row_ground(ROW_X, y + 2, FOS_W - 12 - ROW_X, ROW_H - 4, i == row, id);
+        ui_text_in(f, ROW_X + 24, y + 38, title, on(C_TEXT), OPAQUE, FOS_W - ROW_X - 52);
+        fos_text_fit(cv, &fos_font_md, ROW_X + 24, y + 63, sub, on(SOFT), OPAQUE, 0, FOS_W - ROW_X - 52);
         ui_spot(ROW_X - 14, y, FOS_W - ROW_X + 14, ROW_H, id);
     }
+    lit = 0;
     const struct lite_key k[] = { { FK_SET, T("Open"), C_ACCENT }, { FK_INFO, T("Settings"), C_TEXT }, { FK_PLAY, T("Prints"), C_TEXT }, { FK_MENU, T("Camera"), C_TEXT } };
     lite_keys(k, 4);
 }
@@ -1032,11 +1110,11 @@ static void roll_row(int k, int y)
     if (wait && waiting > 1) box(y, 1, marks[i]);
     if (wait) snprintf(b, sizeof(b), T(dk_due(i) == 1 ? "%d frame" : "%d frames"), dk_due(i));
     else snprintf(b, sizeof(b), T(r->developed == 1 ? "%d print" : "%d prints"), r->developed);
-    int w = fos_text_r(cv, &fos_font_s23, FOS_W - 28, y + 47, b, wait ? C_TEXT : SOFT, OPAQUE, 0);
-    fos_text_fit(cv, &fos_font_lg, x, y + 35, dk_name(i), C_TEXT, OPAQUE, 0, FOS_W - 48 - w - x);
+    int w = fos_text_r(cv, &fos_font_s23, FOS_W - 28, y + 47, b, on(wait ? C_TEXT : SOFT), OPAQUE, 0);
+    fos_text_fit(cv, &fos_font_lg, x, y + 35, dk_name(i), on(C_TEXT), OPAQUE, 0, FOS_W - 48 - w - x);
     if (r->in_camera) snprintf(b, sizeof(b), T("Roll %d, in the camera"), r->number);
     else snprintf(b, sizeof(b), T("Roll %d, %s"), r->number, dk_date(i));
-    fos_text_fit(cv, &fos_font_md, x, y + 62, b, SOFT, OPAQUE, 0, FOS_W - 48 - w - x);
+    fos_text_fit(cv, &fos_font_md, x, y + 62, b, on(SOFT), OPAQUE, 0, FOS_W - 48 - w - x);
 }
 
 static void lite_dark_draw(void)
@@ -1172,21 +1250,25 @@ static void set_row(int i, int y)
 {
     char b[96];
     int n = st_options(i), w = 0;
-    if (n) w = fos_text_r(cv, &fos_font_s23, FOS_W - 28, y + 42, st_option(i, st_at(i), b, sizeof(b)), SOFT, OPAQUE, 0);
-    else if (!st_action(i)) { ui_chevron(FOS_W - 36, y + li.h / 2, 0, 9, SOFT, OPAQUE); w = 20; }
-    fos_text_fit(cv, &fos_font_lg, 48, y + 43, st_label(i), C_TEXT, OPAQUE, 0, FOS_W - 96 - w);
+    if (n) w = fos_text_r(cv, &fos_font_s23, FOS_W - 28, y + 42, st_option(i, st_at(i), b, sizeof(b)), on(SOFT), OPAQUE, 0);
+    else if (!st_action(i))
+    {
+        ui_chevron(FOS_W - 36, y + li.h / 2, 0, 9, on(SOFT), OPAQUE);
+        w = 34 + fos_text_r(cv, &fos_font_s23, FOS_W - 62, y + 42, st_value(i, b, sizeof(b)), on(SOFT), OPAQUE, 0);
+    }
+    fos_text_fit(cv, &fos_font_lg, 48, y + 43, st_label(i), on(C_TEXT), OPAQUE, 0, FOS_W - 96 - w);
 }
 
 static void option_row(int i, int y)
 {
     char b[96];
     const char *note = st_note(set_at, i), *s = st_option(set_at, i, b, sizeof(b));
-    int on = i == st_at(set_at), w = 0;
-    box(y, 0, on);
+    int now = i == st_at(set_at), w = 0;
+    box(y, 0, now);
     if (!i && ui_look_at(0) && !strcmp(s, T(ui_look_name(ui_look_at(0)))))
-        w = fos_text_r(cv, &fos_font_md, FOS_W - 28, y + li.h / 2 + 7, T("Default"), SOFT, OPAQUE, 0) + 20;
-    fos_text_fit(cv, &fos_font_lg, 92, y + (note ? 37 : 43), s, on ? C_ACCENT : C_TEXT, OPAQUE, 0, FOS_W - 130 - w);
-    if (note) fos_text_fit(cv, &fos_font_md, 92, y + 65, note, SOFT, OPAQUE, 0, FOS_W - 130 - w);
+        w = fos_text_r(cv, &fos_font_md, FOS_W - 28, y + li.h / 2 + 7, T("Default"), on(SOFT), OPAQUE, 0) + 20;
+    fos_text_fit(cv, &fos_font_lg, 92, y + (note ? 37 : 43), s, on(now ? C_ACCENT : C_TEXT), OPAQUE, 0, FOS_W - 130 - w);
+    if (note) fos_text_fit(cv, &fos_font_md, 92, y + 65, note, on(SOFT), OPAQUE, 0, FOS_W - 130 - w);
 }
 
 static void lite_page_draw(void)
@@ -1199,7 +1281,7 @@ static void lite_page_draw(void)
         top(opened ? st_label(set_at) : T("Settings"));
         if (opened && !li.n)
         {
-            int y = 92 + st_codes(set_at, 60, 72, FOS_W - 120);
+            int y = 92 + st_codes(set_at, 48, 72, FOS_W - 96);
             ui_text_wrap(&fos_font_md, 48, y, 28, FOS_W - 96, (FOOT_Y - y) / 28, st_help(set_at), C_TEXT);
         }
         if (!opened || li.n)

@@ -24,7 +24,7 @@
 --    Tester: delete the dummy ROLL_001.TXT after verifying read-back in Darkrooms.
 
 -- Build id in the first PROBE.LOG line. scripts/make_release.sh puts the git short hash in MF_GIT.
-local MF_VERSION = "0.1.0-alpha.1"
+local MF_VERSION = "0.1.2 Beta"
 local MF_GIT = "dev"
 
 local FILMS = { [0] = "portra400", [1] = "gold200", [2] = "hp5" }

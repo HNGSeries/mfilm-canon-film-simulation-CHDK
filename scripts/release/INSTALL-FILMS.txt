@@ -2,9 +2,9 @@ M-Film CHDK @VERSION@ film looks (optional add-on)
 =====================================================================
 
 This zip holds the film look tables for M-Film CHDK @VERSION@
-(mfilm-chdk-@VERSION@.zip, on the same release page):
+(mfilm-chdk-@TAG@.zip, on the same release page):
 
-    https://github.com/HNGSeries/mfilm-chdk/releases/tag/v@VERSION@
+    https://github.com/HNGSeries/mfilm-chdk/releases/tag/v@TAG@
 
 Without these tables M-Film develops every film as a neutral print. With
 them, a print gets the look of the film loaded in the roll. The same files
@@ -15,7 +15,7 @@ been used on a real camera.
 1. Install
 ----------
 
-a) Install M-Film CHDK first (INSTALL.txt in mfilm-chdk-@VERSION@.zip).
+a) Install M-Film CHDK first (INSTALL.txt in mfilm-chdk-@TAG@.zip).
 b) Turn the camera off and put the card in your computer.
 c) Copy the MFILM folder of this zip to the top level (root) of the card.
    It merges with the MFILM folder that M-Film makes. Afterwards the card

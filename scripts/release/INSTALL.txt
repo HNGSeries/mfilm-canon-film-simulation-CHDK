@@ -7,9 +7,9 @@ use it at your own risk. Nobody from the M-Film team is with you, so the
 log files below are how we see what happened.
 
 Release page (downloads, notes, source code):
-    https://github.com/HNGSeries/mfilm-chdk/releases/tag/v@VERSION@
+    https://github.com/HNGSeries/mfilm-chdk/releases/tag/v@TAG@
 Full test guide, step by step:
-    https://github.com/HNGSeries/mfilm-chdk/blob/v@VERSION@/docs/TESTING.md
+    https://github.com/HNGSeries/mfilm-chdk/blob/v@TAG@/docs/TESTING.md
 
 
 1. What you need
@@ -71,7 +71,7 @@ b) Copy EVERYTHING inside your camera's folder of this zip to the top level
 
 c) Film looks (optional): this zip has no film look tables (LOOKnn.LUT),
    so every film develops as a neutral print. The tables are in the
-   separate mfilm-chdk-@VERSION@-films.zip on the release page; its
+   separate mfilm-chdk-@TAG@-films.zip on the release page; its
    INSTALL.txt says how to add and remove them.
 
 d) Camera settings: image quality RAW or RAW+JPEG. M-Film counts and

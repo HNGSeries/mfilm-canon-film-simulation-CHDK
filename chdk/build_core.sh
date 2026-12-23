@@ -16,7 +16,7 @@
 #      canisters, labels, languages, made here from the film OS's sources), licences
 #   5. with MF_CARD_DIR (an unpacked release zip of M-Film for the EOS M, which has the film tables in
 #      ML/DARKROOM and the sample photographs in ML/SAMPLES): those too, and
-#      out_dir/MFilm-G7X2-core-<git hash>.zip to unpack onto a card
+#      out_dir/MFilm-G7X2-<version>-Full-<git hash>.zip to unpack onto a card
 #
 # Needs arm-none-eabi-gcc 9 to 11 with newlib, host gcc, make, patch, git and Python 3.
 set -euo pipefail
@@ -63,16 +63,15 @@ fi
 patch -d "$T" -p1 --no-backup-if-mismatch < "$REPO/chdk/core/chdk.patch"
 git -C "$MFILM_EOS" cat-file -e "$FOS_REV^{commit}" 2>/dev/null ||
     { echo "FAIL: $MFILM_EOS does not hold revision ${FOS_REV:0:7} (git fetch --unshallow?)"; exit 1; }
-git -C "$MFILM_EOS" -c core.autocrlf=false archive "$FOS_REV" VERSION ml-dev/filmos ml-dev/films | tar -x -C "$E"
+git -C "$MFILM_EOS" -c core.autocrlf=false archive "$FOS_REV" ml-dev/filmos ml-dev/films | tar -x -C "$E"
 patch -d "$E/ml-dev" -p1 --no-backup-if-mismatch < "$REPO/chdk/core/filmos.patch"
 FOS="$E/ml-dev/filmos"
-FOS_VER="$(tr -d ' \r\n' < "$E/VERSION")"
 
 # ---- 2. build (CHDK's makefiles are not safe with make -j) ----
 mkdir -p "$T/bin"
 echo "BUILD_SVNREV := 0" > "$T/revision.inc"
 ARGS=(PLATFORM=$CAM PLATFORMSUB=$FW OPT_GEN_SIGS= OPT_GEN_STUBS= OPT_CAPSTONE_TOOLS= OPT_PTP= OPT_CURVES= OPT_DEBUGGING=
-      "MFILM_REPO=$REPO" "MFILM_FOS=$FOS" "MF_DEFS=-DMF_GIT_HASH=\\\"$GIT_HASH\\\" -DMFILM_VERSION=\\\"$FOS_VER\\\"")
+      "MFILM_REPO=$REPO" "MFILM_FOS=$FOS" "MF_DEFS=-DMF_GIT_HASH=\\\"$GIT_HASH\\\"")
 echo "building (log: $OUT/build.log)"
 : > "$OUT/build.log"
 mk() { make -C "$T/$1" "${ARGS[@]}" "${@:2}" >> "$OUT/build.log" 2>&1 || { tail -30 "$OUT/build.log"; echo "FAIL: $1"; exit 1; }; }
@@ -118,7 +117,8 @@ if [ -n "${MF_CARD_DIR:-}" ]; then
     cp "$MF_CARD_DIR"/ML/data/FOSQR.BIN "$D/"
     cp "$MF_CARD_DIR"/ML/SAMPLES/F*.BMP "$OUT/card/MFILM/SAMPLES/"
     cp "$MF_CARD_DIR"/{THIRD_PARTY,SPEKTRAFILM_LICENSE,SPEKTRAFILM_CHANGELOG}.txt "$LIC/"
-    ZIP="$OUT/MFilm-G7X2-core-$GIT_HASH.zip"
+    MF_VER="$(sed -n 's/^#define MF_VERSION_NUM *"\([^"]*\)".*/\1/p' "$REPO/src/mfilm_config.h" | tr -d '\r')"
+    ZIP="$OUT/MFilm-G7X2-$MF_VER-Full-$GIT_HASH.zip"
     rm -f "$ZIP"
     (cd "$OUT/card" && "$PY" -c 'import shutil, sys; shutil.make_archive(sys.argv[1], "zip", ".")' "${ZIP%.zip}")
     echo "zip: $ZIP"

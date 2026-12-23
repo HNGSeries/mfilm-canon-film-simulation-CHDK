@@ -240,7 +240,7 @@ static void log_camera(const char *model, const char *file) {
 #endif
 
 /* First line of each session, so a tester's log says what ran where:
- * "2026-12-10 09:00:00 START M-Film 0.1.0-alpha.1 d6 0df514b g7x 100d CHDK 1.7.0-6358 rolls DCIM"
+ * "2026-12-10 09:00:00 START M-Film 0.1.2 Beta d6 0df514b g7x 100d CHDK 1.7.0-6358 rolls DCIM"
  * ("rolls A/MFILM/ROLLS" in the G7 X Mark II build) */
 static void log_start(void) {
     char ts[24], line[160];

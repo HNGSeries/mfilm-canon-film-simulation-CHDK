@@ -168,7 +168,8 @@ class ProbeScriptAndDarkroomsRollCompat(unittest.TestCase):
         self.assertIn("@title M-Film CHDK Probe v0", raw_src)
         # The probe reports the same M-Film version as the module (src/mfilm_config.h)
         cfg = (ROOT / "src" / "mfilm_config.h").read_text(encoding="utf-8")
-        version = re.search(r'#define MF_VERSION_STR\s+"([^"]+)"', cfg).group(1)
+        num = re.search(r'#define MF_VERSION_NUM\s+"([^"]+)"', cfg).group(1)
+        version = num + re.search(r'#define MF_VERSION_STR\s+MF_VERSION_NUM "([^"]+)"', cfg).group(1)
         self.assertIn(f'local MF_VERSION = "{version}"', raw_src)
         self.assertIn('local MF_GIT = "dev"', raw_src)     # scripts/make_release.sh replaces "dev"
         # CHDK Lua disables float math functions like math.floor / math.ceil / math.sqrt

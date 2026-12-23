@@ -610,6 +610,15 @@ int st_options(int i) { return opt_count(st_items[i]); }
 const char *st_option(int i, int k, char *b, int size) { return opt_text(st_items[i], k, b, size); }
 const char *st_note(int i, int k) { return opt_note(st_items[i], k); }
 int st_at(int i) { return opt_at(st_items[i]); }
+
+/* what an item without options says beside its name: the version */
+const char *st_value(int i, char *b, int size)
+{
+    b[0] = 0;
+    if (st_items[i]->kind == IT_INFO) value_text(st_items[i], b, size);
+    return b;
+}
+
 void st_pick(int i, int k) { opt_pick(st_items[i], k); page_settled(); }
 
 const char *st_action(int i)
@@ -620,9 +629,18 @@ const char *st_action(int i)
 
 void st_do(int i) { page_action(st_items[i]); }
 
-/* the codes of the page that asks for a coffee, across w from (x, y) down; how high they are, 0: another setting, or none */
+/* the codes of the page that asks for a coffee, or which M-Film this is, across w from (x, y) down; how high that is,
+ * 0: another setting, or none */
 int st_codes(int i, int x, int y, int w)
 {
+    if (st_items[i]->kind == IT_INFO && st_items[i]->setting == -2)
+    {
+        char b[64];
+        snprintf(b, sizeof(b), FOS_NAME " %s", fos_port_version());
+        fos_text_fit(cv, &fos_font_b32, x, y + 34, b, C_TEXT, OPAQUE, 0, w);
+        fos_text_fit(cv, &fos_font_s23, x, y + 66, fos_port_model(), C_ACCENT, OPAQUE, 0, w);
+        return 76;
+    }
     if (st_items[i]->kind != IT_INFO || st_items[i]->setting != -3) return 0;
     if (nqr < 0) qr_load();
     if (nqr <= 0) return 0;

@@ -5,11 +5,11 @@
 #
 # Put the release toolchain first in PATH (arm-none-eabi-gcc 9 to 11; v0.1.0 uses
 # GNU Arm Embedded 10.3-2021.10). Output (default build/release, ignored by git):
-#   mfilm-chdk-<version>.zip                the zip for testers (module, probe, guide; no film tables)
-#   mfilm-chdk-<version>.zip.sha256         its SHA-256 ("<hash>  <name>")
-#   mfilm-chdk-<version>/                   the staged files
-#   mfilm-chdk-<version>-films.zip(.sha256) with MF_LUT_DIR: the optional film look tables
-#   mfilm-chdk-<version>-films/             their staged files
+#   mfilm-chdk-<tag>.zip                the zip for testers (module, probe, guide; no film tables)
+#   mfilm-chdk-<tag>.zip.sha256         its SHA-256 ("<hash>  <name>")
+#   mfilm-chdk-<tag>/                   the staged files
+#   mfilm-chdk-<tag>-films.zip(.sha256) with MF_LUT_DIR: the optional film look tables
+#   mfilm-chdk-<tag>-films/             their staged files
 #
 # Options (environment):
 #   MF_GIT_HASH        git short hash of the commit being released. Required: git in WSL cannot read
@@ -36,8 +36,10 @@ case "$MF_GIT_HASH" in
 esac
 case "$MF_GIT_HASH" in *[!0-9a-z-]*|"") echo "FAIL: odd git hash '$MF_GIT_HASH'"; exit 1 ;; esac
 
-VERSION="$(sed -n 's/^#define MF_VERSION_STR *"\([^"]*\)".*/\1/p' "$REPO/src/mfilm_config.h" | tr -d '\r')"
-case "$VERSION" in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "FAIL: no MF_VERSION_STR in src/mfilm_config.h"; exit 1 ;; esac
+VERSION="$(sed -n -e 's/^#define MF_VERSION_NUM *"\([^"]*\)".*/\1/p' -e 's/^#define MF_VERSION_STR *MF_VERSION_NUM "\([^"]*\)".*/\1/p' \
+           "$REPO/src/mfilm_config.h" | tr -d '\r\n')"
+case "$VERSION" in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "FAIL: no MF_VERSION_NUM in src/mfilm_config.h"; exit 1 ;; esac
+TAG="$(echo "$VERSION" | tr 'A-Z ' 'a-z-')"             # "0.1.2 Beta": 0.1.2-beta in file names and the tag
 LUA_VERSION="$(sed -n 's/^local MF_VERSION = "\([^"]*\)".*/\1/p' "$REPO/scripts/mfilm_probe.lua" | tr -d '\r')"
 [ "$LUA_VERSION" = "$VERSION" ] || { echo "FAIL: probe version '$LUA_VERSION' != '$VERSION'"; exit 1; }
 grep -q '^local MF_GIT = "dev"' "$REPO/scripts/mfilm_probe.lua" || { echo "FAIL: no 'local MF_GIT = \"dev\"' in the probe"; exit 1; }
@@ -45,7 +47,7 @@ grep -q '^local MF_GIT = "dev"' "$REPO/scripts/mfilm_probe.lua" || { echo "FAIL:
 GCC_VER="$(arm-none-eabi-gcc -dumpversion)"
 case "$GCC_VER" in 9.*|10.*|11.*) ;; *) echo "FAIL: arm-none-eabi-gcc $GCC_VER; the release uses 9 to 11 (put it first in PATH)"; exit 1 ;; esac
 
-NAME="mfilm-chdk-$VERSION"
+NAME="mfilm-chdk-$TAG"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 STAGE="$OUT/$NAME"
@@ -90,21 +92,21 @@ if [ -n "${MF_SOURCE_ARCHIVE:-}" ]; then
     cp "$MF_SOURCE_ARCHIVE" "$STAGE/$SRC_NAME"
     SOURCE_NOTE="The complete source code of this build (git $MF_GIT_HASH) is in $SRC_NAME."
 else
-    SOURCE_NOTE="The complete source code of this build (git $MF_GIT_HASH) is the tag v$VERSION
+    SOURCE_NOTE="The complete source code of this build (git $MF_GIT_HASH) is the tag v$TAG
 of https://github.com/HNGSeries/mfilm-chdk :
-    https://github.com/HNGSeries/mfilm-chdk/tree/v$VERSION
+    https://github.com/HNGSeries/mfilm-chdk/tree/v$TAG
 The release page offers the same source as \"Source code\" archives."
 fi
 
 tr -d '\r' < "$REPO/LICENSE" > "$STAGE/LICENSE.txt"
 
-# A guide from its template: @VERSION@, @GIT@ and @SOURCE_NOTE@ filled in, ASCII, CRLF so Notepad on
+# A guide from its template: @VERSION@, @TAG@, @GIT@ and @SOURCE_NOTE@ filled in, ASCII, CRLF so Notepad on
 # any Windows shows the lines. Usage: fill_template <template> <output>
 fill_template() {
-    VERSION="$VERSION" GIT="$MF_GIT_HASH" SOURCE_NOTE="$SOURCE_NOTE" python3 -I - "$1" "$2" <<'PY'
+    VERSION="$VERSION" TAG="$TAG" GIT="$MF_GIT_HASH" SOURCE_NOTE="$SOURCE_NOTE" python3 -I - "$1" "$2" <<'PY'
 import os, sys
 t = open(sys.argv[1], encoding="ascii").read().replace("\r", "")
-for k in ("VERSION", "GIT", "SOURCE_NOTE"):
+for k in ("VERSION", "TAG", "GIT", "SOURCE_NOTE"):
     t = t.replace("@%s@" % k, os.environ[k])
 assert "@" not in t, "unfilled placeholder in " + sys.argv[1]
 t.encode("ascii")

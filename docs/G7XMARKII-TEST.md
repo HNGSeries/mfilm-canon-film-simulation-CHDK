@@ -25,7 +25,7 @@ Needed again only after the card is formatted. Use a card of **32 GB or less**, 
 
 ## 2. Put M-Film on the card
 
-1. Copy everything in `MFilm-G7X2-core-<hash>.zip` (about 40 MB unpacked) to the card root. Replace `DISKBOOT.BIN` and let the `MFILM` folder merge with the one that is there: rolls and prints in it stay. From a core before the four looks it is enough to copy `DISKBOOT.BIN` and `MFILM/DATA/FOSCOVER.BIN`, the films' labels (without that file *MLite* writes the names on plain labels).
+1. Copy everything in `MFilm-G7X2-<version>-Full-<hash>.zip` (about 40 MB unpacked) to the card root. Replace `DISKBOOT.BIN` and let the `MFILM` folder merge with the one that is there: rolls and prints in it stay. From a core before the four looks it is enough to copy `DISKBOOT.BIN` and `MFILM/DATA/FOSCOVER.BIN`, the films' labels (without that file *MLite* writes the names on plain labels).
 2. From an older core, `MFILM/ART.BIN` and `MFILM/LUT` can be deleted; so can a `CHDK` folder and CHDK's text files. `PS.FI2` may stay: it is what section 1 needs after a format.
 3. Slide the card's lock switch to **LOCK**. That is what makes the camera start from the card. M-Film and Canon can still save to it; a computer cannot until it is unlocked.
 
@@ -93,7 +93,7 @@ Canon menu: image quality **RAW** or **RAW + JPEG**, *File Numbering* **Continuo
 | 9 | Look at the left edge of the screen in M-Film | Nothing of the right edge there. *Sharp screen* is on by itself; Settings > Advanced > *Screen colour* turns it off |
 | 10 | Look along the shelf, change the language, shoot and develop | The prints come out, whatever was open before |
 | 11 | A finger: push the shelf, tap a canister beside, tap **Load**; in the darkroom tap a print, swipe to the next, swipe down | What is under the finger moves with it, a tap hits what it points at, also at the edges; after M-Film has closed, Canon's touch focus works as before |
-| 12 | Settings > *Look*: *Classic*, *Dial* and *MLite*, each with steps 3 to 6 and 11 again (in *MLite* **SET** finishes the roll) | Everything loaded, shot and developed before is there; no "Not enough memory"; in *MLite* the right label with each film |
+| 12 | Settings > *Look*: *Classic*, *Dial* and *MLite*, each with steps 3 to 6 and 11 again (in *MLite* **SET** finishes the roll) | Everything loaded, shot and developed before is there; no "Not enough memory"; in *MLite* the right label with each film, and the strip that comes out of it when it is loaded. Settings > *About* says 0.1.2 Full in every look |
 | 13 | Delete one picture of a roll in Canon's playback, then develop the roll | *1 frame could not be developed*; afterwards the roll is with the prints and does not wait any more |
 | 14 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera |
 

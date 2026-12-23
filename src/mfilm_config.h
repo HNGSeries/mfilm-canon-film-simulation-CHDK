@@ -22,7 +22,11 @@ typedef unsigned long long  uint64_t;
  * Isolated from Canon EOS / Magic Lantern.
  * ------------------------------------------------------------------------- */
 
-#define MF_VERSION_STR          "0.1.0-alpha.1"
+/* One number for every camera. The G7 X Mark II's own build (chdk/core) is the full one; the module for the
+ * other PowerShots is a beta. scripts/mfilm_probe.lua says the module's too. */
+#define MF_VERSION_NUM          "0.1.2"
+#define MF_VERSION_STR          MF_VERSION_NUM " Beta"
+#define MF_VERSION_CORE         MF_VERSION_NUM " Full"
 
 /* Set by chdk/build_flt.sh: CHDK processor family ("d45", "d6", "d7") and the git short hash the
  * module was built from ("-dirty" when the tree had changes). PC builds keep these defaults. */
@@ -32,7 +36,7 @@ typedef unsigned long long  uint64_t;
 #ifndef MF_GIT_HASH
 #define MF_GIT_HASH             "nogit"
 #endif
-/* "0.1.0-alpha.1 d6 0df514b": on the Home screen and in the first MFILM.LOG line of each session */
+/* "0.1.2 Beta d6 0df514b": on the Home screen and in the first MFILM.LOG line of each session */
 #define MF_BUILD_ID             MF_VERSION_STR " " MF_BUILD_FAMILY " " MF_GIT_HASH
 
 /* Display grid (UX spec v0.1: CHDK XIMR 360x240, 8x16 font) */

@@ -222,7 +222,8 @@ const char *st_option(int i, int k, char *b, int size);
 const char *st_note(int i, int k);                      /* what an option means, or 0 */
 int  st_at(int i);                                      /* the option now */
 void st_pick(int i, int k);
-int  st_codes(int i, int x, int y, int w);               /* the codes to scan, and how high they are */
+const char *st_value(int i, char *b, int size);         /* what one without options says: the version, or nothing */
+int  st_codes(int i, int x, int y, int w);              /* the codes to scan or M-Film's version, and how high that is */
 const char *st_action(int i);                           /* what SET does on one without options, or 0 */
 void st_do(int i);
 

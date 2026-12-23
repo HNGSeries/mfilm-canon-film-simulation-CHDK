@@ -31,6 +31,7 @@
 
 #include "fos.h"
 #include "fos_touch.h"
+#include "../src/mfilm_config.h"             /* the version */
 
 static const char *card, *shots, *sample[2];
 static int failed;
@@ -1143,6 +1144,7 @@ static int touch_buttons(void) {
     drag(200, 400, 200, 120, 200, 0);
     usleep(1200000);
     shot("touch-settings-end");
+    CHECK(heard(MF_VERSION_CORE), "the version is not in the settings");
     CHECK(!canon_felt, "Canon's screens felt a finger that was M-Film's");
 
     /* Touch Operation off in Canon's menu: the driver stands still with what it read last, the keys go on */
@@ -1395,6 +1397,11 @@ static int dial_look(void) {
     for (int i = 0; i < 30; ++i) turn(101);
     usleep(800000);
     shot("dial-settings-end");
+    hush();
+    for (int i = 0; i < 20 && !heard(FOS_NAME " " MF_VERSION_CORE); ++i) { turn(100); usleep(400000); }
+    CHECK(heard(FOS_NAME " " MF_VERSION_CORE), "the version is not in About");
+    usleep(500000);
+    shot("dial-about");
     press(MENU);
     usleep(500000);
     press(MENU);
@@ -1480,7 +1487,9 @@ static int lite_look(void) {
     usleep(200000);
     hush();
     press(SET);
+    for (int i = 0; i < 4; i++) { usleep(300000); shot("lite-loading"); }
     CHECK(wait_for("is in the camera", 2000), "SET does not load");
+    usleep(200000);
     shot("lite-loaded");
     check_screen_gone("loaded");
     CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "exposures = 24"), "not a roll of 24");
@@ -1693,6 +1702,11 @@ static int touch_lite(void) {
     press(SET);
     usleep(500000);
     shot("lite-settings-page");
+    for (int i = 0; i < 4; ++i) press(UP);
+    hush();
+    press(SET);
+    CHECK(wait_for(FOS_NAME " " MF_VERSION_CORE, 2000), "the version is not in About");
+    shot("lite-about");
     press(WIFI);
     check_screen_gone("the settings");
     CHECK(file_has("MFILM/SET_A.BIN", NULL) && file_has("MFILM/SET_B.BIN", NULL), "settings not saved");

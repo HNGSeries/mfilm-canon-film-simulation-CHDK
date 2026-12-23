@@ -473,7 +473,7 @@ void fos_port_action(int action, int a, int b) {
 
 int fos_port_lens_manual() { return 0; }
 const char *fos_port_lens_name() { return "8.8-36.8 mm f/1.8-2.8"; }
-const char *fos_port_version() { return MFILM_VERSION; }
+const char *fos_port_version() { return MF_VERSION_CORE; }
 const char *fos_port_model() { return "Canon PowerShot G7 X Mark II"; }
 
 /* CHDK reads the battery's voltage: too coarse for a number */
