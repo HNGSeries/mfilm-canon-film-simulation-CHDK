@@ -160,13 +160,28 @@ void ck_free(void *p) {
     }
     pthread_mutex_unlock(&mem_lock);
 }
-static const uint32_t *sharp_px;        /* what the core asked for as its sharp layer */
+/* memory without the cache is always Canon's */
 void *ck_umalloc(long n) {
-    void *p = ck_malloc(n);
-    if (n == 720 * 480 * 4) sharp_px = p;
-    return p;
+    pthread_mutex_lock(&mem_lock);
+    struct head *h = canon_used + n <= CANON ? malloc(sizeof(*h) + (size_t)n) : NULL;
+    if (h) {
+        h->size = n;
+        h->canon = 1;
+        canon_used += n;
+        if (canon_used > canon_peak) canon_peak = canon_used;
+    }
+    pthread_mutex_unlock(&mem_lock);
+    return h ? h + 1 : NULL;
 }
-void ck_ufree(void *p) { ck_free(p); }
+void ck_ufree(void *p) {
+    struct head *h = (struct head *)p - 1;
+    pthread_mutex_lock(&mem_lock);
+    canon_used -= h->size;
+    pthread_mutex_unlock(&mem_lock);
+    free(h);
+}
+static const uint32_t *sharp_px;        /* the core's sharp layer */
+uint32_t *ck_sim_uncached(void *p) { return (uint32_t *)(sharp_px = p); }
 void ck_GetMemInfo(ck_mem_t *m) { memset(m, 0, sizeof(*m)); m->free = m->max_block = CANON - canon_used; }
 int ck_GetExMemInfo(ck_mem_t *m) {
     int used, peak;

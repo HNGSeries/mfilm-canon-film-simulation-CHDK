@@ -12,6 +12,7 @@ CHDK_SRC="$CORE/chdk"
 FOS_SRC="$CORE/filmos/ml-dev/filmos"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$1"
+rm -rf "$OUT/o" "$OUT/core_sim"
 mkdir -p "$OUT/o"
 TIMES="-DIDLE_CLOSE_MS=6000 -DSHARP_TRIAL_MS=4000"
 SAN="-g ${SIM_SAN--O1 -fsanitize=address,undefined -fno-sanitize=alignment}"
@@ -20,7 +21,7 @@ FOS="-std=gnu11 -DFOS_POWERSHOT -DFOS_LOWMEM -DFOS_TEXT_TRACE -DMFILM_VERSION=\"
 CFLAGS="-nostdinc -std=gnu11 -fno-builtin $SAN $TIMES -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare -Wno-builtin-declaration-mismatch
  -Wno-pointer-to-int-cast -isystem $CHDK_SRC/include -isystem $CHDK_SRC/include/std -isystem $CHDK_SRC/core -isystem $CHDK_SRC/platform/g7x2
  -I$REPO/chdk/core/inc -I$REPO/src -I$REPO/chdk/core $FOS -DMF_TARGET_CHDK -DMF_ROLLS_IN_MFILM -DCAM_DRAW_RGBA -DTHUMB_FW -DLOW_LEVEL
- -DMF_GIT_HASH=\"${MF_GIT_HASH:-sim}\"
+ -DUNCACHED=sim_uncached -DMF_GIT_HASH=\"${MF_GIT_HASH:-sim}\"
  -DPLATFORM=\"g7x2\" -DPLATFORMSUB=\"101a\" -DPLATFORMID=12988 -DCAM_DRYOS_REL=58 -DBUILD_NUMBER=\"sim\" -DBUILD_SVNREV=\"0\""
 OBJS=""
 cc1() { gcc "${@:3}" -c "$1" -o "$OUT/o/$2.o" & OBJS="$OBJS $OUT/o/$2.o"; }

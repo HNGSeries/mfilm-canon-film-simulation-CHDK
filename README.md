@@ -82,7 +82,7 @@ Ten Canon PowerShot models across three `MFILM.FLT` processor builds. Check your
 | **G15**, **S110** | DIGIC 5 | `d45` | 🧪 Needs tester · **Medium** (may run short of RAM) | 12-bit `.CR2`, sliced · centred 3:2 of 4:3 |
 | **G1 X**, **SX50 HS** | DIGIC 5 | `d45` | 🧪 Needs tester · **Medium** (may run short of RAM) | 14/12-bit `.CR2`, unsliced · centred 3:2 of 4:3 |
 | **G12**, **S95** | DIGIC 4 | `d45` | 🧪 Needs tester · **Higher risk** (tight RAM, slowest) | 12-bit `.CR2`, sliced · centred 3:2 of 4:3 |
-| **G7 X Mark II** | DIGIC 7 | [core](#g7-x-mark-ii-m-film-without-chdks-menus) (or `d7`) | 🧪 **First camera runs, 2026-12-23**: loading a film, counting frames and developing worked, saving crashed (Canon's rename). Fixed by the core, which has not run on the camera yet. Do not use the `d7` module of `v0.1.0-alpha.1` on it | 14-bit `.CR2`, unsliced · full 3:2 |
+| **G7 X Mark II** | DIGIC 7 | [core](#g7-x-mark-ii-m-film-without-chdks-menus) (or `d7`) | 🧪 **First camera runs, 2026-12-23**: loading a film, counting frames and developing worked, saving crashed (Canon's rename). The core fixed that: a roll of 8 frames shot and developed on the camera the same day. Do not use the `d7` module of `v0.1.0-alpha.1` on it | 14-bit `.CR2`, unsliced · full 3:2 |
 
 <sub>Prints are always 3:2 in v0; on 4:3 sensors M-Film crops the centred 3:2 area and ignores camera aspect settings (1:1 / 16:9 / 4:3).</sub>
 

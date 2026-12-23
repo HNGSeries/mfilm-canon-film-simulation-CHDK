@@ -4,10 +4,12 @@
  * CHDK is known to draw that layer at half the screen's size each way, 360 x 240, doubled by the
  * camera. So does this: each pixel is the average of 2 x 2, which keeps thin lines and small text
  * readable. The sharp screen (Settings) gives the camera a layer of 720 x 480 instead, in memory of
- * our own. No camera has shown that yet: it is off until somebody turns it on, and what is on the
+ * our own. Canon's own layer is one like it (MFILM.LOG of a G7 X Mark II: 720 x 480 of 960 x 480, not
+ * scaled), but no camera has shown ours yet: it is off until somebody turns it on, and what is on the
  * screen has to be confirmed or it goes off again (mf_port.c). */
 
 #include "platform.h"
+#include "cache.h"
 #include "stdlib.h"
 #include "string.h"
 
@@ -30,7 +32,9 @@ unsigned char *mf_shadow;
 static uint32_t lut[256];               /* three lanes of 10 bits, so that four pixels add up: see mix() */
 static int dirty0 = FOS_H, dirty1;
 static int dimmed;
-static uint32_t *sharp;                 /* uncached, 720 x 480 */
+#define SHARP_BYTES (FOS_W * FOS_H * 4)
+static uint32_t *sharp;                 /* 720 x 480, by its address without the cache */
+static void *sharp_mem;                 /* the memory it is in, as malloc gave it */
 static int t_convert, t_refresh, n_flush;
 
 #define CLEAR (1u << 30)                /* lut[0]: Canon's picture shows through */
@@ -121,7 +125,7 @@ void mf_screen_clear(void) {
     dirty0 = FOS_H;
     dirty1 = 0;
     if (!chdk_rgba) return;
-    if (mf_sharp_layer) memset(sharp, 0, FOS_W * FOS_H * 4);
+    if (mf_sharp_layer) memset(sharp, 0, SHARP_BYTES);
     vid_bitmap_erase();
     vid_bitmap_refresh();
 }
@@ -178,26 +182,47 @@ void mf_screen_dim(int on) {
 
 int mf_screen_is_sharp(void) { return mf_sharp_layer != 0; }
 
-/* At the low end of EXMEM, where nothing else is: what is asked for next comes from the high end of the
- * free block, and the darkroom gets this and the free block above it back as one piece. */
-static uint32_t *sharp_alloc(void) {
-    const int size = FOS_W * FOS_H * 4 + 256;
+#define LINE        64                  /* a cache line, or two: ours shares none with its neighbours */
+
+#ifdef UNCACHED                         /* tests/build_core_sim.sh */
+extern uint32_t *UNCACHED(void *mem);
+#else
+/* The same memory by its other address, past the caches: the screen reads what is in the memory. What a
+ * cache still has to write there of what was in it before must be out first. dcache_clean_all sees to the
+ * processor's own cache; reading more than a second one behind it could hold pushes the rest out of that. */
+static uint32_t *uncached(void *mem) {
+    const volatile uint32_t *p = mem;
+    dcache_clean_all();
+    for (int pass = 0; pass < 3; ++pass)
+        for (int i = 0; i < SHARP_BYTES / 4; i += 8) (void)p[i];
+    return (uint32_t *)((uint32_t)mem | CAM_UNCACHED_BIT);
+}
+#define UNCACHED uncached
+#endif
+
+/* umalloc's memory is Canon's, which has not as much. This is at the low end of EXMEM, where nothing else
+ * is: what is asked for next comes from the high end of the free block, and the darkroom gets this and the
+ * free block above it back as one piece. */
+static int sharp_alloc(void) {
+    const int size = SHARP_BYTES + 2 * LINE, room = size + 256;
     cam_meminfo ex;
-    if (!GetExMemInfo(&ex) || ex.free_block_max_size < size) return NULL;
-    void *above = ex.free_block_max_size - size > 1024 ? malloc(ex.free_block_max_size - size) : NULL;
-    uint32_t *p = umalloc(FOS_W * FOS_H * 4);
+    if (!GetExMemInfo(&ex) || ex.free_block_max_size < room) return 0;
+    void *above = ex.free_block_max_size - room > 1024 ? malloc(ex.free_block_max_size - room) : NULL;
+    sharp_mem = malloc(size);
     if (above) free(above);
-    return p;
+    if (!sharp_mem) return 0;
+    sharp = UNCACHED((void *)(((unsigned long)sharp_mem + LINE - 1) & ~(unsigned long)(LINE - 1)));
+    return 1;
 }
 
 int mf_screen_sharp(int on) {
     if (on && !sharp) {
-        sharp = sharp_alloc();
-        if (!sharp) {
+        if (!sharp_alloc()) {
             mf_log("screen: no memory for the sharp one");
+            mf_mem_log("then");
             return 0;
         }
-        memset(sharp, 0, FOS_W * FOS_H * 4);
+        memset(sharp, 0, SHARP_BYTES);
         if (chdk_rgba) vid_bitmap_erase();
         mf_sharp_layer = (unsigned int)sharp;
         mf_screen_dirty(0, FOS_H);
@@ -206,7 +231,7 @@ int mf_screen_sharp(int on) {
         mf_sharp_layer = 0;
         if (chdk_rgba) vid_bitmap_refresh();
         msleep(100);                    /* the camera may still be reading it for the picture on show */
-        ufree(sharp);
+        free(sharp_mem);
         sharp = 0;
         mf_screen_dirty(0, FOS_H);
     }
