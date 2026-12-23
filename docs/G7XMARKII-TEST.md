@@ -17,19 +17,21 @@ Firmware version: take one **JPEG**, copy it to a computer unedited and read the
 
 ## 1. Make the card start by itself (once per card)
 
-Needed again only after the card is formatted. Use a card of **32 GB or less**, formatted in the camera; starting from larger (exFAT) cards is not checked.
+Needed again only after the card is formatted. Use a card of **32 GB or less**, formatted in the camera. Larger cards are normally exFAT, and CHDK does not start by itself from exFAT (CHDK wiki; `platform/g7x/notes.txt` for the G7 X), although *Firm Update...* still works: a larger card has to be formatted as FAT32 on a computer first.
 
-1. Unzip the CHDK 1.7.0 **full** package `g7x2` `101a` (<https://mighty-hoernsche.de/trunk/>) to the card root, lock switch **unlocked**.
+1. Copy `PS.FI2` from the CHDK 1.7.0 package `g7x2` `101a` (<https://mighty-hoernsche.de/trunk/>) to the card root, lock switch **unlocked**. The rest of the package is not needed; CHDK then shows *ERROR: MISSING MODULES*, which does not matter here.
 2. Turn the camera on with the **Playback** button, **MENU**, last item, *Firm Update...*, confirm. CHDK starts.
 3. **Wi-Fi** (`<ALT>`), **MENU**, *Miscellaneous Stuff* → *SD Card* → *Make Card Bootable...* → "Finished". Turn the camera off.
 
 ## 2. Put M-Film on the card
 
 1. Copy everything in `MFilm-G7X2-core-<hash>.zip` to the card root and replace `DISKBOOT.BIN`.
-2. The `CHDK` folder and CHDK's text files can be deleted. `PS.FI2` may stay: it is what section 1 needs after a format.
+2. A `CHDK` folder and CHDK's text files from before can be deleted. `PS.FI2` may stay: it is what section 1 needs after a format.
 3. Slide the card's lock switch to **LOCK**. That is what makes the camera start from the card. M-Film and Canon can still save to it; a computer cannot until it is unlocked.
 
 **Back to a plain Canon camera:** unlock the card, or use another one. (Canon's own Wi-Fi button works then, too.)
+
+**The camera starts as a plain Canon with the card locked:** the card is exFAT, or section 1 did not finish.
 
 ## 3. Test
 
