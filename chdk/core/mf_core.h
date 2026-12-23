@@ -1,0 +1,72 @@
+/* The M-Film core's own parts, all on the screen task unless said otherwise (chdk/core/README.md). */
+#ifndef MF_CORE_H
+#define MF_CORE_H
+
+#include "mfilm_config.h"
+#include "mfilm_fmt.h"
+
+struct fos_roll;
+
+/* ---- mf_core.c: keys, the camera's state, the log ---- */
+
+/* The film OS is up: its next key (FK_*), and whether it has to leave now (the shutter button, or
+ * nothing pressed for a while). */
+int mf_next_key(void);
+int mf_must_leave(void);
+
+/* 1 while a roll develops: no closing by itself, and the camera's own tasks get their time */
+extern volatile int mf_busy;
+
+/* Once the film OS has closed: open Canon's menu / set the loaded film's ISO */
+void mf_after_canon_menu(void);
+void mf_after_apply(void);
+
+unsigned long get_batt_perc(void);
+
+/* One line in A/MFILM/MFILM.LOG, dated. mf_log_on: Settings > Debug log. */
+void mf_log(const char *fmt, ...);
+extern int mf_log_on;
+
+void mf_time_text(char *buf, int size, unsigned long t);        /* "2026-12-23 09:15:15"; t 0: now */
+int mf_av96(void);                      /* the aperture now, in 1/96 stop */
+
+/* ---- mf_screen.c ---- */
+
+/* What is on the screen, a palette index a pixel (720 x 480, 0 = Canon's picture shows through). Draw
+ * into it, then mf_screen_dirty for the rows, and mf_screen_flush. NULL: no memory. */
+extern unsigned char *mf_shadow;
+
+int mf_screen_init(void);
+void mf_screen_dirty(int y0, int y1);
+void mf_screen_flush(void);             /* what changed goes to the screen */
+void mf_screen_clear(void);             /* all of it Canon's again, at once */
+int mf_screen_ready(void);              /* Canon's screen has started: something can be drawn */
+void mf_screen_dim(int on);
+int mf_screen_sharp(int on);            /* 720 x 480 instead of 360 x 240; what it is now */
+int mf_screen_is_sharp(void);
+void mf_screen_log(void);               /* how long the flushes took since the last call */
+
+/* ---- mf_port.c ---- */
+
+void mf_settings_load(void);
+void mf_settings_save(void);            /* if they changed */
+void mf_sharp_restore(void);            /* the sharp screen, if it was kept */
+void mf_card_init(void);                /* the folders of A/MFILM */
+void *mf_read_whole(const char *path, int *size);       /* a file in malloc'ed memory, NULL: none */
+void mf_mem_log(const char *when);
+void mf_stat_log(void);                 /* how the film OS's animations ran, since the last call */
+extern int mf_last_roll;                /* the highest roll number ever given out, kept with the settings */
+
+/* ---- mf_rolls.c ---- */
+
+struct mf_roll_now { int loaded, number, film, exposures, shot, need_wind; };
+extern struct mf_roll_now mf_roll;      /* the roll in the camera */
+
+void mf_rolls_init(void);               /* the roll in the camera, from its log; the frames shot since */
+int mf_rolls_poll(void);                /* often: frames just shot are logged; how many */
+void mf_rolls_sync(void);               /* before the film OS opens: any frame that poll missed */
+void mf_rolls_load(int film, int exposures);
+void mf_rolls_rewind(void);
+void mf_rolls_get(struct fos_roll *r);
+
+#endif /* MF_CORE_H */

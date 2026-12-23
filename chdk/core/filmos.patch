@@ -1,0 +1,1110 @@
+diff --git a/filmos/fos.h b/filmos/fos.h
+index 3190273..45b8095 100644
+--- a/filmos/fos.h
++++ b/filmos/fos.h
+@@ -143,6 +143,8 @@ enum
+     FS_CAF,             /* read only: 1 while Canon's Continuous AF can move the lens (LiveView, the lens on AF,
+                            Continuous AF on in Canon's menu); with no picture to focus on, as while a roll
+                            develops, the lens hunts (#295) */
++    FS_SHARP,           /* the PowerShots: 1 the film OS at the screen's own 720 x 480, 0 at half that each way
++                           (the size CHDK is known to draw at); -1 everywhere else: not shown */
+     FS_COUNT
+ };
+ #define FOS_SCR_STEPS 6
+@@ -242,6 +244,11 @@ int  fos_port_battery(int *exact);
+  * fos_port_palette() goes back to the film OS's own */
+ void fos_port_photo(const uint8_t (*pal)[3], int n, int k);
+ void fos_port_log(const char *msg);         /* the debug log, if it is on */
++#ifdef FOS_POWERSHOT
++/* FS_SHARP just turned on: how long until the port turns it off again (0: it stays as it is), unless it
++ * is set to 1 once more, which nobody can do who does not see it */
++int  fos_port_sharp_trial();
++#endif
+ /* developing works in slices until a time budget is spent; the simulator's
+  * clock stands still meanwhile, so it caps the slices instead (0: no cap) */
+ int  fos_port_dev_cap();
+diff --git a/filmos/fos_cams.h b/filmos/fos_cams.h
+index 8b9da48..628babd 100644
+--- a/filmos/fos_cams.h
++++ b/filmos/fos_cams.h
+@@ -56,9 +56,17 @@ static const float XYZ_EOSM[3][3] = {
+     { 0.6602f, -0.0841f, -0.0939f },
+     { -0.4472f, 1.2458f, 0.2247f },
+     { -0.0975f, 0.2039f, 0.6148f } };
++/* the PowerShot G7 X Mark II (M-Film for CHDK): LibRaw's colordata.cpp */
++static const float XYZ_G7X2[3][3] = {
++    { 0.9602f, -0.3823f, -0.0937f },
++    { -0.2984f, 1.1495f, 0.1675f },
++    { -0.0407f, 0.1415f, 0.5049f } };
+ /* the body the fork is built for: its scale, and the colours above it takes.
+  * A frame whose body is not one of these is left on the last arm. */
+-#if defined(CONFIG_6D)
++#if defined(FOS_POWERSHOT)
++#define WHITE_LEVEL 16383
++#define XYZ_CAM XYZ_G7X2
++#elif defined(CONFIG_6D)
+ #define WHITE_LEVEL 15490
+ #define XYZ_CAM XYZ_6D
+ #elif defined(CONFIG_70D)
+@@ -116,6 +124,7 @@ static const float XYZ_EOSM[3][3] = {
+ static const struct { const char *name; int white; const float (*xyz)[3]; } BODIES[] =
+ {
+     { "Canon EOS M",                   13600, XYZ_EOSM },
++    { "Canon PowerShot G7 X Mark II",  16383, XYZ_G7X2 },
+     { "Canon EOS 100D",                13583, XYZ_EOSM },
+     { "Canon EOS Rebel SL1",           13583, XYZ_EOSM },
+     { "Canon EOS Kiss X7",             13583, XYZ_EOSM },
+diff --git a/filmos/fos_dark.c b/filmos/fos_dark.c
+index fb78993..c72064f 100644
+--- a/filmos/fos_dark.c
++++ b/filmos/fos_dark.c
+@@ -316,6 +316,7 @@ void dark_key(int k)
+         }
+         if (k == FK_SET) { dk_ask = DEL_NONE; dark_develop(); return; }
+         if (k == FK_MENU) dk_ask = DEL_NONE;
++        else if (fos_port_get(FS_SIZE) < 0) return;         /* one size only: nothing to change */
+         else if (k == FK_INFO || k == FK_RIGHT || k == FK_WHEEL_R) fos_port_set(FS_SIZE, (cur_size() + 1) % FOS_SIZES);
+         else if (k == FK_LEFT || k == FK_WHEEL_L) fos_port_set(FS_SIZE, (cur_size() + FOS_SIZES - 1) % FOS_SIZES);
+         ui_damage_all();
+@@ -364,6 +365,12 @@ void dark_key(int k)
+             else if (r->in_camera && (k == FK_LEFT || !finished_in_camera(r)))
+                 ui_toast(ui_realistic() ? T("Still in the camera " T_MDASH " rewind it first (SET)")
+                                         : T("Still in the camera " T_MDASH " finish it first (SET)"));
++#ifdef FOS_POWERSHOT
++            /* the RAW files are Canon's to delete (removing one from here can stop this camera): the
++             * prints go, and a roll whose pictures are all gone can be taken off the list */
++            else if (k == FK_LEFT && (has_prints(r) || r->jpegs)) dk_ask = DEL_PRINTS;
++            else if (k == FK_LEFT && fos_lab_left(r->number, dm->frames)) ui_toast("Delete its pictures in Canon's playback first");
++#endif
+             else if (k == FK_LEFT) dk_ask = has_prints(r) || r->jpegs ? DEL_WHICH : DEL_WHOLE;   /* no prints: no choice */
+             else if (is_waiting(r) && k == FK_SET) marked[dk_sel] ^= 1;
+             else if (has_prints(r)) ui_go(SCR_PRINTS, r->number, GO_FADE);
+@@ -466,6 +473,11 @@ static void dark_row(int i, int y)
+ static const char *const caf_hint = N_("Continuous AF is on: the lens may hunt. Turn it off or set the lens to MF.");
+ 
+ /* the Delete roll sheet */
++#ifdef FOS_POWERSHOT
++#define PRINTS_GO T("Prints only keeps the RAW files and the log.")     /* no JPEGs of ours in DCIM there */
++#else
++#define PRINTS_GO T("Its JPEGs in DCIM go too.")
++#endif
+ static void dark_sheet()
+ {
+     if (dk_ask) dk_said = dk_ask;
+@@ -490,7 +502,7 @@ static void dark_sheet()
+             snprintf(b, sizeof(b), TN(r->shot, N_("New prints of its %d frame, as set now " T_DOT " %s " T_DOT " %s"),
+                                       N_("New prints of its %d frames, as set now " T_DOT " %s " T_DOT " %s")), r->shot, T(names[size]), eta);
+         snprintf(alt, sizeof(alt), T("Size: %s"), T(names[size]));
+-        ui_sheet3(dk_sheet.x, t, b, T("Develop again"), alt, T("Cancel"));
++        ui_sheet3(dk_sheet.x, t, b, T("Develop again"), fos_port_get(FS_SIZE) < 0 ? 0 : alt, T("Cancel"));
+         return;
+     }
+     if (dk_said == ASK_REWIND)
+@@ -527,7 +539,7 @@ static void dark_sheet()
+         else snprintf(b, sizeof(b), TN(frames, N_("%d frame " T_DOT " %s: %s " T_DOT " %s"), N_("%d frames " T_DOT " %s: %s " T_DOT " %s")),
+                       frames, T(names[size]), T(what[size]), eta);
+         snprintf(alt, sizeof(alt), T("Size: %s"), T(names[size]));
+-        ui_sheet3(dk_sheet.x, t, b, T("Develop"), alt, T("Cancel"));
++        ui_sheet3(dk_sheet.x, t, b, T("Develop"), fos_port_get(FS_SIZE) < 0 ? 0 : alt, T("Cancel"));
+         return;
+     }
+     int which = dk_said == DEL_WHICH, prints = dk_said == DEL_PRINTS;
+@@ -536,7 +548,7 @@ static void dark_sheet()
+     snprintf(b, sizeof(b), TN(r->shot, N_("Its %d frame, prints and log. They can't come back."),
+                               N_("Its %d frames, prints and log. They can't come back.")), r->shot);
+     /* which part: SET, INFO; then sure? SET */
+-    ui_sheet3(dk_sheet.x, t, which ? T("Prints only keeps the RAW files and the log.") : prints ? T("Its JPEGs in DCIM go too.") : b,
++    ui_sheet3(dk_sheet.x, t, which ? T("Prints only keeps the RAW files and the log.") : prints ? PRINTS_GO : b,
+               which ? T("Prints only") : T("Delete"), which ? T("Whole roll") : 0, which ? T("Cancel") : T("Keep"));
+ }
+ 
+diff --git a/filmos/fos_dev.c b/filmos/fos_dev.c
+index 6b7319d..799e50c 100644
+--- a/filmos/fos_dev.c
++++ b/filmos/fos_dev.c
+@@ -360,6 +360,7 @@ struct fos_dev
+     int rphase;                         /* 1: the mosaic's red rows are the odd ones, see row_phase() */
+     int crop_l, crop_t, crop_w, crop_h, ob_l, ob_r;
+     int slices[3];
++    int sensor_w;                       /* the sensor's columns, as the maker note has them; 0: not said */
+     int clrs, wide, high, bits, psv;
+     struct huff *huff[4];
+     struct huff tables[4];
+@@ -382,6 +383,11 @@ struct fos_dev
+     uint16_t *ne_r, *no_r, *ne_c, *no_c;    /* raw rows / columns per print line, even and odd */
+     int rows_axis_x;                    /* raw rows run along the print's x (portrait) */
+     uint32_t *sums;                     /* 3 per print pixel */
++#ifdef FOS_LOWMEM
++    uint32_t *acc;                      /* 3 per pixel of the print line being read */
++    int acc_line;                       /* which line that is, -1: none */
++    uint32_t *key_hist;            /* the scanner's histogram (stage_key) */
++#endif
+     int64_t black_sum;
+     long black_n;
+     int black16;                        /* black level, 1/16 raw units */
+@@ -612,6 +618,7 @@ static int parse_tiff(struct fos_dev *d)
+         uint8_t s[26];
+         if (read_at(d, si, s, 26))
+         {
++            d->sensor_w = u16le(s + 2);
+             d->crop_l = u16le(s + 10); d->crop_t = u16le(s + 12);
+             d->crop_w = u16le(s + 14) - d->crop_l + 1; d->crop_h = u16le(s + 16) - d->crop_t + 1;
+             d->ob_l = u16le(s + 18); d->ob_r = u16le(s + 22);
+@@ -629,7 +636,8 @@ static int parse_tiff(struct fos_dev *d)
+     if (cd && cd <= FILE_MAX && cnt >= 67)
+     {
+         uint8_t w[8];
+-        if (read_at(d, cd + 2 * 63, w, 8))
++        /* (the PowerShots' block of 5120 values has it 8 further on: LibRaw's canon.cpp, 0x47) */
++        if (read_at(d, cd + 2 * (cnt == 5120 ? 71 : 63), w, 8))
+         {
+             int r = u16le(w), g = u16le(w + 2), g2 = u16le(w + 4), b = u16le(w + 6);
+             if (g == g2 && g >= 512 && g <= 4096 && r >= g / 4 && r <= g * 8 && b >= g / 4 && b <= g * 8)
+@@ -841,6 +849,13 @@ static int setup_maps(struct fos_dev *d)
+         d->raw_w /= 2;
+         d->raw_h *= 2;
+     }
++    /* a RAW with no slices is the sensor's rows one after the other, whatever shape its JPEG has */
++    if (!d->slices[0] && d->sensor_w >= 64 && d->sensor_w <= RAW_MAX && d->raw_w > 0 && d->raw_h > 0
++        && d->raw_w <= 2 * RAW_MAX && d->raw_h <= 2 * RAW_MAX && !((long) d->raw_w * d->raw_h % d->sensor_w))
++    {
++        d->raw_h = (int) ((long) d->raw_w * d->raw_h / d->sensor_w);
++        d->raw_w = d->sensor_w;
++    }
+     /* No sensor is smaller, or bigger (the 5DS's is 8896 x 5920): a damaged
+      * header's size can be anything, the maps below keep columns and rows in
+      * 16 bits, and a frame of more samples than any sensor's would only keep
+@@ -869,7 +884,14 @@ static int setup_maps(struct fos_dev *d)
+         d->ob_l = 0; d->ob_r = d->crop_l - 1;
+     }
+     if (d->ob_r > d->crop_l - 20) d->ob_r = d->crop_l - 20;
++    /* the 1-inch PowerShots: the picture area starts at 132, light reaches the columns from 96 on
++     * (LibRaw's and RawSpeed's tables: masked up to 76) */
++    if (d->raw_w == 5632 && d->ob_r > 72) d->ob_r = 72;
+     d->rphase = row_phase(d->raw_w, d->raw_h);
++#ifdef FOS_LOWMEM
++    /* one line of the print is summed at a time: the rows must come in order, top to bottom */
++    if (d->slices[0]) return fail(d, "this RAW's layout needs more memory");
++#endif
+     int portrait = d->orient == 6 || d->orient == 8;
+     d->rows_axis_x = portrait;
+     d->oh = FOS_PRINT_H;
+@@ -903,7 +925,11 @@ static int setup_maps(struct fos_dev *d)
+         int o = (int) ((long) a * rlen / d->crop_h);
+         if (rflip) o = rlen - 1 - o;
+         if ((y ^ d->rphase) & 1) d->no_r[o]++; else d->ne_r[o]++;
++#ifdef FOS_LOWMEM
++        d->rowoff[y] = portrait ? d->ox0 + o : o;       /* the print's line */
++#else
+         d->rowoff[y] = 3 * (portrait ? d->ox0 + o : o * FOS_PRINT_W);
++#endif
+     }
+     /* raw columns: segment k of them (in raw order) makes print line o */
+     for (int k = 0; k <= clen; k++) d->seg_x0[k] = (uint16_t) d->crop_w;
+@@ -918,7 +944,11 @@ static int setup_maps(struct fos_dev *d)
+         d->seg_of[x] = (uint16_t) k;
+         int o = cflip ? clen - 1 - k : k;
+         if (x & 1) d->no_c[o]++; else d->ne_c[o]++;
++#ifdef FOS_LOWMEM
++        d->seg_off[k] = 3 * o;                          /* the place along it */
++#else
+         d->seg_off[k] = 3 * (portrait ? o * FOS_PRINT_W : d->ox0 + o);
++#endif
+     }
+     for (int k = 0; k <= clen; k++) d->seg_x0[k] = (uint16_t) (d->seg_x0[k] + d->crop_l);
+     /* the segments' shapes, the same on every row, for sum_row: when the
+@@ -954,9 +984,20 @@ static int setup_maps(struct fos_dev *d)
+         d->seg_piece[clen] = n;
+     }
+ 
+-    d->sums = fos_port_alloc(FOS_PRINT_W * FOS_PRINT_H * 3 * 4);
+-    if (!d->sums) return fail_mem(d, FOS_PRINT_W * FOS_PRINT_H * 3 * 4);
+-    memset(d->sums, 0, FOS_PRINT_W * FOS_PRINT_H * 3 * 4);
++#ifdef FOS_LOWMEM
++    /* d->sums holds 16-bit means here (acc_flush), then in place linear sRGB, the print's RGB and its
++     * palette indices, each no bigger than what it is made from: one buffer of 2 MB for the frame */
++    d->acc = fos_port_alloc(FOS_PRINT_W * 3 * 4);
++    if (!d->acc) return fail_mem(d, FOS_PRINT_W * 3 * 4);
++    memset(d->acc, 0, FOS_PRINT_W * 3 * 4);
++    d->acc_line = -1;
++#define SUMS_SIZE (FOS_PRINT_W * FOS_PRINT_H * 3 * 2)
++#else
++#define SUMS_SIZE (FOS_PRINT_W * FOS_PRINT_H * 3 * 4)
++#endif
++    d->sums = fos_port_alloc(SUMS_SIZE);
++    if (!d->sums) return fail_mem(d, SUMS_SIZE);
++    memset(d->sums, 0, SUMS_SIZE);
+     /* the top half of the raw range in WBINS bins (8 raw values each at 14
+      * bits); without the memory for it the frame clips at WHITE_LEVEL */
+     d->wbase = 1 << (d->bits - 1);
+@@ -1518,13 +1559,45 @@ static int white_clip(const struct fos_dev *d, float black)
+     return clip < 2048 || clip > 6144 ? 4096 : clip;
+ }
+ 
++/* ---- finishing's table of 65536 / n, needed by acc_flush too */
++#define NMAX 256
++static uint32_t recip[NMAX];
++
++#ifdef FOS_LOWMEM
++/* The line of the print just read, from its sums to means of 1/4 of a raw step in 16 bits (14-bit
++ * samples: 65532 at most), into its row (a landscape frame) or its column (portrait) of d->sums. */
++#define ACC_Q 14                        /* sum * (65536 / n) >> 14 = mean * 4 */
++static __attribute__((noinline)) void acc_flush(struct fos_dev *d)
++{
++    const int line = d->acc_line, portrait = d->rows_axis_x;
++    if (line < 0) return;
++    const int n = portrait ? d->oh : d->ow, er = d->ne_r[portrait ? line - d->ox0 : line], or_ = d->no_r[portrait ? line - d->ox0 : line];
++    const int step = portrait ? 3 * FOS_PRINT_W : 3;
++    uint16_t *o = (uint16_t *) d->sums + (portrait ? 3 * line : 3 * line * FOS_PRINT_W);
++    const uint32_t *a = d->acc;
++    for (int i = 0; i < n; i++, a += 3, o += step)
++    {
++        const int ec = d->ne_c[i], oc = d->no_c[i], cnt[3] = { er * ec, er * oc + or_ * ec, or_ * oc };
++        for (int c = 0; c < 3; c++)
++        {
++            uint32_t v = cnt[c] < NMAX ? (a[c] * recip[cnt[c]] + (1u << (ACC_Q - 1))) >> ACC_Q : 0;
++            o[c] = (uint16_t) (v > 65535 ? 65535 : v);
++        }
++    }
++    memset(d->acc, 0, n * 3 * 4);
++    d->acc_line = -1;
++}
++#endif
++
+ /* count samples to where they fall in the print, slice by slice, top to
+  * bottom: a print pixel's run of samples along a raw row is summed in
+  * registers, even and odd columns (two colours of the mosaic) apart, and
+  * added once. The masked columns left of the picture give the black. */
+ static __attribute__((noinline)) void scatter(struct fos_dev *d, const uint16_t *src, int n)
+ {
++#ifndef FOS_LOWMEM
+     uint32_t *sums = d->sums;
++#endif
+     const uint16_t *seg_x0 = d->seg_x0, *seg_of = d->seg_of;
+     const int32_t *seg_off = d->seg_off;
+     const uint8_t *colob = d->colob;
+@@ -1558,7 +1631,12 @@ static __attribute__((noinline)) void scatter(struct fos_dev *d, const uint16_t
+                 if ((sy & 15) < 2 && d->whist)
+                     white_row(at + pa, at + pb, d->whist + WBINS * (((sy ^ rphase) & 1) + (pa & 1)),
+                               d->whist + WBINS * (((sy ^ rphase) & 1) + (~pa & 1)), d->wbase, d->wshift);
++#ifdef FOS_LOWMEM
++                if (ro != d->acc_line) { acc_flush(d); d->acc_line = ro; }
++                uint32_t *row = d->acc + ((sy ^ rphase) & 1);
++#else
+                 uint32_t *row = sums + ro + ((sy ^ rphase) & 1);
++#endif
+                 /* the segments it touches, and those it has whole (a row
+                  * of the picture is in two of Canon's slices) */
+                 int k0 = seg_of[pa], k1 = seg_of[pb - 1] + 1;
+@@ -1679,8 +1757,13 @@ static void decode(struct fos_dev *d, long n)
+  * 6D, 5D Mark II), so green gets up to 98 of them: with room for only 63
+  * here green came out black and the print purple. (sums <= 65535 n, and
+  * 65536 / n of them still fits 32 bits for any n.) */
+-#define NMAX 256
+-static uint32_t recip[NMAX];
++
++/* a print pixel channel's mean, in 1/16 of a raw step, from what d->sums has of it */
++#ifdef FOS_LOWMEM
++#define MEAN16(d, i, n) ((int) ((uint32_t) ((const uint16_t *) (d)->sums)[i] << 2))
++#else
++#define MEAN16(d, i, n) ((int) ((d)->sums[i] * recip[n] >> 12))
++#endif
+ 
+ /* scene-linear sRGB of print pixel i (4096 = 1.0), clipped as the lab's
+  * RAW converter does, at where this frame's samples clip (d->clip), times
+@@ -1697,7 +1780,7 @@ FOS_INLINE void pixel_linear(const struct fos_dev *d, int x, int y, int lin[3])
+     for (int c = 0; c < 3; c++)
+     {
+         /* the mean (sums <= 65535 n, so this fits), less black, balanced */
+-        int m = n[c] < NMAX ? (int) (d->sums[3 * i + c] * recip[n[c]] >> 12) - d->black16 : 0;
++        int m = n[c] < NMAX ? MEAN16(d, 3 * i + c, n[c]) - d->black16 : 0;
+         int v = m > 0 ? (int) (((int64_t) m * d->pre[c]) >> 14) : 0;
+         cam[c] = v < 0 ? 0 : v > d->clip ? d->clip : v;
+     }
+@@ -1723,7 +1806,7 @@ static int pixel_cut(const struct fos_dev *d, int x, int y)
+     int n[3] = { er * ec, er * oc + or_ * ec, or_ * oc };
+     for (int c = 0; c < 3; c++)
+     {
+-        int m = n[c] < NMAX ? (int) (d->sums[3 * i + c] * recip[n[c]] >> 12) - d->black16 : 0;
++        int m = n[c] < NMAX ? MEAN16(d, 3 * i + c, n[c]) - d->black16 : 0;
+         if (m > 0 && (int) (((int64_t) m * d->pre[c]) >> 14) >= d->clip) return 1;
+     }
+     return 0;
+@@ -1785,7 +1868,6 @@ static void setup_colour(struct fos_dev *d)
+         d->mul[c] = 4096;
+         for (int j = 0; j < 3; j++) d->mat[c][j] = (int) (inv[c][j] * 4096 + (inv[c][j] < 0 ? -0.5f : 0.5f));
+     }
+-    for (int k = 1; k < NMAX; k++) recip[k] = 65536 / k;
+ }
+ 
+ /* small, fast noise: the draw at one point (i, j) of the grain's lattice (#104), for
+@@ -2006,7 +2088,11 @@ static int quant_alloc(struct fos_dev *d)
+     d->hist = fos_port_alloc(32768 * 4);
+     d->inv = fos_port_alloc(32768);
+     d->err_rows = fos_port_alloc((FOS_PRINT_W + 2) * 3 * 2 * 2);
++#ifdef FOS_LOWMEM
++    d->idx = d->rgb;                    /* a third of its size, made over it row by row (dither_rows) */
++#else
+     if (!d->idx) d->idx = fos_port_alloc(FOS_PRINT_W * FOS_PRINT_H);
++#endif
+     if (!d->hist || !d->inv || !d->err_rows || !d->idx) return 0;
+     memset(d->hist, 0, 32768 * 4);
+     memset(d->inv, 0, 32768);
+@@ -2087,6 +2173,9 @@ void fos_dev_jpeg(struct fos_dev *d, const char *path)
+ void fos_dev_big(struct fos_dev *d, int size, const char *zoom)
+ {
+     if (!d) return;
++#ifdef FOS_LOWMEM
++    size = FOS_SIZE_S;                  /* the bigger prints take 13 and 30 MB */
++#endif
+     d->want_big = size < FOS_SIZE_S ? FOS_SIZE_S : size > FOS_SIZE_L ? FOS_SIZE_L : size;
+     snprintf(d->zoom, sizeof(d->zoom), "%s", zoom ? zoom : "");
+ }
+@@ -2115,6 +2204,12 @@ void fos_dev_free(struct fos_dev *d)
+     fos_port_free(d->buf); fos_port_free(d->rowoff); fos_port_free(d->seg_of);
+     fos_port_free(d->seg_x0); fos_port_free(d->seg_off); fos_port_free(d->seg_desc); fos_port_free(d->desc_off); fos_port_free(d->seg_piece);
+     fos_port_free(d->rowob); fos_port_free(d->colob); fos_port_free(d->ne_r); fos_port_free(d->ne_c);
++#ifdef FOS_LOWMEM
++    if (d->rgb == (uint8_t *) d->sums) d->rgb = 0;      /* one buffer (dev_step), given back once */
++    if (d->idx == d->rgb) d->idx = 0;
++    fos_port_free(d->acc);
++    fos_port_free(d->key_hist);
++#endif
+     fos_port_free(d->sums); fos_port_free(d->glow); fos_port_free(d->rgb); fos_port_free(d->whist);
+     fos_port_free(d->hist); fos_port_free(d->inv); fos_port_free(d->err_rows); fos_port_free(d->idx);
+     /* stopped in the middle of the big print (MENU, or the darkroom left as the battery ran out): its
+@@ -2249,7 +2344,11 @@ static void stage_key(struct fos_dev *d)
+     if (!d->look->slide)
+     {
+         /* counted in a histogram so the logs are few */
++#ifdef FOS_LOWMEM
++        uint32_t *hist = (uint32_t *) d->key_hist;
++#else
+         uint32_t *hist = (uint32_t *) d->rgb;       /* free until ST_FINISH */
++#endif
+         memset(hist, 0, 4097 * 4);
+         int n = 0;
+         for (int y = 0; y < H; y += 4)                /* as the lab: every fourth pixel */
+@@ -2301,6 +2400,20 @@ static void stage_key(struct fos_dev *d)
+ /* n pixels' sums to camera colour (4096 = white): the means (of counts
+  * fixed a, b times along x ra[], rb[]: the even and odd raw rows and
+  * columns), less black, balanced */
++#ifdef FOS_LOWMEM
++/* (from acc_flush's means: the counts are in them already) */
++static __attribute__((noinline)) void expose_mean(const struct fos_dev *d, const uint16_t *sm, uint16_t *cam, int n)
++{
++    const int black = d->black16, clip = d->clip;
++    for (int i = 0; i < 3 * n; i += 3)
++        for (int c = 0; c < 3; c++)
++        {
++            int m = (sm[i + c] << 2) - black, v = 0;
++            if (m > 0) { v = (int) (((int64_t) m * d->pre[c]) >> 14); if (v > clip) v = clip; }
++            cam[i + c] = (uint16_t) v;
++        }
++}
++#endif
+ static __attribute__((noinline)) void expose_cam(const struct fos_dev *d, const uint32_t *sm, uint16_t *cam, int n,
+                                                  int a, int b, const uint16_t *ra, const uint16_t *rb)
+ {
+@@ -2366,6 +2479,10 @@ static __attribute__((noinline)) void stage_expose(struct fos_dev *d, int y0, in
+     {
+         int32_t *g = d->glow ? d->glow + (y >> 2) * GW : 0;
+         int xa = 0, xb = W;
++#ifdef FOS_LOWMEM
++        if (d->rows_axis_x) { xa = d->ox0; xb = d->ox0 + d->ow; }
++        expose_mean(d, lin + 3 * (y * W + xa), d->pos, xb - xa);
++#else
+         /* the counts of the samples summed: rows fixed and columns along the
+          * row (landscape), or the other way round (portrait) */
+         int a, b;
+@@ -2377,6 +2494,7 @@ static __attribute__((noinline)) void stage_expose(struct fos_dev *d, int y0, in
+         }
+         else { a = d->ne_r[y]; b = d->no_r[y]; ra = d->ne_c; rb = d->no_c; }
+         expose_cam(d, d->sums + 3 * (y * W + xa), d->pos, xb - xa, a, b, ra, rb);
++#endif
+         memset(lin + 3 * y * W, 0, 6 * xa);
+         memset(lin + 3 * (y * W + xb), 0, 6 * (W - xb));
+         expose_lin(d, d->pos, lin + 3 * (y * W + xa), xb - xa, g, xa);
+@@ -3259,10 +3377,11 @@ static __attribute__((noinline)) void stage_finish(struct fos_dev *d, int y)
+         for (int j = 0; j < GW; j++) grow[j] = g0[j] * (8 - fy) + g1[j] * fy;
+     }
+     uint8_t *o = d->rgb + 3 * y * W;
+-    memset(o, 0, 3 * px0);
+-    memset(o + 3 * (px0 + pw), 0, 3 * (W - px0 - pw));
+     finish_pos(d->lin + 3 * (y * W + px0), d->pos, pw, 4096 - d->vig_y[y], d->vig_x,
+                d->glow ? grow : 0, d->gx + px0, d->fx + px0, hal, (int) (L->hal_thr * 4096));
++    /* (the row is read by now: o may be over it, FOS_LOWMEM) */
++    memset(o, 0, 3 * px0);
++    memset(o + 3 * (px0 + pw), 0, 3 * (W - px0 - pw));
+     finish_lut(d->pos, o + 3 * px0, pw);
+     int c = grain_clump(L, pw, grain_ref(d)), q3, q2, q1, q0;
+     grain_taps(c, &q3, &q2, &q1, &q0);
+@@ -3562,7 +3681,7 @@ int fos_dev_step(struct fos_dev *d, int budget_ms)
+ static int dev_step(struct fos_dev *d, int budget_ms)
+ {
+     int t0 = fos_port_ms(), cap = fos_port_dev_cap(), slices = 0;
+-    const int W = FOS_PRINT_W, H = FOS_PRINT_H, N = W * H;
++    const int W = FOS_PRINT_W, H = FOS_PRINT_H;
+     for (;;)
+     {
+         int now = fos_port_ms();
+@@ -3573,6 +3692,7 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+         switch (d->stage)
+         {
+             case ST_OPEN:
++                for (int k = 1; k < NMAX; k++) recip[k] = 65536 / k;
+                 if (!tables_ready()) return fail_mem(d, (int) sizeof(*tab));
+                 d->f = fos_port_open(d->cr2, 0);
+                 if (!d->f) return fail(d, /* i18n: xs */ N_("can't open the RAW file"));
+@@ -3614,8 +3734,14 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+                     fos_port_close(d->f);
+                     d->f = 0;
+                     fos_port_free(d->buf); d->buf = 0;
+-                    d->rgb = fos_port_alloc(N * 3);
+-                    if (!d->rgb) return fail_mem(d, N * 3);
++#ifdef FOS_LOWMEM
++                    acc_flush(d);
++                    fos_port_free(d->acc); d->acc = 0;
++                    d->rgb = (uint8_t *) d->sums;       /* made over it, row by row (stage_finish) */
++#else
++                    d->rgb = fos_port_alloc(W * H * 3);
++                    if (!d->rgb) return fail_mem(d, W * H * 3);
++#endif
+ #ifdef FOS_DEV_TEST
+                     /* FOS_BARE: the film stock's table and nothing else of its
+                      * look: no glow round the highlights and no grain. For the
+@@ -3643,7 +3769,14 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+                 }
+                 break;
+             case ST_KEY:
++#ifdef FOS_LOWMEM
++                d->key_hist = fos_port_alloc(4097 * 4);
++                if (!d->key_hist) return fail_mem(d, 4097 * 4);
++                stage_key(d);
++                fos_port_free(d->key_hist); d->key_hist = 0;
++#else
+                 stage_key(d);
++#endif
+                 d->stage = ST_EXPOSE;
+                 d->row = 0;
+                 break;
+@@ -3670,7 +3803,11 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+                             stamp_row(d->smask[0], d->sm_w[0], d->sm_h[0], d->rgb + 3 * (y * W + px0), pw, H, y, d->look->mono);
+                     }
+                     make_thumb(d);
++#ifdef FOS_LOWMEM
++                    d->sums = 0; d->lin = 0;            /* the buffer is d->rgb's now */
++#else
+                     fos_port_free(d->sums); d->sums = 0; d->lin = 0;
++#endif
+                     /* the bigger print comes after the palette, which its zoom file is in; it is the JPEG then */
+                     if (!d->big) { fos_port_free(d->glow); d->glow = 0; }
+                     d->stage = d->big ? ST_QUANT : d->jpeg[0] ? ST_JPEG : ST_QUANT;
+@@ -3795,12 +3932,19 @@ int fos_dev_preview(const struct fos_dev *d, uint8_t *lum, int w, int h)
+             int rx, ry;
+             raw_of(d, px, py, &rx, &ry);
+             int reached = d->done >= d->total || rx < d->sx0 || (rx < d->sx0 + d->sw && ry < d->sy);
++#ifdef FOS_LOWMEM
++            if ((d->rows_axis_x ? px : py) == d->acc_line) reached = 0;     /* still in d->acc */
++#endif
+             if (!reached) continue;
+             /* green, roughly exposed: enough to see the picture come */
+             int xr = d->rows_axis_x ? px - d->ox0 : py, xc = d->rows_axis_x ? py : px;
+             int n = d->ne_r[xr] * d->no_c[xc] + d->no_r[xr] * d->ne_c[xc];
+             if (!n) continue;
++#ifdef FOS_LOWMEM
++            int g = (int) (((const uint16_t *) d->sums)[3 * (py * W + px) + 1] >> 2) - 2048;
++#else
+             int g = (int) (d->sums[3 * (py * W + px) + 1] / n) - 2048;
++#endif
+             int v = g <= 0 ? 0 : g >= 2900 ? 4096 : g * 4096 / 2900;
+             *o = (uint8_t) (fos_isqrt((unsigned) v * 16) * 255 / 256);
+         }
+diff --git a/filmos/fos_dev.h b/filmos/fos_dev.h
+index 020d33a..f5f738e 100644
+--- a/filmos/fos_dev.h
++++ b/filmos/fos_dev.h
+@@ -230,6 +230,8 @@ int  fos_lab_dcim_dir(char *buf, int size, int roll, int film, const char *when)
+  * the logs. frames: room for FOS_MAX_FRAMES to work in. Returns how many
+  * files or folders couldn't be removed; -1 for the roll in the camera */
+ int  fos_lab_delete(int roll, int whole, struct fos_lab_frame *frames);
++/* how many of the roll's pictures are still on the card */
++int  fos_lab_left(int roll, struct fos_lab_frame *frames);
+ 
+ 
+ /* Canon's own lossless JPEG decoder, for a port that has one (M-Film Core on the EOS M, a test):
+diff --git a/filmos/fos_gfx.h b/filmos/fos_gfx.h
+index 7ce73fc..ba3b6e7 100644
+--- a/filmos/fos_gfx.h
++++ b/filmos/fos_gfx.h
+@@ -128,7 +128,12 @@ void fos_text_rtl(int on);
+ #endif
+ /* The buttons' names as they are printed on the camera: on the 1100D INFO
+  * is DISP, and the trash button is Av (it erases in Canon's playback) */
+-#if defined(CONFIG_1100D) || defined(FOS_KEY_DISP)
++#if defined(FOS_POWERSHOT)
++/* the PowerShot G7 X Mark II: INFO is its RING FUNC. button, and Wi-Fi opens M-Film and home */
++#define FOS_KEY_INFO  "RING"
++#define FOS_KEY_TRASH "WI-FI"
++#define FOS_STAR_HOLD 1
++#elif defined(CONFIG_1100D) || defined(FOS_KEY_DISP)
+ #define FOS_KEY_INFO  "DISP"
+ #define FOS_KEY_TRASH "AV"
+ #else
+diff --git a/filmos/fos_lab.c b/filmos/fos_lab.c
+index a92ce15..2e47f1c 100644
+--- a/filmos/fos_lab.c
++++ b/filmos/fos_lab.c
+@@ -13,6 +13,17 @@
+ #include <string.h>
+ #include <stdlib.h>
+ 
++/* The PowerShots (M-Film for CHDK): nothing but Canon may write in DCIM there, so the roll logs are in
++ * ML/ROLLS and the JPEGs in ML/PRINTS, and a log says which DCIM folder its frames are in ("# in
++ * 762___01" before the first one in it). There is one card. */
++#ifdef FOS_POWERSHOT
++#define JPEG_DIR "ML/PRINTS"
++#define LONG_NAMES 0
++#else
++#define JPEG_DIR "DCIM"
++#define LONG_NAMES 1
++#endif
++
+ #define LOG_MAX (16 * 1024)
+ #define MAX_ROLL_TRACK 64
+ 
+@@ -33,6 +44,9 @@ static const char *roll_card(int roll)
+ /* the camera's other card slot (CF A:/ <-> SD B:/), 0 on one-slot cameras */
+ static const char *other_card(const char *card)
+ {
++#ifdef FOS_POWERSHOT
++    return 0;
++#endif
+     return card[0] == 'A' ? "B:/" : card[0] == 'B' ? "A:/" : 0;
+ }
+ 
+@@ -159,7 +173,7 @@ static void day_dir(char *buf, int size, const char *card, int k, int m, int d,
+         suffix[0] = ' ';
+         suffix[1] = (char) ('1' + k);
+     }
+-    snprintf(buf, size, "%sDCIM/%s%02d%02d%s%s%s", card, mon, m, d, short_name ? "" : " ",
++    snprintf(buf, size, "%s" JPEG_DIR "/%s%02d%02d%s%s%s", card, mon, m, d, short_name ? "" : " ",
+              short_name ? "" : film_name, suffix);
+ }
+ 
+@@ -173,13 +187,13 @@ int fos_lab_dcim_dir(char *buf, int size, int roll, int film, const char *when)
+     /* developed before: its folder, long or short (so a card without long
+      * names doesn't get the long one tried again each time), whichever of
+      * the day's names it has: another roll deleted since leaves a gap */
+-    for (int k = 0; k < DAY_NAMES; k++)
++    for (int k = LONG_NAMES ? 0 : DAY_LONG; k < DAY_NAMES; k++)
+     {
+         day_dir(buf, size, card, k, m, d, film_name);
+         if (dir_exists(buf) && tagged(buf, roll)) return 0;
+     }
+     /* else the first free name */
+-    for (int k = 0; k < DAY_NAMES; k++)
++    for (int k = LONG_NAMES ? 0 : DAY_LONG; k < DAY_NAMES; k++)
+     {
+         day_dir(buf, size, card, k, m, d, film_name);
+         if (dir_exists(buf) && !empty_dir(buf)) continue;
+@@ -230,8 +244,31 @@ struct log_reader
+     void (*header)(void *ctx, const char *key, const char *value);
+     void (*frame)(void *ctx, int no, const char *file, const char *when, const char *fstop);
+     void *ctx;
++    void (*folder)(void *ctx, const char *name);        /* FOS_POWERSHOT: the frames after it are in DCIM/name */
+ };
+ 
++/* a log's path; folder is the DCIM one it is in */
++static void log_path(char *buf, int size, const char *card, const char *folder, const char *name)
++{
++#ifdef FOS_POWERSHOT
++    (void) folder;
++    snprintf(buf, size, "%sML/ROLLS/%s", card, name);
++#else
++    snprintf(buf, size, "%sDCIM/%s/%s", card, folder, name);
++#endif
++}
++
++#ifdef FOS_POWERSHOT
++/* "# in 762___01", or, in the logs of the first M-Film for this camera, "# shots after 762___01/IMG_4690.CR2" */
++static void log_comment(const struct log_reader *r, const char *line)
++{
++    const char *at = !strncmp(line, "# in ", 5) ? line + 5 : !strncmp(line, "# shots after ", 14) ? line + 14 : 0;
++    char name[9];
++    if (!at || !r->folder || strlen(at) < 8 || (at[8] && at[8] != '/' && at[8] != ' ')) return;
++    r->folder(r->ctx, fos_copy(name, sizeof(name), at, 8));
++}
++#endif
++
+ static void read_log(const char *path, const struct log_reader *r)
+ {
+     char *buf = fos_port_alloc(LOG_MAX + 1);
+@@ -255,6 +292,9 @@ static void read_log(const char *path, const struct log_reader *r)
+         if (cr) *cr = 0;
+         while (*line == ' ') line++;
+         char *eq = strchr(line, '=');
++#ifdef FOS_POWERSHOT
++        if (*line == '#') log_comment(r, line);
++#endif
+         if (*line == '#' || !*line) { line = next; continue; }
+         if (eq && !(line[0] >= '0' && line[0] <= '9'))
+         {
+@@ -301,6 +341,7 @@ static int log_entry(void *ctx, const char *name, int is_dir)
+     return 1;
+ }
+ 
++#ifndef FOS_POWERSHOT
+ static int folder_entry(void *ctx, const char *name, int is_dir)
+ {
+     struct each_log *e = ctx;
+@@ -313,11 +354,17 @@ static int folder_entry(void *ctx, const char *name, int is_dir)
+     fos_port_list(dir, log_entry, &sub);
+     return 1;
+ }
++#endif
+ 
+ static void each_log(void (*fn)(void *, const char *, const char *, const char *, int), void *ctx)
+ {
+     const char *primary = fos_port_card();
+     char dir[64];
++#ifdef FOS_POWERSHOT
++    struct each_log e = { fn, ctx, primary, "" };
++    snprintf(dir, sizeof(dir), "%sML/ROLLS", primary);
++    fos_port_list(dir, log_entry, &e);
++#else
+     snprintf(dir, sizeof(dir), "%sDCIM", primary);
+     struct each_log e = { fn, ctx, primary, 0 };
+     fos_port_list(dir, folder_entry, &e);
+@@ -330,6 +377,7 @@ static void each_log(void (*fn)(void *, const char *, const char *, const char *
+         struct each_log e_alt = { fn, ctx, alt, 0 };
+         fos_port_list(dir, folder_entry, &e_alt);
+     }
++#endif
+ }
+ 
+ /* ---------------------------------------------------------------- the catalogue */
+@@ -377,9 +425,9 @@ static void scan_log(void *ctx, const char *card, const char *folder, const char
+         r->exposures = 36;
+     }
+     char path[64];
+-    snprintf(path, sizeof(path), "%sDCIM/%s/%s", card, folder, name);
++    log_path(path, sizeof(path), card, folder, name);
+     s->cur = r;
+-    struct log_reader rd = { scan_header, scan_frame, s };
++    struct log_reader rd = { scan_header, scan_frame, s, 0 };
+     read_log(path, &rd);
+ }
+ 
+@@ -432,7 +480,7 @@ static int jpeg_folder(void *ctx, const char *name, int is_dir)
+     struct jpeg_scan *s = ctx;
+     if (!is_dir || (strlen(name) == 8 && name[0] >= '1' && name[0] <= '9')) return 1;
+     char dir[128];
+-    snprintf(dir, sizeof(dir), "%sDCIM/%s", s->card, name);
++    snprintf(dir, sizeof(dir), "%s" JPEG_DIR "/%s", s->card, name);
+     s->roll = -1;
+     s->count = 0;
+     fos_port_list(dir, jpeg_file, s);
+@@ -472,7 +520,7 @@ int fos_lab_scan(struct fos_lab_roll *rolls, int max)
+     }
+     const char *primary = fos_port_card();
+     char dcim[64];
+-    snprintf(dcim, sizeof(dcim), "%sDCIM", primary);
++    snprintf(dcim, sizeof(dcim), "%s" JPEG_DIR, primary);
+     struct jpeg_scan js = { rolls, s.n, -1, 0, 0, primary };
+     fos_port_list(dcim, jpeg_folder, &js);
+ 
+@@ -480,7 +528,7 @@ int fos_lab_scan(struct fos_lab_roll *rolls, int max)
+     js.card = other_card(primary);
+     if (js.card)
+     {
+-        snprintf(dcim, sizeof(dcim), "%sDCIM", js.card);
++        snprintf(dcim, sizeof(dcim), "%s" JPEG_DIR, js.card);
+         fos_port_list(dcim, jpeg_folder, &js);
+     }
+ 
+@@ -498,7 +546,18 @@ int fos_lab_scan(struct fos_lab_roll *rolls, int max)
+ 
+ /* ---------------------------------------------------------------- one roll's frames */
+ 
+-struct frames { struct fos_lab_frame *frames; int max, roll; const char *card; const char *folder; };
++struct frames { struct fos_lab_frame *frames; int max, roll; const char *card; const char *folder; char in[9]; };
++
++#ifdef FOS_POWERSHOT
++static void frames_folder(void *ctx, const char *name)
++{
++    struct frames *s = ctx;
++    snprintf(s->in, sizeof(s->in), "%s", name);
++    s->folder = s->in;
++}
++#else
++#define frames_folder 0
++#endif
+ 
+ static void frames_frame(void *ctx, int no, const char *file, const char *when, const char *fstop)
+ {
+@@ -517,10 +576,10 @@ static void frames_log(void *ctx, const char *card, const char *folder, const ch
+     if (number != s->roll) return;
+     set_roll_card(number, card);
+     char path[64];
+-    snprintf(path, sizeof(path), "%sDCIM/%s/%s", card, folder, name);
++    log_path(path, sizeof(path), card, folder, name);
+     s->card = card;
+     s->folder = folder;
+-    struct log_reader rd = { 0, frames_frame, s };
++    struct log_reader rd = { 0, frames_frame, s, frames_folder };
+     read_log(path, &rd);
+ }
+ 
+@@ -630,7 +689,7 @@ static void *open_frame_file(char *path)
+ int fos_lab_frames(int roll, struct fos_lab_frame *frames, int max)
+ {
+     memset(frames, 0, sizeof(*frames) * max);
+-    struct frames s = { frames, max, roll, 0, 0 };
++    struct frames s = { frames, max, roll, 0, 0, "" };
+     each_log(frames_log, &s);
+     int n = 0;
+     for (int i = 0; i < max; i++)
+@@ -735,7 +794,14 @@ static int sweep(const char *dir, int roll, int *dirs)
+ static void logs_log(void *ctx, const char *card, const char *folder, const char *name, int number)
+ {
+     struct found *f = ctx;
+-    if (number == f->roll && f->n < 8) snprintf(f->paths[f->n++], sizeof(f->paths[0]), "%sDCIM/%s/%s", card, folder, name);
++    if (number == f->roll && f->n < 8) log_path(f->paths[f->n++], sizeof(f->paths[0]), card, folder, name);
++}
++
++int fos_lab_left(int roll, struct fos_lab_frame *frames)
++{
++    int n = fos_lab_frames(roll, frames, FOS_MAX_FRAMES), left = 0;
++    for (int i = 0; i < n; i++) left += !frames[i].missing || frames[i].jpeg;
++    return left;
+ }
+ 
+ int fos_lab_delete(int roll, int whole, struct fos_lab_frame *frames)
+@@ -755,7 +821,7 @@ int fos_lab_delete(int roll, int whole, struct fos_lab_frame *frames)
+     for (int c = 0; c < 2 && cards[c]; c++)
+     {
+         js.card = cards[c];
+-        snprintf(dcim, sizeof(dcim), "%sDCIM", cards[c]);
++        snprintf(dcim, sizeof(dcim), "%s" JPEG_DIR, cards[c]);
+         fos_port_list(dcim, jpeg_folder, &js);
+     }
+     int failed = 0, dirs = 0;
+@@ -770,7 +836,14 @@ int fos_lab_delete(int roll, int whole, struct fos_lab_frame *frames)
+          * there to delete again */
+         int n = fos_lab_frames(roll, frames, FOS_MAX_FRAMES);
+         for (int i = 0; i < n; i++)
+-            if (!frames[i].missing || frames[i].jpeg) failed += remove_logged(frames[i].cr2);
++            if (!frames[i].missing || frames[i].jpeg)
++            {
++#ifdef FOS_POWERSHOT
++                failed++;               /* Canon's to delete; dark_key offers this once there are none */
++#else
++                failed += remove_logged(frames[i].cr2);
++#endif
++            }
+         f.n = 0;
+         if (!failed) each_log(logs_log, &f);
+         for (int i = 0; i < f.n; i++) failed += remove_logged(f.paths[i]);
+diff --git a/filmos/fos_pages.c b/filmos/fos_pages.c
+index 7e0f330..0bb5e6f 100644
+--- a/filmos/fos_pages.c
++++ b/filmos/fos_pages.c
+@@ -426,6 +426,7 @@ static const char *const std_choices[] = { "Canon", "Rec.709" };
+ /* i18n: md sm */
+ static const struct item screen_items[] =
+ {
++    { N_("Sharp screen"), IT_TOGGLE, FS_SHARP, 0, 0, N_("Twice as sharp. If the screen stays black, wait: it goes back by itself.") },
+     { N_("Conversion"), IT_CHOICE, FS_SCR_STD, std_choices, 2, N_("How colours are sent to the screen. Canon's way suits the EOS M.") },
+     { N_("Colour"), IT_LEVEL, FS_SCR_SAT, 0, 0, N_("Less or more saturated.") },
+     { N_("Warmth"), IT_LEVEL, FS_SCR_WARM, 0, 0, N_("Towards blue or towards amber, white included.") },
+@@ -472,7 +473,7 @@ static void pg_set(int setting, int v)
+ /* The pages without what this camera can't do (the port answers -1 for it:
+  * screen orientation on a fixed screen, exposure simulation where Magic
+  * Lantern can't set it), worked out once. */
+-static struct item fitted[NITEMS(settings_items) + NITEMS(advanced_items)];
++static struct item fitted[NITEMS(settings_items) + NITEMS(advanced_items) + NITEMS(screen_items)];
+ 
+ static void pages_fit()
+ {
+@@ -482,13 +483,15 @@ static void pages_fit()
+     int n = 0;
+     for (int p = 0; p < PAGE_COUNT; p++)
+     {
+-        if (p != PAGE_SETTINGS && p != PAGE_ADVANCED) continue;
++        if (p != PAGE_SETTINGS && p != PAGE_ADVANCED && p != PAGE_SCREEN) continue;
+         const struct item *src = pages[p].items;
+         int count = pages[p].n, first = n;
+         for (int i = 0; i < count; i++)
+         {
+             if ((src[i].kind == IT_CHOICE || src[i].kind == IT_TOGGLE) && src[i].setting < VS_FINDER
+                 && fos_port_get(src[i].setting) < 0) continue;
++            /* no lens but its own: nothing to tell it about the aperture */
++            if (src[i].kind == IT_PAGE && src[i].setting == PAGE_LENS && fos_port_get(FS_LENS_WIDE) < 0) continue;
+             fitted[n++] = src[i];
+         }
+         pages[p].items = fitted + first;
+@@ -618,11 +621,39 @@ static void page_damage(int what)
+     if (what & D_HELP) ui_damage(HELP_RECT_Y0, HINTS_Y);
+ }
+ 
++/* the help line of a row, as this camera has it; b: room for one that is put together */
++static const char *help_of(const struct item *it, char *b, int size)
++{
++#ifdef FOS_POWERSHOT
++    if (it->setting == FS_SHARP && fos_port_sharp_trial())
++    {
++        snprintf(b, size, "Sharp? Press UP to keep it. It goes back in %d s.", (fos_port_sharp_trial() + 999) / 1000);
++        return b;
++    }
++    const char *t = T(it->help), *at = it->setting == FS_DEBUG ? strstr(t, "ML/FILMROLL.LOG") : 0;
++    if (at)
++    {
++        snprintf(b, size, "%s", t);
++        memcpy(b + (at - t), "MFILM/MFILM.LOG", 15);        /* as long as the one it replaces */
++        return b;
++    }
++#endif
++    return T(it->help);
++}
++
+ void page_key(int k)
+ {
+     const struct item *items = pages[page].items;
+     int n = pages[page].n;
+     const struct item *it = &items[page_sel];
++#ifdef FOS_POWERSHOT
++    if (k == FK_UP && it->setting == FS_SHARP && fos_port_sharp_trial())
++    {
++        fos_port_set(FS_SHARP, 1);
++        page_damage(D_ALL);
++        return;
++    }
++#endif
+     /* moving the selection redraws the list, the help and the preview (which
+      * shows the selected row); changing a value, list and preview */
+     int dirty = k == FK_UP || k == FK_DOWN || k == FK_WHEEL_L || k == FK_WHEEL_R ? D_LIST | D_HELP | D_PREV
+@@ -700,6 +731,11 @@ int page_update(int dt)
+         if (spring_step(&knob[i], knob_target(&pages[page].items[i]), dt, 4.0f, 0.75f))
+             dirty |= D_LIST;
+     if (help_fade < 400) { help_fade += dt; dirty |= D_HELP; }
++#ifdef FOS_POWERSHOT
++    static int trial;
++    if (trial || fos_port_sharp_trial()) dirty |= D_HELP;       /* the seconds, and once more when it is over */
++    trial = fos_port_sharp_trial();
++#endif
+     if (page == PAGE_LENS)
+     {
+         const struct item *it = &pages[page].items[page_sel];
+@@ -1223,8 +1259,9 @@ void page_draw()
+     {
+         /* help for the selected row, fading in */
+         float a = clampf(help_fade / 260.0f, 0, 1);
++        char hb[280];
+         if (!ui_toast_up())
+-            fos_text_fit(cv, &fos_font_sm, P_X + 22, HINTS_Y - 14, T(items[page_sel].help), C_TEXT3, (int) (ease_out(a) * 256), 0, FOS_W - P_X - 22 - 16);
++            fos_text_fit(cv, &fos_font_sm, P_X + 22, HINTS_Y - 14, help_of(&items[page_sel], hb, sizeof(hb)), C_TEXT3, (int) (ease_out(a) * 256), 0, FOS_W - P_X - 22 - 16);
+     }
+     if (!(what & D_LIST)) return;
+     fos_clip(cv, 0, P_LIST_Y - 2, PV_X - 4, P_LIST_Y + P_ROWS * P_ROW_H + 2);
+diff --git a/filmos/fos_shelf.c b/filmos/fos_shelf.c
+index ed6f9d3..1a2c3b5 100644
+--- a/filmos/fos_shelf.c
++++ b/filmos/fos_shelf.c
+@@ -959,7 +959,11 @@ void shelf_key(int k)
+             ui_go(SCR_HOME, 0, GO_POP);
+             break;
+         case FK_HOME:
++#ifdef FOS_POWERSHOT
++            ui_leave();                 /* Wi-Fi opens the film OS and closes it; the star is DOWN held */
++#else
+             star_key();
++#endif
+             break;
+     }
+     shelf_damage();
+diff --git a/filmos/fos_ui.c b/filmos/fos_ui.c
+index 4bb102b..4c821e0 100644
+--- a/filmos/fos_ui.c
++++ b/filmos/fos_ui.c
+@@ -655,6 +655,14 @@ void ui_leave()
+ 
+ /* ---------------------------------------------------------------- the loop */
+ 
++/* what the boot animation opens on. The PowerShots play it when a button first opens the film OS: that
++ * is home, and the shelf with no film in the camera */
++#ifdef FOS_POWERSHOT
++#define BOOT_TO (ui_roll.loaded ? SCR_HOME : SCR_SHELF)
++#else
++#define BOOT_TO SCR_SHELF
++#endif
++
+ static void screen_key(int k)
+ {
+     /* the top dial is the wheel everywhere but on the shelf, where it changes shelves */
+@@ -664,7 +672,7 @@ static void screen_key(int k)
+     {
+         case SCR_BOOT:
+             if (boot_then_leave) ui_leave();
+-            else ui_go(SCR_SHELF, 0, GO_FADE);
++            else ui_go(BOOT_TO, 0, GO_FADE);
+             break;
+         case SCR_SHELF: shelf_key(k); break;
+         case SCR_HOME:  home_key(k);  break;
+@@ -923,7 +931,7 @@ void fos_ui_run(int open)
+                 boot_t = -100000;           /* once */
+             }
+             else if (boot_t > 1700)
+-                ui_go(SCR_SHELF, 0, GO_FADE);
++                ui_go(BOOT_TO, 0, GO_FADE);
+         }
+         else
+         {
+diff --git a/filmos/sim/devtest.c b/filmos/sim/devtest.c
+index ee1319e..610f7c5 100644
+--- a/filmos/sim/devtest.c
++++ b/filmos/sim/devtest.c
+@@ -36,13 +36,14 @@ int fos_port_ms()
+ #else
+ #include <malloc.h>
+ #endif
+-static long mem_used;
++static long mem_used, mem_peak;
+ void *fos_port_alloc(int size)
+ {
+     const char *lim = getenv("FOS_MEM_KB");
+     if (lim && mem_used + size > atol(lim) * 1024) return 0;
+     void *p = malloc(size);
+     if (p) mem_used += (long) malloc_usable_size(p);
++    if (mem_used > mem_peak) mem_peak = mem_used;
+     return p;
+ }
+ int fos_port_dev_cap() { return 0; }
+@@ -98,7 +99,8 @@ static int load_u16(const char *path)
+     {
+         /* mkcr2 --sensor: the other cameras' sensors (LibRaw's identify.cpp) */
+         static const int other[][2] = { { 5568, 3708 }, { 5920, 3950 }, { 5792, 3804 }, { 5344, 3516 },
+-                                        { 5360, 3516 }, { 4832, 3204 }, { 4832, 3228 }, { 4352, 2874 } };
++                                        { 5360, 3516 }, { 4832, 3204 }, { 4832, 3228 }, { 4352, 2874 },
++                                        { 5632, 3710 } };
+         for (unsigned i = 0; i < sizeof(other) / sizeof(other[0]); i++)
+             if (n == (long) other[i][0] * other[i][1]) { raw_w = other[i][0]; raw_h = other[i][1]; }
+     }
+@@ -172,7 +174,7 @@ int main(int argc, char **argv)
+     if (getenv("FOS_STAMP")) fos_dev_stamp(d, 1);
+     while ((p = fos_dev_step(d, 40)) >= 0 && p < 1000) steps++;
+     if (p < 0) { fprintf(stderr, "%s: %s\n", argv[a], fos_dev_error(d)); fos_dev_free(d); return 1; }
+-    printf("%s: %d ms, %d steps\n", argv[a], fos_port_ms() - t0, steps);
++    printf("%s: %d ms, %d steps, %ld KB at most\n", argv[a], fos_port_ms() - t0, steps, mem_peak / 1024);
+     fos_dev_free(d);
+     if (rawpath)
+     {
+diff --git a/filmos/sim/sim.c b/filmos/sim/sim.c
+index 1e5833c..e072154 100644
+--- a/filmos/sim/sim.c
++++ b/filmos/sim/sim.c
+@@ -256,6 +256,8 @@ int  fos_port_get(int s)
+     /* exposure simulation: FOS_NOEXPSIM=1 is a camera Magic Lantern can't set it on (600D, 1100D, 1300D) */
+     if (s == FS_EXPSIM && getenv("FOS_NOEXPSIM")) return -1;
+     /* Canon's Continuous AF moving the lens: FOS_CAF=1, as a camera in LiveView with it on (#295) */
++    /* the PowerShots' own setting (chdk/core in the CHDK repository) */
++    if (s == FS_SHARP) return -1;
+     if (s == FS_CAF) return getenv("FOS_CAF") ? atoi(getenv("FOS_CAF")) : 0;
+     /* the camera's own language: FOS_CAM_LANG=th, as a camera whose menu is in Thai; not known without */
+     if (s == FS_CAM_LANG)
+diff --git a/filmos/sim/tools/mkcr2.c b/filmos/sim/tools/mkcr2.c
+index 80e1908..2660b00 100644
+--- a/filmos/sim/tools/mkcr2.c
++++ b/filmos/sim/tools/mkcr2.c
+@@ -3,6 +3,8 @@
+  *
+  *   mkcr2 out.CR2 [--scene chart|street] [--small|--half] [--clrs 2|4] [--slices N,W,LAST] [--fold]
+  *                 [--sensor W,H,LEFT,TOP]   another camera's sensor (LibRaw's identify.cpp table)
++ *                 [--g7x2]                  a PowerShot G7 X Mark II's: its sensor, colours and model,
++ *                                           the RAW in one piece, the white balance where its maker note has it
+  *                 [--portrait] [--ev 0] [--raw out.u16]
+  *                 [--model "Canon EOS 6D"]  the body the frame says took it, which fixes the
+  *                                           scale and the sensor colours a computer build
+@@ -41,8 +43,12 @@ static int clip_at = WHITE + 300;               /* --white: where the samples cl
+ static double wb_r, wb_b;                       /* --wb: the camera's white balance, 0 for none */
+ 
+ /* XYZ -> camera, EOS M (LibRaw colordata, same as the 650D) */
+-static const double xyz_cam[3][3] = {
++static double xyz_cam[3][3] = {
+     { 0.6602, -0.0841, -0.0939 }, { -0.4472, 1.2458, 0.2247 }, { -0.0975, 0.2039, 0.6148 } };
++/* the G7 X Mark II (LibRaw colordata) */
++static const double xyz_g7x2[3][3] = {
++    { 0.9602, -0.3823, -0.0937 }, { -0.2984, 1.1495, 0.1675 }, { -0.0407, 0.1415, 0.5049 } };
++static int g7x2;
+ static const double rgb_xyz[3][3] = {
+     { 0.4124564, 0.3575761, 0.1804375 }, { 0.2126729, 0.7151522, 0.0721750 }, { 0.0193339, 0.1191920, 0.9503041 } };
+ static double cam_rgb[3][3], pre_mul[3];
+@@ -222,7 +228,7 @@ static void expose(int portrait, double ev)
+             double val = 0;
+             /* as on the EOS M, light reaches 12 columns and rows outside
+              * the picture area Canon names */
+-            if (x >= CROP_L - 12 * RAW_W / 5280 && y >= CROP_T - 12 * RAW_H / 3528)
++            if (x >= (g7x2 ? 84 : CROP_L - 12 * RAW_W / 5280) && y >= CROP_T - 12 * RAW_H / 3528)
+             {
+                 double u = (x - CROP_L + 0.5) / CROP_W, v = (y - CROP_T + 0.5) / CROP_H;
+                 if (portrait)
+@@ -491,6 +497,14 @@ int main(int argc, char **argv)
+             CROP_W = (RAW_W - CROP_L) & ~1; CROP_H = (RAW_H - CROP_T) & ~1;
+             slices[0] = 2; slices[1] = (RAW_W / 3) & ~3; slices[2] = RAW_W - 2 * slices[1];
+         }
++        else if (!strcmp(argv[i], "--g7x2"))
++        {
++            g7x2 = 1;
++            RAW_W = 5632; RAW_H = 3710; CROP_L = 132; CROP_T = 40; CROP_W = 5472; CROP_H = 3648;
++            slices[0] = slices[1] = 0; slices[2] = RAW_W;
++            clip_at = 16383; model_name = "Canon PowerShot G7 X Mark II";
++            memcpy(xyz_cam, xyz_g7x2, sizeof(xyz_cam));
++        }
+         else if (!strcmp(argv[i], "--clrs") && i + 1 < argc) clrs = atoi(argv[++i]);
+         else if (!strcmp(argv[i], "--slices") && i + 1 < argc)
+             sscanf(argv[++i], "%d,%d,%d", &slices[0], &slices[1], &slices[2]);
+@@ -533,7 +547,7 @@ int main(int argc, char **argv)
+     tif[8] = 'C'; tif[9] = 'R'; tif[10] = 2; tif[11] = 0;
+     size_t ifd0 = 16, exif = 512, mnote = 1024, ifd3 = 2048, data = 4096;
+     /* strings and arrays */
+-    size_t make = data, model = data + 16, date = data + 48, sinfo = data + 80, thumb = data + 128;
++    size_t make = data, model = data + 8, date = data + 48, sinfo = data + 80, thumb = data + 128;
+     put_bytes(make, "Canon", 6);
+     put_bytes(model, model_name, (int) strlen(model_name) + 1);
+     put_bytes(date, "2026:10:22 17:45:00", 20);
+@@ -544,12 +558,14 @@ int main(int argc, char **argv)
+     put_bytes(thumb, tiny_jpeg, sizeof(tiny_jpeg));
+     /* Canon's colour data, as far as the white balance the camera was on:
+      * red, green, green, blue from its 64th value, the greens 1024 */
+-    size_t cdata = data + 256, rawdata = data + 512;
++    size_t cdata = data + 256, rawdata = data + (g7x2 ? 256 + 2 * 5120 : 512);
+     if (wb_r > 0)
+     {
++        int at = g7x2 ? 71 : 63;                /* a PowerShot's block has them 8 further on */
+         w16(cdata, 10);
+-        w16(cdata + 2 * 63, (int) (wb_r * 1024 + 0.5)); w16(cdata + 2 * 64, 1024);
+-        w16(cdata + 2 * 65, 1024); w16(cdata + 2 * 66, (int) (wb_b * 1024 + 0.5));
++        if (g7x2) for (int i = 0; i < 4; i++) w16(cdata + 2 * (63 + i), 1024 + 300 * i);   /* something else */
++        w16(cdata + 2 * at, (int) (wb_r * 1024 + 0.5)); w16(cdata + 2 * (at + 1), 1024);
++        w16(cdata + 2 * (at + 2), 1024); w16(cdata + 2 * (at + 3), (int) (wb_b * 1024 + 0.5));
+     }
+     put_bytes(rawdata, out, out_len);
+     tif_len = rawdata + out_len;
+@@ -565,7 +581,7 @@ int main(int argc, char **argv)
+         { 0x8827, 3, 1, 400 }, { 0x9003, 2, 20, (unsigned) date }, { 0x927C, 7, 2 + 12 * 3 + 4, (unsigned) mnote },
+     };
+     ifd(exif, ex, sizeof(ex) / sizeof(ex[0]), 0);
+-    struct entry mn[] = { { 0x0010, 4, 1, 0x80000331 }, { 0x00E0, 3, 17, (unsigned) sinfo }, { 0x4001, 3, 67, (unsigned) cdata } };
++    struct entry mn[] = { { 0x0010, 4, 1, 0x80000331 }, { 0x00E0, 3, 17, (unsigned) sinfo }, { 0x4001, 3, g7x2 ? 5120 : 67, (unsigned) cdata } };
+     ifd(mnote, mn, wb_r > 0 ? 3 : 2, 0);
+     w32(12, (unsigned) ifd3);
+     struct entry e3[] = {
+@@ -573,7 +589,7 @@ int main(int argc, char **argv)
+         { 0xC5D8, 4, 1, 1 }, { 0xC5E0, 4, 1, 1 }, { 0xC640, 3, 3, (unsigned) (sinfo + 64) },
+     };
+     w16(sinfo + 64, slices[0]); w16(sinfo + 66, slices[1]); w16(sinfo + 68, slices[2]);
+-    ifd(ifd3, e3, sizeof(e3) / sizeof(e3[0]), 0);
++    ifd(ifd3, e3, sizeof(e3) / sizeof(e3[0]) - (slices[0] ? 0 : 1), 0);     /* no slices: no such tag */
+ 
+     FILE *f = fopen(argv[1], "wb");
+     if (!f) { perror(argv[1]); return 1; }

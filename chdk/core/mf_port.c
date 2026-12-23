@@ -1,0 +1,461 @@
+/* What the film OS (filmos.patch, chdk/core/README.md) asks of the camera, on CHDK: the fos_port_*
+ * functions of fos.h. Files, memory, settings, clock and battery; the screen's are in mf_screen.c.
+ *
+ * Two of Canon's file functions are never called: rename() crashes the G7 X Mark II, and remove() goes
+ * the same way inside its firmware. Nothing is renamed, and a file M-Film no longer wants is emptied:
+ * every function here takes a file of 0 bytes for one that is not there. */
+
+#include "platform.h"
+#include "camera_info.h"
+#include "battery.h"
+#include "dirent.h"
+#include "stdio.h"
+#include "stdlib.h"
+#include "string.h"
+#include "time.h"
+
+#include "fos.h"
+#include "mf_core.h"
+
+#define CARD            "A/"
+#define HOME            "A/MFILM"       /* the film OS's own folder is ML, as on Canon's EOS cameras: see real_path */
+#define CANON_KEEPS     (500 * 1024)    /* of its own memory, however much the darkroom would like */
+#define SHARP_TRIAL_MS  10000
+
+/* ---- time ---- */
+
+int fos_port_ms() { return (int)get_tick_count(); }
+int fos_port_dev_cap() { return 0; }
+
+/* A frame that is late already is not held back by a rest every time: the least msleep has is one of
+ * the camera's 10 ms ticks. The tasks below ours still get one every 200 ms, and every time while a
+ * roll develops. */
+void fos_port_sleep(int ms) {
+    static int rested;
+    mf_screen_flush();
+    int now = fos_port_ms();
+    if (ms > 1 || mf_busy || now - rested >= 200) {
+        msleep(ms > 0 ? ms : 1);
+        rested = fos_port_ms();
+    }
+    mf_rolls_poll();                    /* Wi-Fi right after a picture: it is still being saved */
+}
+
+int fos_port_key() { return mf_next_key(); }
+
+void fos_port_clock(char *buf, int size) {
+    static char text[8];
+    static int last = -100000;
+    int now = fos_port_ms();
+    if (now - last > 1000) {
+        struct tm *t = get_localtime();
+        mf_snprintf(text, sizeof(text), "%02d:%02d", t->tm_hour, t->tm_min);
+        last = now;
+    }
+    mf_snprintf(buf, size, "%s", text);
+}
+
+/* ---- memory ---- */
+
+void mf_mem_log(const char *when) {
+    cam_meminfo canon, all;
+    GetMemInfo(&canon);
+    GetCombinedMemInfo(&all);
+    mf_log("memory %s: %d KB free of M-Film's and Canon's, largest %d; Canon's alone %d KB", when, all.free_size / 1024,
+           all.free_block_max_size / 1024, canon.free_size / 1024);
+}
+
+/* malloc looks in ARAM, then EXMEM, then Canon's own memory. */
+void *fos_port_alloc(int size) {
+    void *p = malloc(size);
+    if (p) {
+        cam_meminfo m;
+        GetMemInfo(&m);
+        if (m.free_size >= CANON_KEEPS) return p;
+        free(p);
+    }
+    mf_log("memory: no %d KB", size / 1024);
+    mf_mem_log("then");
+    return NULL;
+}
+
+void fos_port_free(void *p) { if (p) free(p); }
+void *fos_port_keep(int size) { return fos_port_alloc(size); }
+void fos_port_unkeep(void *p) { fos_port_free(p); }
+
+/* ---- files ---- */
+
+const char *fos_port_card() { return CARD; }
+
+/* "A/ML/PRINTS/..." is "A/MFILM/PRINTS/..." on this card: ML is Magic Lantern's */
+static const char *real_path(const char *path, char *buf, int size) {
+    if (strncmp(path, CARD "ML/", 5) != 0) return path;
+    mf_snprintf(buf, size, HOME "/%s", path + 5);
+    return buf;
+}
+#define REAL(p) char real_[96]; p = real_path(p, real_, sizeof(real_))
+
+/* reading is stdio's, as CHDK reads its own files; writing is open / write / close through memory the
+ * processor does not cache, as CHDK writes them (core/conf.c) */
+#define WRITE_BUF (16 * 1024)
+struct file { FILE *in; int out; char *buf; int n, ok; };
+
+static int file_size(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0 || (st.st_attrib & DOS_ATTR_DIRECTORY)) return -1;
+    return (int)st.st_size;
+}
+
+void *fos_port_open(const char *path, int write) {
+    if (!path || !*path) return NULL;
+    REAL(path);
+    if (!write && file_size(path) <= 0) return NULL;
+    struct file *f = malloc(sizeof(*f));
+    if (!f) return NULL;
+    memset(f, 0, sizeof(*f));
+    f->out = -1;
+    f->ok = 1;
+    if (write) {
+        f->buf = umalloc(WRITE_BUF);
+        f->out = f->buf ? open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777) : -1;
+        if (f->out >= 0) return f;
+        mf_log("files: cannot write %s", path);
+        if (f->buf) ufree(f->buf);
+    } else if ((f->in = fopen(path, "rb"))) {
+        return f;
+    }
+    free(f);
+    return NULL;
+}
+
+int fos_port_read(void *h, void *buf, int size) {
+    struct file *f = h;
+    return f && f->in && size > 0 ? (int)fread(buf, 1, size, f->in) : 0;
+}
+
+static void write_out(struct file *f) {
+    if (f->n && f->ok && write(f->out, f->buf, f->n) != f->n) {
+        f->ok = 0;
+        mf_log("files: a write failed: card full?");
+    }
+    f->n = 0;
+}
+
+int fos_port_write(void *h, const void *buf, int size) {
+    struct file *f = h;
+    if (!f || f->out < 0) return 0;
+    const char *p = buf;
+    for (int left = size; left > 0 && f->ok;) {
+        int n = left < WRITE_BUF - f->n ? left : WRITE_BUF - f->n;
+        memcpy(f->buf + f->n, p, n);
+        f->n += n;
+        p += n;
+        left -= n;
+        if (f->n == WRITE_BUF) write_out(f);
+    }
+    return f->ok ? size : 0;
+}
+
+int fos_port_seek(void *h, int offset) {
+    struct file *f = h;
+    return f && f->in && fseek(f->in, offset, SEEK_SET) == 0 ? 0 : -1;
+}
+
+void fos_port_close(void *h) {
+    struct file *f = h;
+    if (!f) return;
+    if (f->in) fclose(f->in);
+    if (f->out >= 0) {
+        write_out(f);
+        close(f->out);
+        ufree(f->buf);
+    }
+    free(f);
+}
+
+static const char *listed_dir;
+static const char *listed_name;
+
+/* the size is looked up only if it is asked for: a folder of pictures has hundreds */
+int fos_port_listed_size() {
+    char path[128];
+    if (!listed_dir) return 0;
+    mf_snprintf(path, sizeof(path), "%s/%s", listed_dir, listed_name);
+    int size = file_size(path);
+    return size > 0 ? size : 0;
+}
+
+/* what is a folder: the names of DCIM's folders and of ours have no dot, every file's has one */
+int fos_port_list(const char *dir, int (*fn)(void *ctx, const char *name, int is_dir), void *ctx) {
+    REAL(dir);
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    int n = 0, in_dcim = strncmp(dir, CARD "DCIM", 6) == 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.' || (unsigned char)e->d_name[0] == 0xE5) continue;
+        int is_dir = strchr(e->d_name, '.') == NULL;
+        if (!is_dir && !in_dcim) {      /* one of ours, emptied */
+            listed_dir = dir;
+            listed_name = e->d_name;
+            int size = fos_port_listed_size();
+            listed_dir = NULL;
+            if (!size) continue;
+        }
+        ++n;
+        listed_dir = is_dir ? NULL : dir;
+        listed_name = e->d_name;
+        int more = fn(ctx, e->d_name, is_dir);
+        listed_dir = NULL;
+        if (!more) break;
+    }
+    closedir(d);
+    return n;
+}
+
+int fos_port_size(const char *path) {
+    if (!path || !*path) return -1;
+    REAL(path);
+    int size = file_size(path);
+    return size > 0 ? size : -1;
+}
+
+static int is_dir(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && (st.st_attrib & DOS_ATTR_DIRECTORY);
+}
+
+int fos_port_mkdir(const char *path) {
+    if (!path || !*path) return -1;
+    REAL(path);
+    if (strncmp(path, HOME, sizeof(HOME) - 1) != 0) return -1;         /* never in DCIM */
+    if (is_dir(path)) return 0;
+    mkdir(path);
+    return is_dir(path) ? 0 : -1;
+}
+
+int fos_port_remove(const char *path) {
+    REAL(path);
+    if (strncmp(path, HOME "/", sizeof(HOME)) != 0) return -1;         /* Canon's own files are Canon's */
+    if (is_dir(path)) return 0;         /* never called on one that shows anything: as good as gone */
+    int size = file_size(path);
+    if (size <= 0) return 0;
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    if (fd >= 0) close(fd);
+    return file_size(path) > 0 ? -1 : 0;
+}
+
+void *mf_read_whole(const char *path, int *size) {
+    int n = file_size(path);
+    FILE *f = n > 0 ? fopen(path, "rb") : NULL;
+    void *p = f ? malloc(n) : NULL;
+    if (p && fread(p, 1, n, f) != n) {
+        free(p);
+        p = NULL;
+    }
+    if (f) fclose(f);
+    *size = p ? n : 0;
+    return p;
+}
+
+void mf_card_init(void) {
+    static const char *const dirs[] = { HOME, HOME "/ROLLS", HOME "/PRINTS", HOME "/DARKROOM" };
+    for (unsigned i = 0; i < sizeof(dirs) / sizeof(dirs[0]); ++i)
+        if (!is_dir(dirs[i])) mkdir(dirs[i]);
+}
+
+/* ---- settings ---- */
+
+int mf_last_roll;
+
+static int set[FS_COUNT] = {
+    [FS_HUD] = 1, [FS_LEDS] = 1, [FS_FOCUS] = 1, [FS_WIND] = 1,
+    [FS_PLAYLOCK] = 1, [FS_BOOTANIM] = 1, [FS_DEBUG] = 1,
+    [FS_HUD_BATT] = 1, [FS_FADE] = 1,
+};
+static int changed;
+static int sharp_until;                 /* the sharp screen is on trial until then; 0: it is not */
+
+/* Two files, written in turn: with the power gone in the middle of one, the other is still whole.
+ * The numbers are by place (FS_), so a setting keeps its place for ever; new ones are added at the end
+ * of the film OS's list. */
+struct saved { uint32_t magic, count; int32_t seq, last_roll, v[40]; uint32_t sum; };
+#define SAVED_MAGIC 0x3153464Du         /* "MFS1" */
+typedef char saved_fits[FS_COUNT <= 40 ? 1 : -1];
+static const char *const saved_path[2] = { HOME "/SET_A.BIN", HOME "/SET_B.BIN" };
+static int saved_seq;
+
+static uint32_t saved_sum(const struct saved *s) {
+    const uint32_t *p = (const uint32_t *)(const void *)s;
+    uint32_t sum = 0x4D46;
+    for (unsigned i = 0; i < sizeof(*s) / 4 - 1; ++i) sum = (sum << 5 | sum >> 27) ^ p[i];
+    return sum;
+}
+
+void mf_settings_load(void) {
+    for (int i = 0; i < 2; ++i) {
+        int size;
+        struct saved *s = mf_read_whole(saved_path[i], &size);
+        if (s && size == (int)sizeof(*s) && s->magic == SAVED_MAGIC && s->count <= 40 && s->sum == saved_sum(s) && s->seq > saved_seq) {
+            saved_seq = s->seq;
+            mf_last_roll = s->last_roll;
+            for (unsigned k = 0; k < s->count && k < FS_COUNT; ++k) set[k] = s->v[k];
+        }
+        if (s) free(s);
+    }
+    mf_log_on = set[FS_DEBUG];
+}
+
+void mf_settings_save(void) {
+    static int roll_saved = -1;
+    if (roll_saved < 0) roll_saved = saved_seq ? mf_last_roll : 0;
+    if (!changed && roll_saved == mf_last_roll) return;
+    struct saved s;
+    memset(&s, 0, sizeof(s));
+    s.magic = SAVED_MAGIC;
+    s.count = FS_COUNT;
+    s.seq = saved_seq + 1;
+    s.last_roll = mf_last_roll;
+    for (int i = 0; i < FS_COUNT; ++i) s.v[i] = set[i];
+    if (sharp_until) s.v[FS_SHARP] = 0;         /* not confirmed yet */
+    s.sum = saved_sum(&s);
+    void *f = fos_port_open(saved_path[s.seq & 1], 1);
+    int ok = f && fos_port_write(f, &s, sizeof(s)) == (int)sizeof(s);
+    fos_port_close(f);
+    if (!ok) return;
+    saved_seq = s.seq;
+    roll_saved = mf_last_roll;
+    changed = 0;
+}
+
+int fos_port_get(int s) {
+    switch (s) {
+        /* what this camera has not, or Canon's own menu does: not shown */
+        case FS_LENS_WIDE: case FS_SCR_STD: case FS_SCR_FLIP: case FS_EXPSIM: case FS_CANON_OFF: case FS_FLASH:
+        case FS_CAM_LANG: case FS_SIZE:
+            return -1;
+        case FS_CAF: return 0;
+        case FS_SHARP: return mf_screen_is_sharp();
+        case FS_FSTOP: {
+            int i = (mf_av96() + 16) / 32;
+            return i < 0 ? 0 : i >= fos_nfstops ? fos_nfstops - 1 : i;
+        }
+    }
+    return s >= 0 && s < FS_COUNT ? set[s] : 0;
+}
+
+void fos_port_set(int s, int value) {
+    if (s == FS_SHARP) {
+        if (value && sharp_until) {     /* seen, and kept */
+            sharp_until = 0;
+            mf_log("screen: sharp, kept");
+        } else {
+            int on = mf_screen_sharp(value);
+            sharp_until = on ? fos_port_ms() + SHARP_TRIAL_MS : 0;
+            value = on;
+        }
+    }
+    if (s < 0 || s >= FS_COUNT || set[s] == value) {
+        if (s == FS_SHARP) changed = 1;
+        return;
+    }
+    set[s] = value;
+    changed = 1;
+    if (s == FS_DEBUG) mf_log_on = value;
+    if (s == FS_SCR_SAT || s == FS_SCR_WARM || s == FS_SCR_BRIGHT) fos_port_palette();
+}
+
+int fos_port_sharp_trial() {
+    if (!sharp_until) return 0;
+    int left = sharp_until - fos_port_ms();
+    if (left > 0) return left;
+    mf_log("screen: sharp was not confirmed, back");
+    sharp_until = 0;
+    mf_screen_sharp(0);
+    set[FS_SHARP] = 0;
+    changed = 1;
+    return 0;
+}
+
+void mf_sharp_restore(void) {
+    if (set[FS_SHARP] == 1) mf_screen_sharp(1);
+}
+
+/* ---- the camera ---- */
+
+void fos_port_roll(struct fos_roll *r) { mf_rolls_get(r); }
+
+int fos_port_abort() {
+    fos_port_sharp_trial();             /* over, on whatever page */
+    return mf_must_leave();
+}
+
+void fos_port_action(int action, int a, int b) {
+    switch (action) {
+        case FA_LOAD:
+            if (mf_roll.loaded) mf_rolls_rewind();
+            mf_rolls_load(a, fos_exposure_choices[b < 0 || b >= FOS_NEXP ? 0 : b]);
+            if (set[FS_ISO_LOCK]) mf_after_apply();
+            break;
+        case FA_REWIND: mf_rolls_rewind(); break;
+        case FA_REAPPLY: if (mf_roll.loaded) mf_after_apply(); break;
+        case FA_CANON_MENU: mf_after_canon_menu(); break;
+        case FA_DIM: mf_screen_dim(a); break;
+        case FA_BUSY: {
+            static int was_sharp;
+            mf_busy = a;
+            /* the sharp screen's memory is the darkroom's while it works */
+            if (a) {
+                was_sharp = mf_screen_is_sharp() && !sharp_until;
+                sharp_until = 0;
+                mf_screen_sharp(0);
+            } else if (was_sharp) {
+                was_sharp = 0;
+                mf_screen_sharp(1);
+            }
+            mf_mem_log(a ? "at developing" : "after developing");
+            break;
+        }
+    }
+}
+
+int fos_port_lens_manual() { return 0; }
+const char *fos_port_lens_name() { return "8.8-36.8 mm f/1.8-2.8"; }
+const char *fos_port_version() { return MFILM_VERSION; }
+const char *fos_port_model() { return "Canon PowerShot G7 X Mark II"; }
+
+/* CHDK reads the battery's voltage: too coarse for a number */
+int fos_port_battery(int *exact) {
+    if (exact) *exact = 0;
+    int pct = (int)get_batt_perc();
+    return pct < 10 ? 5 : pct < 35 ? 30 : 100;
+}
+
+void fos_port_log(const char *msg) { mf_log("%s", msg); }
+
+/* summed while the film OS runs, said when it closes: a card write would stall an animation */
+static struct fos_stat total;
+
+void fos_port_stat(const struct fos_stat *s) {
+    total.frames += s->frames;
+    total.draw_ms += s->draw_ms;
+    total.present_ms += s->present_ms;
+    total.rest_ms += s->rest_ms;
+    total.paint_ms += s->paint_ms;
+    total.labels += s->labels;
+    total.labels_ms += s->labels_ms;
+    total.coarse += s->coarse;
+    if (s->worst_ms > total.worst_ms) total.worst_ms = s->worst_ms;
+    if (s->open_ms) total.open_ms = s->open_ms;
+}
+
+void mf_stat_log(void) {
+    int n = total.frames, ms = total.draw_ms + total.paint_ms + total.present_ms + total.rest_ms;
+    if (n)
+        mf_log("film os: %d frames, %d a second; each %d ms drawing + %d labels + %d present + %d rest, worst %d, first %d ms, quality %d, %d coarse",
+               n, ms ? n * 1000 / ms : 0, total.draw_ms / n, total.paint_ms / n, total.present_ms / n, total.rest_ms / n, total.worst_ms,
+               total.open_ms, fos_can_quality, total.coarse);
+    if (total.labels) mf_log("film os: %d labels painted in %d ms", total.labels, total.labels_ms);
+    memset(&total, 0, sizeof(total));
+    mf_screen_log();
+}

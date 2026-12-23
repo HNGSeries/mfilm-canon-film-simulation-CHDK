@@ -1,26 +1,32 @@
 #!/bin/bash
 # Build the M-Film core: DISKBOOT.BIN for a card that starts M-Film by itself, and the card folder.
 #
-#   CHDK_SRC=/path/to/chdk bash chdk/build_core.sh [out_dir]
+#   CHDK_SRC=/path/to/chdk MFILM_EOS=/path/to/mfilm-canon-film-simulation bash chdk/build_core.sh [out_dir]
 #
-# The core is CHDK 1.7.0 with everything but M-Film taken out (chdk/core/README.md). It is built for
-# the PowerShot G7 X Mark II with firmware 1.01a or 1.01b (CHDK's g7x2 / 101a port) only.
+# The core is CHDK 1.7.0 with everything but M-Film taken out, and the film OS of M-Film for Canon's EOS
+# cameras on top of it (chdk/core/README.md). It is built for the PowerShot G7 X Mark II with firmware
+# 1.01a or 1.01b (CHDK's g7x2 / 101a port) only.
 #
-# The CHDK tree is only read. Steps:
-#   1. copy CHDK to out_dir/chdk and apply chdk/core/chdk.patch
-#   2. build CHDK's boot code, stubs and wrappers with chdk/core/mf_core.c and src/ (makefile_sub.inc)
-#   3. check: no unresolved symbol, no soft-float, libm or 64-bit helper in M-Film's code
-#   4. out_dir/card: DISKBOOT.BIN (encoded as the camera's boot ROM wants it), MFILM/ART.BIN, licences
-#   5. with MF_LUT_DIR (the unpacked mfilm-0.2.5-tables.zip, as in make_release.sh): the film tables in
-#      card/MFILM/LUT, and out_dir/MFilm-G7X2-core-<git hash>.zip to unpack onto a card
+# Both source trees are only read. Steps:
+#   1. copy CHDK to out_dir/chdk and the film OS to out_dir/filmos, at the revisions below, and apply
+#      chdk/core/chdk.patch and chdk/core/filmos.patch
+#   2. build CHDK's boot code, stubs and wrappers with chdk/core/*.c and the film OS (makefile_sub.inc)
+#   3. check: no unresolved symbol, no soft-float, libm or 64-bit helper in this repository's code
+#   4. out_dir/card: DISKBOOT.BIN (encoded as the camera's boot ROM wants it), MFILM/DATA (fonts, films,
+#      canisters, languages, made here from the film OS's sources), licences
+#   5. with MF_CARD_DIR (an unpacked release zip of M-Film for the EOS M, which has the film tables in
+#      ML/DARKROOM and the sample photographs in ML/SAMPLES): those too, and
+#      out_dir/MFilm-G7X2-core-<git hash>.zip to unpack onto a card
 #
-# Needs arm-none-eabi-gcc 9 to 11, host gcc, make, patch, git, and Python with Pillow.
+# Needs arm-none-eabi-gcc 9 to 11 with newlib, host gcc, make, patch, git and Python 3.
 set -euo pipefail
 
 : "${CHDK_SRC:?set CHDK_SRC to a CHDK 1.7.0 source tree}"
+: "${MFILM_EOS:?set MFILM_EOS to a clone of github.com/HNGSeries/mfilm-canon-film-simulation}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$REPO/build/core}"
 CHDK_REV=3d8aa1082ed57a04efa556103e49da751ba1e44c      # github.com/eoschdk/trunk the patch was made on
+FOS_REV=47b0a57e6b25d59237a09361ee162aab05e5334d       # M-Film for Canon 0.3.0, the film OS the other patch was made on
 CAM=g7x2
 FW=101a
 
@@ -45,8 +51,9 @@ echo "CHDK $CHDK_VER, arm-none-eabi-gcc $GCC_VER, git $GIT_HASH, $CAM $FW"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 T="$OUT/chdk"
-rm -rf "$T" "$OUT/card"
-mkdir -p "$T" "$OUT/card/MFILM"
+E="$OUT/filmos"
+rm -rf "$T" "$E" "$OUT/card"
+mkdir -p "$T" "$E" "$OUT/card/MFILM/DATA"
 if git -C "$CHDK_SRC" cat-file -e "$CHDK_REV^{commit}" 2>/dev/null; then
     git -C "$CHDK_SRC" -c core.autocrlf=false archive "$CHDK_REV" | tar -x -C "$T"
 else
@@ -54,12 +61,18 @@ else
     (cd "$CHDK_SRC" && tar -c --exclude=.git --exclude=.svn .) | tar -x -C "$T"
 fi
 patch -d "$T" -p1 --no-backup-if-mismatch < "$REPO/chdk/core/chdk.patch"
+git -C "$MFILM_EOS" cat-file -e "$FOS_REV^{commit}" 2>/dev/null ||
+    { echo "FAIL: $MFILM_EOS does not hold revision ${FOS_REV:0:7} (git fetch --unshallow?)"; exit 1; }
+git -C "$MFILM_EOS" -c core.autocrlf=false archive "$FOS_REV" VERSION ml-dev/filmos ml-dev/films | tar -x -C "$E"
+patch -d "$E/ml-dev" -p1 --no-backup-if-mismatch < "$REPO/chdk/core/filmos.patch"
+FOS="$E/ml-dev/filmos"
+FOS_VER="$(tr -d ' \r\n' < "$E/VERSION")"
 
 # ---- 2. build (CHDK's makefiles are not safe with make -j) ----
 mkdir -p "$T/bin"
 echo "BUILD_SVNREV := 0" > "$T/revision.inc"
 ARGS=(PLATFORM=$CAM PLATFORMSUB=$FW OPT_GEN_SIGS= OPT_GEN_STUBS= OPT_CAPSTONE_TOOLS= OPT_PTP= OPT_CURVES= OPT_DEBUGGING=
-      "MFILM_REPO=$REPO" "MF_DEFS=-DMF_GIT_HASH=\\\"$GIT_HASH\\\" -DMF_BUILD_FAMILY=\\\"core\\\"")
+      "MFILM_REPO=$REPO" "MFILM_FOS=$FOS" "MF_DEFS=-DMF_GIT_HASH=\\\"$GIT_HASH\\\" -DMFILM_VERSION=\\\"$FOS_VER\\\"")
 echo "building (log: $OUT/build.log)"
 : > "$OUT/build.log"
 mk() { make -C "$T/$1" "${ARGS[@]}" "${@:2}" >> "$OUT/build.log" 2>&1 || { tail -30 "$OUT/build.log"; echo "FAIL: $1"; exit 1; }; }
@@ -68,13 +81,13 @@ mk lib/armutil
 mk platform/$CAM
 mk platform/$CAM/sub/$FW
 mk loader/$CAM
-if grep -E 'M-?[Ff]ilm.*warning|/(chdk|src)/m[f_].*warning' "$OUT/build.log"; then echo "FAIL: warnings in M-Film code"; exit 1; fi
+if grep -E '/(chdk/core|src)/mf[^/]*:[0-9:]* warning|/filmos/fos_[^/]*:[0-9:]* warning' "$OUT/build.log"; then echo "FAIL: warnings in M-Film code"; exit 1; fi
 
 # ---- 3. checks ----
 SUB="$T/platform/$CAM/sub/$FW"
 ELF="$SUB/main.elf"
 [ ! -s "$ELF.syms" ] || { cat "$ELF.syms"; echo "FAIL: unresolved symbols"; exit 1; }
-# Only M-Film's own objects: CHDK's use what they always used
+# The film OS does use float, as on the EOS cameras; CHDK's code uses what it always used
 BAD=$(arm-none-eabi-nm -u "$SUB"/*.mf.o | awk '$1 == "U" {print $2}' | sort -u |
       grep -E '^__aeabi_[fd]|^__aeabi_[iu]?[fd]2|^__aeabi_u?[il]2[fd]|^__aeabi_(u?ldivmod|l)|^(pow|exp|log|sqrt|cos|sin|tan|floor|ceil|fabs|round)f?$' || true)
 [ -z "$BAD" ] || { echo "FAIL: float, libm or 64-bit helpers: $BAD"; exit 1; }
@@ -84,24 +97,30 @@ arm-none-eabi-size "$ELF"
 VER="$(sed -n 's/^NEED_ENCODED_DISKBOOT=//p' "$T/platform/$CAM/makefile.inc" | tr -d '\r')"
 "$T/tools/dancingbits" "$T/loader/$CAM/main.bin" "$OUT/card/DISKBOOT.BIN" "$VER"
 [ -s "$OUT/card/DISKBOOT.BIN" ] || { echo "FAIL: DISKBOOT.BIN was not made"; exit 1; }
-"${PYTHON:-python3}" "$REPO/tools/gen_art.py" --masters "$REPO/art/canisters" --out "$OUT/card/MFILM/ART.BIN"
+# the film OS's data, as M-Film for Canon's own build makes it (build_fork.sh there)
+PY="${PYTHON:-python3}"
+D="$OUT/card/MFILM/DATA"
+gcc -O2 -I"$FOS" -o "$E/fontblob" "$FOS/tools/fontblob.c"
+"$E/fontblob" "$D/FOSFONT.BIN"
+"$PY" "$FOS/tools/genfilms.py" "$D/FOSFILMS.BIN"
+cp "$FOS/cans/FOSCANS.BIN" "$D/"
+mkdir -p "$D/LANG"
+cp "$FOS"/lang/pack/*.BIN "$D/LANG/"
 LIC="$OUT/card/MFILM/LICENSES"
 mkdir -p "$LIC"
 cp "$REPO/LICENSE" "$LIC/LICENSE.txt"
-cp "$REPO/licenses/FONTS.txt" "$REPO/licenses/CORE-NOTICE.txt" "$LIC/"
+cp "$REPO/licenses/CORE-NOTICE.txt" "$LIC/"
 
-# ---- 5. film tables and zip ----
-if [ -n "${MF_LUT_DIR:-}" ]; then
-    mkdir -p "$OUT/card/MFILM/LUT"
-    for n in 00 01 02 03 04 05 06 07; do cp "$MF_LUT_DIR/LOOK$n.LUT" "$OUT/card/MFILM/LUT/"; done
-    cp "$REPO/scripts/release/LUT-NOTICE.txt" "$MF_LUT_DIR/SPEKTRAFILM_LICENSE.txt" "$MF_LUT_DIR/SPEKTRAFILM_CHANGELOG.txt" "$LIC/"
-    for f in "$OUT"/card/MFILM/LUT/*.LUT; do
-        grep -qi "$(sha256sum "$f" | cut -d' ' -f1)" "$REPO/scripts/release/LUT-NOTICE.txt" ||
-            { echo "FAIL: $(basename "$f") is not the table in LUT-NOTICE.txt"; exit 1; }
-    done
+# ---- 5. film tables, samples and zip ----
+if [ -n "${MF_CARD_DIR:-}" ]; then
+    mkdir -p "$OUT/card/MFILM/DARKROOM" "$OUT/card/MFILM/SAMPLES"
+    cp "$MF_CARD_DIR"/ML/DARKROOM/LOOK*.LUT "$OUT/card/MFILM/DARKROOM/"
+    cp "$MF_CARD_DIR"/ML/data/FOSQR.BIN "$D/"
+    cp "$MF_CARD_DIR"/ML/SAMPLES/F*.BMP "$OUT/card/MFILM/SAMPLES/"
+    cp "$MF_CARD_DIR"/{THIRD_PARTY,SPEKTRAFILM_LICENSE,SPEKTRAFILM_CHANGELOG}.txt "$LIC/"
     ZIP="$OUT/MFilm-G7X2-core-$GIT_HASH.zip"
     rm -f "$ZIP"
-    (cd "$OUT/card" && "${PYTHON:-python3}" -c 'import shutil, sys; shutil.make_archive(sys.argv[1], "zip", ".")' "${ZIP%.zip}")
+    (cd "$OUT/card" && "$PY" -c 'import shutil, sys; shutil.make_archive(sys.argv[1], "zip", ".")' "${ZIP%.zip}")
     echo "zip: $ZIP"
 fi
 (cd "$OUT/card" && find . -type f | sort | xargs ls -l | awk '{print $5, $9}')

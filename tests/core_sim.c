@@ -1,13 +1,16 @@
-/* The M-Film core (chdk/core/mf_core.c, chdk/mf_cam.c and src/) running on a PC against a pretend
- * camera: a folder as the card, threads as DryOS tasks, a scripted keyboard, and CHDK's RGBA layer.
+/* The M-Film core (chdk/core, src/ and the film OS) running on a PC against a pretend G7 X Mark II: a
+ * folder as the card, threads as the camera's tasks, a scripted keyboard, CHDK's RGBA layer, and the
+ * camera's memory, handed out by CHDK's own allocator.
  *
- *   core_sim CARD_DIR SHOTS_DIR SAMPLE.CR2
+ *   core_sim CARD_DIR SHOTS_DIR A.CR2 B.CR2 [again]
  *
  * tests/build_core_sim.sh compiles the core against CHDK's headers and renames every CHDK function it
- * calls to ck_...; those are defined here. The run goes through a whole roll the way a person would:
- * power on, Wi-Fi, load a film, shoot, develop, look at the print, stop a develop, close with a half
- * press. It fails when a key goes to the wrong side, a file is wrong, or the core calls rename() or
- * remove() (Canon's rename crashes the G7 X Mark II) or writes into A/DCIM. */
+ * calls to ck_...; those are defined here and in core_sim_ck.c. The run goes through a whole roll the
+ * way a person would: power on, Wi-Fi, load a film, shoot, wind on, rewind, develop, look at the prints,
+ * delete them, change settings. "again" is the camera turned on once more with the same card. It fails
+ * when a key goes to the wrong side, the wrong screen shows (every text drawn is listed), a file is
+ * wrong, memory runs out, or the core calls rename() or remove() (Canon's rename crashes the G7 X Mark
+ * II) or writes into A/DCIM. */
 
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -22,12 +25,12 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "mfilm_menu.h"
+#include "fos.h"
 
-static const char *card, *shots, *sample;
+static const char *card, *shots, *sample[2];
 static int failed;
 
-#define CHECK(c, ...) do { if (!(c)) { ++failed; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); putchar('\n'); } } while (0)
+#define CHECK(c, ...) do { if (!(c)) { ++failed; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); putchar('\n'); fflush(stdout); } } while (0)
 
 /* ---- CHDK, pretended ---- */
 
@@ -36,12 +39,12 @@ typedef struct { char name[100]; } ck_dirent_t;
 typedef struct { void *cam; int fw; ck_dirent_t dir; } ck_dir_t;
 typedef struct { int start, end, total, allocated, peak, count, free, max_block, blocks; } ck_mem_t;
 
-unsigned char ck_camera_info[65536];
 unsigned int ck_mf_canon_layer[16] = { 0x11, 0x22 };
-int ck_mf_canon_layer_ok = 1, ck_display_needs_refresh, ck_bm_w = 360, ck_bm_h = 240, ck_exmem_type_count;
+int ck_mf_canon_layer_ok = 1, ck_display_needs_refresh, ck_bm_w = 360, ck_bm_h = 240, ck_mf_sharp_layer;
 static uint32_t layer[480 * 270];
 unsigned char *ck_chdk_rgba;
 static volatile int refreshes, shutdown_held, led = 1;
+static volatile int counter = 100, tv96 = 672, av96 = 256, bv96 = 500, sv96 = 400, ev96, format = 2, iso = 0, iso_sets;
 
 static const char *real_path(const char *p, char *buf) {
     if (strncmp(p, "A/", 2) != 0) { CHECK(0, "path %s", p); p = "A/x"; }
@@ -64,71 +67,120 @@ void ck_exmem_malloc_init(void) {}
 void ck_debug_led(int on) { led = on; }
 void ck_disable_shutdown(void) { shutdown_held = 1; }
 void ck_enable_shutdown(void) { shutdown_held = 0; }
-void ck_dcache_clean_all(void) {}
-void ck_vid_bitmap_refresh(void) { ++refreshes; }
 void ck_vid_bitmap_erase(void) { memset(layer, 0, sizeof(layer)); }
 long ck_stat_get_vbatt(void) { return 3800; }
 long ck_get_vbatt_min(void) { return 2980; }
 long ck_get_vbatt_max(void) { return 4000; }
-unsigned ck_GetFreeCardSpaceKb(void) { return 1000000; }
-void ck_GetMemInfo(ck_mem_t *m) { memset(m, 0, sizeof(*m)); m->free = 1100 * 1024; m->max_block = 1000 * 1024; }
-void ck_GetCombinedMemInfo(ck_mem_t *m) { memset(m, 0, sizeof(*m)); m->free = 2500 * 1024; m->max_block = 1400 * 1024; }
-void *ck_exmem_alloc_uncached(unsigned t, unsigned n, void *i) { (void)t; (void)n; (void)i; return NULL; }
-void ck_exmem_free_uncached(unsigned t) { (void)t; }
-char *ck_get_exmem_type_name(unsigned t) { (void)t; return NULL; }
-int ck_get_exmem_type_status(unsigned t, void *i) { (void)t; (void)i; return 0; }
+int ck_mf_on_lcd(void) { return ck_bm_w == 360; }
+long ck_get_exposure_counter(void) { return counter; }
+int ck_is_video_recording(void) { return 0; }
+int ck_shooting_in_progress(void) { return 0; }
+short ck_shooting_get_tv96(void) { return (short)tv96; }
+short ck_shooting_get_av96(void) { return (short)av96; }
+short ck_shooting_get_bv96(void) { return (short)bv96; }
+short ck_shooting_get_sv96_real(void) { return (short)sv96; }
+short ck_shooting_get_ev_correction1(void) { return (short)ev96; }
+int ck_shooting_get_canon_image_format(void) { return format; }
+int ck_shooting_get_iso_mode(void) { return iso; }
+void ck_shooting_set_iso_mode(int v) { iso = v; ++iso_sets; }
+extern void sim_set_mode(int rec, int video, int manual), sim_canon_menu(int open);
+extern void sim_heap(int i, void *mem, int size), *sim_heap_alloc(int size), sim_heap_info(int i, int *used, int *peak, int *free, int *largest);
+extern int sim_heap_free(void *p);
 
-static void *task_main(void *fn) { ((void (*)(void))fn)(); return NULL; }
-int ck_CreateTask(const char *name, int prio, int stack, void *fn) {
-    (void)name; (void)prio; (void)stack;
-    pthread_t t;
-    if (pthread_create(&t, NULL, task_main, fn)) return -1;
-    pthread_detach(t);
-    return 1;
+/* for CHDK's core/suba.c, always called with mem_lock held */
+int ck_CreateBinarySemaphore(char *name, int start) { (void)name; (void)start; return 1; }
+int ck_TakeSemaphore(int s, int ms) { (void)s; (void)ms; return 0; }
+void ck_GiveSemaphore(int s) { (void)s; }
+void ck_DebugAssert(char *file, int line) { CHECK(0, "the heap is damaged: %s:%d", file, line); abort(); }
+long ck_sprintf(char *o, const char *f, ...) { va_list v; va_start(v, f); int n = vsprintf(o, f, v); va_end(v); puts(o); return n; }
+
+/* Memory: ARAM, then EXMEM, then Canon's. SIM_HEAP=pc: a malloc of the PC's for each piece, so that a
+ * sanitizer sees a write past the end of one; else CHDK's allocator in two blocks of the camera's size. */
+#define ARAM (136 * 1024)
+#define EXMEM (4096 * 1024)
+#define CANON (1200 * 1024)
+static int on_pc, canon_used, canon_peak, pc_used, pc_peak;
+static pthread_mutex_t mem_lock = PTHREAD_MUTEX_INITIALIZER;
+struct head { long size, canon; };
+
+void *ck_malloc(long n) {
+    pthread_mutex_lock(&mem_lock);
+    void *p = on_pc ? NULL : sim_heap_alloc((int)n);
+    if (!p) {
+        int canon = !on_pc || pc_used + n > ARAM + EXMEM;
+        if (!canon || canon_used + n <= CANON) {
+            struct head *h = malloc(sizeof(*h) + (size_t)n);
+            h->size = n;
+            h->canon = canon;
+            if (canon) canon_used += n; else pc_used += n;
+            if (canon_used > canon_peak) canon_peak = canon_used;
+            if (pc_used > pc_peak) pc_peak = pc_used;
+            p = h + 1;
+        }
+    }
+    pthread_mutex_unlock(&mem_lock);
+    if (p) memset(p, 0xA5, (size_t)n);
+    return p;
 }
-void ck_ExitTask(void) { pthread_exit(NULL); }
+void ck_free(void *p) {
+    if (!p) return;
+    pthread_mutex_lock(&mem_lock);
+    if (on_pc || !sim_heap_free(p)) {
+        struct head *h = (struct head *)p - 1;
+        if (h->canon) canon_used -= h->size; else pc_used -= h->size;
+        free(h);
+    }
+    pthread_mutex_unlock(&mem_lock);
+}
+void *ck_umalloc(long n) { return ck_malloc(n); }
+void ck_ufree(void *p) { ck_free(p); }
+void ck_GetMemInfo(ck_mem_t *m) { memset(m, 0, sizeof(*m)); m->free = m->max_block = CANON - canon_used; }
+void ck_GetCombinedMemInfo(ck_mem_t *m) {
+    int used, peak, largest;
+    ck_GetMemInfo(m);
+    if (on_pc) { m->free += ARAM + EXMEM - pc_used; m->max_block = m->free; return; }
+    for (int i = 0; i < 2; ++i) {
+        int left;
+        sim_heap_info(i, &used, &peak, &left, &largest);
+        m->free += left;
+        if (largest > m->max_block) m->max_block = largest;
+    }
+}
 
-void *ck_malloc(long n) { return malloc((size_t)n); }
-void ck_free(void *p) { free(p); }
-void *ck_umalloc(long n) { return malloc((size_t)n); }
-void ck_ufree(void *p) { free(p); }
 void *ck_memcpy(void *d, const void *s, long n) { return memcpy(d, s, (size_t)n); }
 void *ck_memset(void *d, int c, int n) { return memset(d, c, (size_t)n); }
 int ck_memcmp(const void *a, const void *b, long n) { return memcmp(a, b, (size_t)n); }
-int ck_strlen(const char *s) { return (int)strlen(s); }
+long ck_strlen(const char *s) { return (long)strlen(s); }
 int ck_strcmp(const char *a, const char *b) { return strcmp(a, b); }
 int ck_strncmp(const char *a, const char *b, long n) { return strncmp(a, b, (size_t)n); }
 char *ck_strchr(const char *s, int c) { return strchr(s, c); }
-char *ck_strrchr(const char *s, int c) { return strrchr(s, c); }
-int ck_sprintf(char *b, const char *f, ...) {
-    va_list a;
-    va_start(a, f);
-    int n = vsprintf(b, f, a);
-    va_end(a);
-    return n;
-}
+long ck_strtol(const char *s, char **e, int b) { return strtol(s, e, b); }
 struct tm *ck_localtime(const unsigned long *t) { time_t v = (time_t)*t; return localtime(&v); }
 struct tm *ck_get_localtime(void) { time_t v = time(NULL); return localtime(&v); }
 
+static volatile int open_files;
 FILE *ck_fopen(const char *p, const char *m) {
     char b[512];
     if (m[0] != 'r') CHECK(0, "fopen(%s, %s): only open / write / close may write", p, m);
-    return fopen(real_path(p, b), m);
+    FILE *f = fopen(real_path(p, b), m);
+    if (f) ++open_files;
+    return f;
 }
-int ck_fclose(FILE *f) { return fclose(f); }
+long ck_fclose(FILE *f) { --open_files; return fclose(f); }
 long ck_fread(void *b, long s, long n, FILE *f) { return (long)fread(b, (size_t)s, (size_t)n, f); }
-long ck_fwrite(const void *b, long s, long n, FILE *f) { return (long)fwrite(b, (size_t)s, (size_t)n, f); }
-long ck_fseek(FILE *f, long o, int w) { return fseek(f, o, w); }
+long ck_fseek(FILE *f, long o, long w) { return fseek(f, o, (int)w); }
 char *ck_fgets(char *b, int n, FILE *f) { return fgets(b, n, f); }
 int ck_open(const char *p, int fl, int mode) {
     char b[512];
     (void)mode;
     if (fl & 3) no_dcim(p, "open for writing");
-    return open(real_path(p, b), (fl & 3) | (fl & 8 ? O_APPEND : 0) | (fl & 0x100 ? O_CREAT : 0) | (fl & 0x200 ? O_TRUNC : 0), 0644);
+    int fd = open(real_path(p, b), (fl & 3) | (fl & 8 ? O_APPEND : 0) | (fl & 0x100 ? O_CREAT : 0) | (fl & 0x200 ? O_TRUNC : 0), 0644);
+    if (fd >= 0) ++open_files;
+    return fd;
 }
 int ck_write(int fd, const void *b, long n) { return (int)write(fd, b, (size_t)n); }
-int ck_close(int fd) { return close(fd); }
-int ck_mkdir(const char *p) { char b[512]; no_dcim(p, "mkdir"); return mkdir(real_path(p, b), 0755); }
+int ck_close(int fd) { --open_files; return close(fd); }
+long ck_mkdir(const char *p) { char b[512]; no_dcim(p, "mkdir"); return mkdir(real_path(p, b), 0755); }
 int ck_rename(const char *a, const char *b) { CHECK(0, "rename(%s, %s)", a, b); return -1; }
 int ck_remove(const char *a) { CHECK(0, "remove(%s)", a); return -1; }
 int ck_stat(const char *p, ck_stat_t *o) {
@@ -144,6 +196,7 @@ ck_dir_t *ck_opendir(const char *p) {
     if (!d) return NULL;
     ck_dir_t *r = calloc(1, sizeof(*r));
     r->cam = d;
+    ++open_files;
     return r;
 }
 ck_dirent_t *ck_readdir(ck_dir_t *d) {
@@ -152,20 +205,99 @@ ck_dirent_t *ck_readdir(ck_dir_t *d) {
     snprintf(d->dir.name, sizeof(d->dir.name), "%.99s", e->d_name);
     return &d->dir;
 }
-int ck_closedir(ck_dir_t *d) { closedir(d->cam); free(d); return 0; }
+int ck_closedir(ck_dir_t *d) { --open_files; closedir(d->cam); free(d); return 0; }
+
+/* ---- The screen, as it comes out: the layer over a made-up LiveView ---- */
+
+static uint32_t live(int x, int y) {
+    int r = 230 - 120 * y / 480, g = 150 - 70 * y / 480, b = 120 + 40 * y / 480, dx = x - 250, dy = y - 200;
+    if (dx * dx + dy * dy < 1600) { r = 255; g = 230; b = 190; }
+    if (y > 290 + (x / 90 % 2) * 50 + x % 37 / 6) { r = 44; g = 38; b = 42; }
+    return (uint32_t)(r << 16 | g << 8 | b);
+}
+static const uint32_t *sharp_px;        /* what the core asked for as its sharp layer */
+
+static void shown(uint8_t *rgb) {       /* 720 x 480 */
+    int left = (ck_bm_w - 360) / 2, top = (ck_bm_h - 240) / 2;
+    for (int y = 0; y < 480; ++y)
+        for (int x = 0; x < 720; ++x, rgb += 3) {
+            uint32_t v = ck_mf_sharp_layer && sharp_px ? sharp_px[y * 720 + x] : layer[(top + y / 2) * 480 + left + x / 2], l = live(x, y);
+            uint32_t a = v >> 24;
+            a += a >> 7;
+            for (int c = 0; c < 3; ++c) rgb[c] = (uint8_t)(((v >> (16 - 8 * c) & 255) * a + (l >> (16 - 8 * c) & 255) * (256 - a)) >> 8);
+        }
+}
+static void shot(const char *name) {
+    static int no;
+    static uint8_t rgb[720 * 480 * 3];
+    char p[600];
+    snprintf(p, sizeof(p), "%s/%02d-%s.ppm", shots, ++no, name);
+    FILE *f = fopen(p, "wb");
+    if (!f) { CHECK(0, "%s", p); return; }
+    shown(rgb);
+    fprintf(f, "P6\n720 480\n255\n");
+    fwrite(rgb, 1, sizeof(rgb), f);
+    fclose(f);
+}
+/* SIM_FILM=dir: every picture sent to the screen while filming, as dir/ms-in-6-digits.ppm */
+static volatile int filming;
+void ck_vid_bitmap_refresh(void) {
+    static uint8_t rgb[720 * 480 * 3];
+    ++refreshes;
+    const char *dir = getenv("SIM_FILM");
+    if (!filming || !dir) return;
+    char p[600];
+    snprintf(p, sizeof(p), "%s/%06ld.ppm", dir, ck_get_tick_count());
+    FILE *f = fopen(p, "wb");
+    if (!f) return;
+    shown(rgb);
+    fprintf(f, "P6\n720 480\n255\n");
+    fwrite(rgb, 1, sizeof(rgb), f);
+    fclose(f);
+}
+static int layer_used(void) { int n = 0; for (int i = 0; i < 480 * 270; ++i) n += layer[i] != 0; return n; }
+
+/* ---- Every text the film OS draws ---- */
+
+static char said[1 << 16];
+static int said_n;
+static pthread_mutex_t said_lock = PTHREAD_MUTEX_INITIALIZER;
+static void traced(const struct fos_font *f, int x, int y, int w, const uint8_t *px, const int *room, const char *s, int full, int maxw) {
+    (void)x; (void)y; (void)w; (void)px; (void)room; (void)full; (void)maxw;
+    if (!f || !s) return;
+    int n = (int)strlen(s) + 1;
+    pthread_mutex_lock(&said_lock);
+    if (said_n + n < (int)sizeof(said)) { memcpy(said + said_n, s, (size_t)n); said_n += n; }
+    pthread_mutex_unlock(&said_lock);
+}
+static void hush(void) { pthread_mutex_lock(&said_lock); said_n = 0; pthread_mutex_unlock(&said_lock); }
+static int heard(const char *t) {
+    int yes = 0;
+    pthread_mutex_lock(&said_lock);
+    for (int i = 0; i < said_n && !yes; i += (int)strlen(said + i) + 1) yes = strstr(said + i, t) != NULL;
+    pthread_mutex_unlock(&said_lock);
+    return yes;
+}
+static int wait_for(const char *t, int ms) {
+    for (long t0 = ck_get_tick_count(); ck_get_tick_count() - t0 < ms; usleep(5000)) if (heard(t)) { usleep(450000); return 1; }
+    printf("  heard:");
+    for (int i = 0; i < said_n; i += (int)strlen(said + i) + 1) printf(" [%s]", said + i);
+    printf("\n");
+    return 0;
+}
 
 /* ---- Keyboard ---- */
 
-enum { UP = 1, DOWN, LEFT, RIGHT, SET, HALF, MENU = 10, WIFI = 43 };       /* CHDK keyboard.h */
-static volatile int key_down[64], dial, canon_sees, released, polls;
+enum { UP = 1, DOWN, LEFT, RIGHT, SET, HALF, MENU = 10, RING = 11, VIDEO = 18, PLAYBACK = 33, WIFI = 43 };      /* CHDK keyboard.h */
+static volatile int key_down[64], dial, canon_sees, released, menu_made, polls;
 long ck_kbd_is_key_pressed(long k) { return key_down[k]; }
 long ck_kbd_get_pressed_key(void) { for (int i = 1; i < 64; ++i) if (key_down[i]) return i; return 0; }
 void ck_kbd_key_release_all(void) { released = 1; }
+void ck_kbd_key_press(long k) { CHECK(k == MENU, "made key %ld", k); ++menu_made; }
 long ck_get_jogdial_direction(void) { int d = dial; dial = 0; return d; }
 
 extern long kbd_process(void);
 extern void core_spytask(void), core_spytask_can_start(void);
-extern mf_menu_state_t g_st;
 
 static void *kbd_task(void *a) {
     (void)a;
@@ -180,186 +312,344 @@ static void *kbd_task(void *a) {
     return NULL;
 }
 static void wait_polls(int n) { int p = polls; while (polls - p < n) usleep(2000); }
-static void press(int k) { key_down[k] = 1; wait_polls(3); key_down[k] = 0; wait_polls(3); usleep(60000); }
+static void press(int k) { key_down[k] = 1; wait_polls(3); key_down[k] = 0; wait_polls(3); usleep(120000); }
+static void turn(int way) { dial = way; wait_polls(3); usleep(120000); }        /* 100 / 101 the rear dial, 102 / 103 the lens ring */
+/* a press Canon must not see any part of */
+static void press_ours(int k) {
+    key_down[k] = 1;
+    for (int i = 0; i < 12; ++i) { wait_polls(1); CHECK(i == 0 || !canon_sees, "Canon saw key %d", k); }
+    key_down[k] = 0;
+    wait_polls(3);
+}
+static void press_canons(int k) {
+    key_down[k] = 1;
+    wait_polls(3);
+    CHECK(canon_sees, "key %d kept from Canon", k);
+    key_down[k] = 0;
+    wait_polls(3);
+}
 
 /* ---- Script helpers ---- */
 
-static int layer_used(void) { int n = 0; for (int i = 0; i < 480 * 270; ++i) n += layer[i] != 0; return n; }
-
-static void shot(const char *name) {
-    static int no;
-    char p[600];
-    snprintf(p, sizeof(p), "%s/%02d-%s.ppm", shots, ++no, name);
-    FILE *f = fopen(p, "wb");
-    if (!f) { CHECK(0, "%s", p); return; }
-    fprintf(f, "P6\n%d %d\n255\n", ck_bm_w, ck_bm_h);
-    for (int y = 0; y < ck_bm_h; ++y)
-        for (int x = 0; x < ck_bm_w; ++x) {
-            uint32_t v = layer[y * 480 + x];
-            uint8_t c[3] = { (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v };
-            if (!(v >> 24)) c[0] = c[1] = c[2] = 90;        /* transparent: Canon's picture */
-            fwrite(c, 1, 3, f);
-        }
-    fclose(f);
-}
-static int wait_screen(mf_screen_t s, int ms) {
-    for (long t = ck_get_tick_count(); ck_get_tick_count() - t < ms; usleep(5000)) if (g_st.screen == s) { usleep(80000); return 1; }
-    return 0;
-}
-static int file_has(const char *rel, const char *text) {
-    char p[512], *b;
+static char *file_text(const char *rel, size_t *n) {
+    char p[512];
     snprintf(p, sizeof(p), "%s/%s", card, rel);
     FILE *f = fopen(p, "rb");
-    if (!f) return 0;
-    b = calloc(1, 1 << 20);
-    size_t n = fread(b, 1, (1 << 20) - 1, f);
+    if (!f) return NULL;
+    char *b = calloc(1, 1 << 22);
+    *n = fread(b, 1, (1 << 22) - 1, f);
     fclose(f);
-    int yes = text ? strstr(b, text) != NULL : n > 0;
+    return b;
+}
+static int file_has(const char *rel, const char *text) {
+    size_t n = 0;
+    char *b = file_text(rel, &n);
+    int yes = b && (text ? strstr(b, text) != NULL : n > 0);
     free(b);
     return yes;
 }
-static void shoot(int n) {
-    char cmd[1200];
-    snprintf(cmd, sizeof(cmd), "mkdir -p '%s/DCIM/100CANON' && ln -sf '%s' '%s/DCIM/100CANON/IMG_%04d.CR2'", card, sample, card, n);
+static int is_jpeg(const char *rel) {
+    size_t n = 0;
+    uint8_t *b = (uint8_t *)file_text(rel, &n);
+    int yes = b && n > 20000 && b[0] == 0xFF && b[1] == 0xD8 && b[n - 2] == 0xFF && b[n - 1] == 0xD9;
+    free(b);
+    return yes;
+}
+static void put_picture(int n, const char *ext) {
+    char cmd[1600];
+    snprintf(cmd, sizeof(cmd), "mkdir -p '%s/DCIM/762___01' && ln -sf '%s' '%s/DCIM/762___01/IMG_%04d.%s'", card, sample[n & 1], card, n, ext);
     CHECK(system(cmd) == 0, "%s", cmd);
+}
+/* the shutter button: half down, a picture, Canon's counter first and the file a moment later */
+static void shoot(int n) {
+    key_down[HALF] = 1;
+    usleep(250000);
+    CHECK(canon_sees, "half press kept from Canon");
+    counter = n;
+    key_down[HALF] = 0;
+    usleep(400000);
+    put_picture(n, "CR2");
+    usleep(700000);
+}
+static void check_screen_gone(const char *when) {
+    usleep(700000);
+    CHECK(!shutdown_held, "%s: auto power off is still held", when);
+    CHECK(canon_sees, "%s: keys not given back", when);
+}
+static void start(void) {
+    pthread_t t;
+    extern void fos_gfx_init(void);
+    static char aram[ARAM] __attribute__((aligned(16))), exmem[EXMEM] __attribute__((aligned(16)));
+    fos_text_trace = traced;
+    sim_heap(0, aram, ARAM);
+    sim_heap(1, exmem, EXMEM);
+    sim_canon_menu(0);
+    pthread_create(&t, NULL, kbd_task, NULL);
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, 4 << 20);
+    pthread_create(&t, &a, (void *(*)(void *))(void *)core_spytask, NULL);
+}
+static void memory(const char *what) {
+    int used, peak, left, largest;
+    if (on_pc) { printf("memory, %s: %d KB of M-Film's at most, %d of Canon's\n", what, pc_peak / 1024, canon_peak / 1024); return; }
+    printf("memory, %s:", what);
+    for (int i = 0; i < 2; ++i) {
+        sim_heap_info(i, &used, &peak, &left, &largest);
+        printf(" %s %d KB used, %d at most, largest free %d;", i ? "EXMEM" : "ARAM", used / 1024, peak / 1024, largest / 1024);
+    }
+    printf(" Canon's %d KB, %d at most\n", canon_used / 1024, canon_peak / 1024);
+}
+static int done(void) {
+    size_t n = 0;
+    char *log = file_text("MFILM/MFILM.LOG", &n);
+    CHECK(log && !strstr(log, "memory: no "), "memory ran out");
+    free(log);
+    CHECK(open_files == 0, "%d files left open", open_files);
+    printf(failed ? "core_sim: %d checks FAILED\n" : "core_sim: all checks passed\n", failed);
+    fflush(stdout);
+    _exit(failed != 0);
+}
+
+/* the camera turned on again: what it has to remember */
+static int again(void) {
+    start();
+    core_spytask_can_start();
+    ck_chdk_rgba = (unsigned char *)layer;
+    CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
+    press(WIFI);
+    CHECK(wait_for("HOME", 4000), "home after the boot animation");
+    CHECK(heard("2 / 36") || heard("2/36") || heard("of 36"), "the roll in the camera");
+    shot("again-home");
+    press(RING);
+    CHECK(wait_for("Date stamp", 3000), "settings");
+    shot("again-settings");
+    press(WIFI);
+    check_screen_gone("again");
+    return done();
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4) return 2;
+    if (argc < 5) return 2;
     card = argv[1];
     shots = argv[2];
-    sample = argv[3];
-    shoot(1);                                       /* older than the first roll */
-    pthread_t t;
-    pthread_create(&t, NULL, kbd_task, NULL);
-    pthread_create(&t, NULL, task_main, (void *)core_spytask);
+    sample[0] = argv[3];
+    sample[1] = argv[4];
+    on_pc = getenv("SIM_HEAP") && !strcmp(getenv("SIM_HEAP"), "pc");
+    if (argc > 5) return again();
 
+    put_picture(100, "CR2");                        /* older than the first roll */
+    start();
     usleep(100000);
     CHECK(led == 1 && !file_has("MFILM/MFILM.LOG", NULL), "the core started before the card was ready");
     core_spytask_can_start();
     for (int i = 0; i < 400 && !file_has("MFILM/MFILM.LOG", "READY"); ++i) usleep(10000);
     CHECK(led == 0, "the loader's light is still on");
     CHECK(file_has("MFILM/MFILM.LOG", "READY"), "not ready");
+    memory("at start");
     usleep(200000);
     CHECK(!layer_used(), "drew before Canon's screen was up");
     ck_chdk_rgba = (unsigned char *)layer;
-    usleep(200000);
+    usleep(400000);
     CHECK(layer_used() > 1000, "no power-on label");
-    shot("toast");
-    key_down[SET] = 1; wait_polls(3); CHECK(canon_sees, "SET kept from Canon while closed"); key_down[SET] = 0;
-    usleep(3300000);
+    shot("label");
+    press_canons(SET);
+    usleep(3700000);
     CHECK(!layer_used(), "the power-on label stays");
 
-    /* Wi-Fi opens at once */
-    long t0 = ck_get_tick_count();
-    key_down[WIFI] = 1;
-    wait_polls(2);
-    CHECK(!canon_sees, "Canon saw the Wi-Fi key");
-    while (!layer_used() && ck_get_tick_count() - t0 < 2000) usleep(500);
-    printf("Wi-Fi to Home: %ld ms (PC)\n", ck_get_tick_count() - t0);
-    key_down[WIFI] = 0;
-    CHECK(wait_screen(MF_SCR_HOME, 1000) && !g_st.roll_open, "Home");
+    /* Wi-Fi: the boot animation, then the shelf: there is no film in the camera */
+    hush();
+    filming = 1;
+    press_ours(WIFI);
     CHECK(shutdown_held, "auto power off is not held");
-    shot("home-empty");
-
-    /* New film */
-    press(SET);
-    CHECK(wait_screen(MF_SCR_LOAD, 1000), "New film");
-    press(RIGHT);
-    dial = 0;
-    press(DOWN);
-    shot("new-film");
-    CHECK(g_st.load_film == 1 && g_st.load_exposures == 24, "film %d %d", g_st.load_film, g_st.load_exposures);
-    press(SET);
-    CHECK(wait_screen(MF_SCR_HOME, 1000) || g_st.screen == MF_SCR_SHOOT, "after load: screen %d", g_st.screen);
-    CHECK(g_st.roll_open && g_st.roll_number == 1, "roll");
-    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "gold200"), "roll log");
-    if (g_st.screen != MF_SCR_HOME) press(WIFI);
-    shot("home-loaded");
-
-    /* "Shoot" closes; Canon must not see that SET */
-    g_st.cursor = 0;
-    key_down[SET] = 1;
-    for (int i = 0; i < 20; ++i) { wait_polls(1); CHECK(!canon_sees, "Canon saw SET of \"Shoot\""); }
-    key_down[SET] = 0;
-    wait_polls(3);
-    CHECK(canon_sees, "keys not given back");
-    usleep(100000);
-    CHECK(!layer_used() && !shutdown_held, "not closed");
-
-    for (int i = 2; i <= 9; ++i) shoot(i);
-    press(WIFI);
+    usleep(500000);
+    shot("boot");
+    CHECK(wait_for("FILM", 6000), "the shelf");
+    usleep(900000);
+    shot("shelf");
+    for (int i = 0; i < 3; ++i) turn(101);
     usleep(300000);
-    CHECK(g_st.shot == 8, "counted %d of 8", g_st.shot);
-    shot("home-shot");
-
-    /* Darkroom, contact sheet */
-    press(DOWN); press(DOWN); press(SET);
-    CHECK(wait_screen(MF_SCR_ROLLS, 1000), "Darkroom");
-    shot("darkroom");
-    press(SET);
-    CHECK(wait_screen(MF_SCR_FRAMES, 1000) && g_st.frame_count == 8, "frames %d", g_st.frame_count);
+    press(RIGHT);
+    usleep(900000);
+    turn(103);
     usleep(1200000);
-    press(RIGHT); press(DOWN);
-    CHECK(g_st.selected_frame == 7, "selected %d", g_st.selected_frame);
-    press(LEFT);
-    shot("frames");
+    shot("shelf-slide");
+    turn(102);
+    usleep(1000000);
+    shot("shelf-again");
+    filming = 0;
+    memory("the shelf");
 
-    /* Develop: Wi-Fi and half press do nothing, the print is written once */
-    press(SET);
-    CHECK(g_st.screen == MF_SCR_DEV || g_st.screen == MF_SCR_DONE, "develop: screen %d", g_st.screen);
-    press(WIFI); press(HALF);
-    CHECK(!canon_sees || g_st.screen == MF_SCR_DONE, "closed while developing");
-    for (int i = 0; i < 600 && g_st.dev_percent < 55 && g_st.dev_busy; ++i) usleep(20000);
+    /* SET loads the film in the middle, and M-Film closes for the camera */
+    hush();
+    filming = 1;
+    press_ours(SET);
+    for (int i = 0; i < 800 && shutdown_held; ++i) {
+        usleep(10000);
+        if (i == 120) shot("loading");
+        if (i == 700) { press(MENU); }
+    }
+    filming = 0;
+    check_screen_gone("loaded");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# shots after 762___01/IMG_0100.CR2"), "roll log");
+    usleep(300000);
+    CHECK(layer_used() > 4000, "no viewfinder");
+    shot("finder");
+
+    /* two frames, with the wind between them */
+    shoot(101);
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "1  IMG_0101.CR2"), "frame 1 not logged");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "f/2.5"), "aperture not logged");
+    shot("finder-wind");
+    press_ours(SET);
+    usleep(300000);
+    press_canons(SET);                              /* wound on: SET is Canon's */
+    usleep(300000);
+    CHECK(!layer_used(), "the viewfinder stays over Canon's own menu");
+    key_down[HALF] = 1;
     usleep(400000);
+    CHECK(layer_used() > 4000 && canon_sees, "the viewfinder is not back at a half press");
+    shot("finder-lit");
+    key_down[HALF] = 0;
+    shoot(103);                                     /* 102 was a movie */
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "2  IMG_0103.CR2"), "frame 2 not logged");
+    sim_canon_menu(1);
+    usleep(300000);
+    CHECK(!layer_used(), "the viewfinder is over Canon's menu");
+    sim_canon_menu(0);
+
+    /* PLAYBACK: the prints; none yet. Then home, by Wi-Fi */
+    hush();
+    press_ours(PLAYBACK);
+    CHECK(wait_for("No prints", 3000) || heard("prints"), "the prints");
+    shot("no-prints");
+    press(WIFI);
+    usleep(800000);
+    check_screen_gone("prints");
+    hush();
+    press_ours(WIFI);
+    CHECK(wait_for("HOME", 3000), "home");
+    shot("home");
+
+    /* the roll, rewound and developed at once */
+    press(SET);
+    usleep(1200000);
+    shot("roll");
+    hush();
+    press(SET);
+    usleep(600000);
+    shot("rewind-sheet");
+    press(SET);
+    filming = 1;
+    CHECK(wait_for("DARKROOM", 8000), "developing");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# rewound"), "not rewound");
+    usleep(2500000);
     shot("developing");
-    CHECK(wait_screen(MF_SCR_DONE, 60000), "develop did not finish: screen %d err %d", g_st.screen, g_st.last_err);
-    shot("done");
-    CHECK(file_has("MFILM/PRINTS/R001/MF_0107S.JPG", NULL), "no print");
-    CHECK(file_has("MFILM/MFILM.LOG", " OK "), "no OK in the log");
-
-    /* Next frame, back to the printed one, look at it */
-    press(SET);
-    CHECK(g_st.screen == MF_SCR_FRAMES && g_st.selected_frame == 7, "next frame %d", g_st.selected_frame);
-    press(LEFT); press(SET);
+    filming = 0;
+    press(RING);                                    /* dims */
     usleep(200000);
-    shot("view");
-    CHECK(g_st.screen == MF_SCR_FRAMES, "viewer");
-    press(MENU);
+    shot("developing-dim");
+    press(RING);
+    for (int i = 0; i < 1800 && !(file_has("MFILM/MFILM.LOG", "after developing")); ++i) usleep(100000);
+    usleep(1500000);
+    shot("developed");
+    memory("developed");
+    char find[1200];
+    snprintf(find, sizeof(find), "cd '%s' && find MFILM -name '*.JPG' | sort > '%s/jpegs.txt'", card, shots);
+    CHECK(system(find) == 0, "find");
+    snprintf(find, sizeof(find), "%s/jpegs.txt", shots);
+    FILE *f = fopen(find, "r");
+    int jpegs = 0;
+    char jpeg[3][200] = { "", "", "" };
+    while (f && jpegs < 3 && fgets(jpeg[jpegs], 200, f)) jpeg[jpegs][strcspn(jpeg[jpegs], "\n")] = 0, ++jpegs;
+    if (f) fclose(f);
+    CHECK(jpegs == 3, "%d JPEGs, not two prints and a contact sheet", jpegs);
+    for (int i = 0; i < jpegs; ++i) CHECK(is_jpeg(jpeg[i]), "%s is no whole JPEG", jpeg[i]);
 
-    /* Stop a develop: no file */
-    press(LEFT); press(SET);
-    CHECK(g_st.screen == MF_SCR_DEV, "develop 2: screen %d", g_st.screen);
-    press(MENU);
-    shot("stop");
+    /* look at them */
+    hush();
     press(SET);
-    CHECK(wait_screen(MF_SCR_FRAMES, 20000), "stop: screen %d", g_st.screen);
-    CHECK(!file_has("MFILM/PRINTS/R001/MF_0106S.JPG", NULL), "a stopped develop left a print");
+    usleep(1800000);
+    shot("prints");
+    filming = 1;
+    press(SET);
+    usleep(1500000);
+    shot("print-1");
+    press(RIGHT);
+    usleep(1500000);
+    shot("print-2");
+    filming = 0;
+    press(MENU);
+    usleep(900000);
+    press(MENU);
+    usleep(900000);
+    shot("darkroom");
 
-    /* Half press: closed, and Canon sees it on the same poll */
+    /* delete the prints: emptied, not removed; its pictures are left to Canon */
+    hush();
+    press(LEFT);
+    usleep(700000);
+    shot("delete");
+    press(SET);
+    CHECK(wait_for("Deleted", 3000), "not deleted");
+    CHECK(!file_has(jpeg[0], NULL) && !file_has(jpeg[1], NULL), "prints left");
+    usleep(2500000);
+    hush();
+    press(LEFT);
+    CHECK(wait_for("Canon's playback", 2000), "the RAW files are offered to be deleted");
+    CHECK(file_has("DCIM/762___01/IMG_0101.CR2", NULL), "a RAW file was touched");
+    shot("darkroom-raws");
+
+    /* settings: a new roll first, then the date stamp, and the sharp screen that nobody confirms */
+    press(WIFI);
+    usleep(900000);
+    hush();
+    press(WIFI);
+    CHECK(wait_for("FILM", 3000), "the shelf with no roll in");
+    press(SET);
+    for (int i = 0; i < 800 && shutdown_held; ++i) usleep(10000);
+    check_screen_gone("loaded 2");
+    CHECK(file_has("MFILM/ROLLS/ROLL_002.TXT", "# shots after 762___01/IMG_0103.CR2"), "roll 2 log");
+    shoot(104);
+    shoot(105);
+    press(WIFI);
+    usleep(700000);
+    press(RING);
+    CHECK(wait_for("Date stamp", 3000), "settings");
+    CHECK(!heard("Print size") && !heard("Flash") && !heard("Manual lens") && !heard("Exposure simulation"), "a setting this camera has not");
+    shot("settings");
+    press(DOWN);
+    press(RIGHT);
+    usleep(300000);
+    shot("settings-stamp");
+    memory("settings");
+
+    /* a half press: closed at once, and Canon sees it on the same poll */
     key_down[HALF] = 1;
     wait_polls(2);
     CHECK(canon_sees, "half press kept from Canon");
-    usleep(150000);
+    usleep(500000);
     key_down[HALF] = 0;
-    CHECK(!layer_used() && !shutdown_held, "half press did not close");
+    check_screen_gone("half press");
+    CHECK(file_has("MFILM/SET_A.BIN", NULL) || file_has("MFILM/SET_B.BIN", NULL), "settings not saved");
 
     /* HDMI: 480 x 270 layer; lib.c clears it and asks for a redraw */
     press(WIFI);
-    usleep(100000);
+    usleep(900000);
     ck_bm_w = 480; ck_bm_h = 270;
     ck_vid_bitmap_erase();
     ck_display_needs_refresh = 1;
-    usleep(200000);
+    usleep(300000);
     CHECK(layer_used() == 360 * 240, "HDMI: %d pixels", layer_used());
-    shot("hdmi");
     CHECK(layer[15 * 480 + 60] && !layer[14 * 480 + 60] && !layer[15 * 480 + 59], "HDMI: not centred");
+    ck_bm_w = 360; ck_bm_h = 240;
+    ck_vid_bitmap_erase();
+    ck_display_needs_refresh = 1;
 
+    /* Canon's menu from ours */
     /* Left alone: closes itself so the camera can go to sleep */
-    usleep(IDLE_CLOSE_MS * 1000 + 600000);
-    CHECK(!layer_used() && canon_sees && !shutdown_held, "did not close when left alone");
-
-    printf(failed ? "core_sim: %d checks FAILED\n" : "core_sim: all checks passed\n", failed);
-    fflush(stdout);
-    _exit(failed != 0);
+    usleep(IDLE_CLOSE_MS * 1000 + 1500000);
+    check_screen_gone("left alone");
+    memory("at the end");
+    return done();
 }

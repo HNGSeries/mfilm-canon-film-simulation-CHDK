@@ -24,11 +24,16 @@ mf_err_t mf_roll_write_header(const char *log_path, const mf_roll_header_t *hdr)
 mf_err_t mf_roll_append_frame(const char *log_path, int frame_no, const char *filename,
                               const char *taken_at, const char *fstop_or_null);
 
+/* Append "# in 762___01": the frame lines after it are pictures in A/DCIM/762___01. For a log that is
+ * not kept beside its pictures (MF_ROLLS_IN_MFILM); Darkrooms skips comment lines. */
+mf_err_t mf_roll_append_folder(const char *log_path, const char *folder);
+
 /* Append rewind footer ("# rewound YYYY-MM-DD HH:MM:SS after N of M frames\n"). */
 mf_err_t mf_roll_append_rewind(const char *log_path, const char *rewound_at,
                                int shot_count, int exposures);
 
 /* What mf_roll_read finds in a ROLL_nnn.TXT */
+#define MF_ROLL_LAST 5
 typedef struct {
     int roll_number;
     char film_key[24];
@@ -37,6 +42,13 @@ typedef struct {
     int rewound;            /* 1: "# rewound ..." footer present (the roll was ended) */
     int has_start;          /* 1: "# shots after ..." marker present (frames can be synced) */
     int start_key;          /* mf_dcim_key of the marker; -1 for "none" (every picture is newer) */
+    char loaded_at[20];     /* "2026-12-23 09:15:15" */
+    char folder[12];        /* the last "# in ..." folder, "" when there is none */
+    struct {                /* the last frames, newest first; no 0: none */
+        int no;
+        char when[20];
+        char fstop[8];      /* "2.8", "" when the log does not say */
+    } last[MF_ROLL_LAST];
 } mf_roll_info_t;
 
 /* Called once per frame line, in file order. filename is the 8.3 name ("IMG_0101.CR2"). */

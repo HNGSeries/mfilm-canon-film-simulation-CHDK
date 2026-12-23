@@ -86,6 +86,18 @@ mf_err_t mf_roll_append_frame(const char *log_path, int frame_no, const char *fi
     return write_all(log_path, O_WRONLY | O_CREAT | O_APPEND, buf, (size_t)n);
 }
 
+mf_err_t mf_roll_append_folder(const char *log_path, const char *folder) {
+    if (!log_path || !folder || !folder[0]) {
+        return MF_ERR_LOG;
+    }
+    char buf[40];
+    int n = mf_snprintf(buf, sizeof(buf), "# in %s\n", folder);
+    if (n <= 0 || (size_t)n >= sizeof(buf)) {
+        return MF_ERR_LOG;
+    }
+    return write_all(log_path, O_WRONLY | O_CREAT | O_APPEND, buf, (size_t)n);
+}
+
 mf_err_t mf_roll_append_rewind(const char *log_path, const char *rewound_at,
                                int shot_count, int exposures) {
     if (!log_path || !rewound_at || !rewound_at[0] || shot_count < 0 || exposures <= 0) {
@@ -131,6 +143,18 @@ static void read_token(const char *p, char *dst, size_t cap) {
     dst[n] = '\0';
 }
 
+/* The rest of the line into dst, up to cap - 1 characters */
+static void read_rest(const char *p, char *dst, size_t cap) {
+    size_t n = 0;
+    while (*p && *p != '\r' && *p != '\n' && n + 1 < cap) dst[n++] = *p++;
+    dst[n] = '\0';
+}
+
+static const char *next_token(const char *p) {
+    while (*p && *p != ' ' && *p != '\t') ++p;
+    return skip_sp(p);
+}
+
 /* "key = value": the value after '=' when the line starts with key, else NULL */
 static const char *value_of(const char *line, const char *key) {
     size_t k = strlen(key);
@@ -161,6 +185,10 @@ mf_err_t mf_roll_read(const char *log_path, mf_roll_info_t *info, mf_roll_frame_
             read_token(v, info->film_key, sizeof(info->film_key));
         } else if ((v = value_of(p, "exposures")) != NULL) {
             read_int(v, &info->exposures);
+        } else if ((v = value_of(p, "loaded")) != NULL) {
+            read_rest(v, info->loaded_at, sizeof(info->loaded_at));
+        } else if (strncmp(p, "# in ", 5) == 0) {
+            read_token(skip_sp(p + 5), info->folder, sizeof(info->folder));
         } else if (strncmp(p, "# rewound", 9) == 0) {
             info->rewound = 1;
         } else if (strncmp(p, "# shots after ", 14) == 0) {
@@ -174,6 +202,13 @@ mf_err_t mf_roll_read(const char *log_path, mf_roll_info_t *info, mf_roll_frame_
             read_token(p, name, sizeof(name));
             if (n > 0 && name[0]) {
                 info->frame_count++;
+                for (int i = MF_ROLL_LAST - 1; i > 0; --i) info->last[i] = info->last[i - 1];
+                info->last[0].no = n;
+                p = next_token(p);
+                read_rest(p, info->last[0].when, sizeof(info->last[0].when));       /* date and time: 19 */
+                p = next_token(next_token(p));
+                info->last[0].fstop[0] = '\0';
+                if (p[0] == 'f' && p[1] == '/') read_token(p + 2, info->last[0].fstop, sizeof(info->last[0].fstop));
                 if (on_frame) on_frame(ctx, n, name);
             }
         }
