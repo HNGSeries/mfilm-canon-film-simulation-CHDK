@@ -6,12 +6,14 @@
 #include "mfilm_fmt.h"
 
 struct fos_roll;
+struct fos_touch;
 
 /* ---- mf_core.c: keys, the camera's state, the log ---- */
 
 /* The film OS is up: its next key (FK_*), and whether it has to leave now (the shutter button, or
- * nothing pressed for a while). */
+ * nothing pressed or touched for a while). */
 int mf_next_key(void);
+int mf_next_touch(struct fos_touch *t); /* and what a finger did; 0: nothing */
 int mf_must_leave(void);
 
 /* 1 while a roll develops: no closing by itself, and the camera's own tasks get their time */
@@ -74,8 +76,11 @@ void mf_rolls_load(int film, int exposures);
 void mf_rolls_rewind(void);
 void mf_rolls_get(struct fos_roll *r);
 
-/* ---- mf_touch.c, with MF_TOUCH_TEST only ---- */
+/* ---- mf_touch.c ---- */
 
-void mf_touch_test(void);
+void mf_touch_poll(int open, int now);  /* the keyboard task, every 10 ms; open: M-Film has the screen */
+int  mf_touch_next(struct fos_touch *t);        /* 1: what a finger did next */
+void mf_touch_forget(void);             /* what it did up to now */
+void mf_touch_log(void);
 
 #endif /* MF_CORE_H */

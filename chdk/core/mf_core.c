@@ -8,9 +8,10 @@
  *
  * On the camera:
  *   - Wi-Fi opens M-Film. A half press of the shutter leaves it at once, for the camera.
+ *   - Open, it has every key and the touch screen (mf_touch.c).
  *   - Closed, every key works as Canon made it but three: Wi-Fi, SET when a frame has to be wound on
  *     or the roll is finished, and PLAYBACK while shooting (Settings > Playback).
- *   - Canon's keyboard task calls kbd_process() (keys -> queue); all the rest is core_spytask(). */
+ *   - Canon's keyboard task calls kbd_process() (keys and fingers -> queues); all the rest is core_spytask(). */
 
 #include "platform.h"
 #include "camera_info.h"
@@ -148,6 +149,7 @@ long kbd_process(void) {
     int half = kbd_is_key_pressed(KEY_SHOOT_HALF) != 0;
     k_half = half;
     if (k_dead) return 0;
+    mf_touch_poll(k_open && !half, now);
 
     if (!k_open && !k_swallow && !k_menu) {
         for (int i = 0; i < NKEYS; ++i) {
@@ -210,6 +212,12 @@ int mf_next_key(void) {
     return key;
 }
 
+int mf_next_touch(struct fos_touch *t) {
+    if (!mf_touch_next(t)) return 0;
+    last_key = (int)get_tick_count();
+    return 1;
+}
+
 int mf_must_leave(void) {
     int now = (int)get_tick_count();
     if (mf_busy) last_key = now;
@@ -229,9 +237,7 @@ static void run_film_os(void) {
     booted = 1;
     want_menu = want_iso = 0;
     last_key = t;
-#ifdef MF_TOUCH_TEST
-    mf_touch_test();
-#endif
+    mf_touch_forget();
     fos_ui_run(screen);
 
     int by_shutter = !k_open;
@@ -248,6 +254,7 @@ static void run_film_os(void) {
     mf_settings_save();
     mf_log("film os: closed after %d ms, %s", (int)get_tick_count() - t, by_shutter ? "for the camera" : "by itself");
     mf_stat_log();
+    mf_touch_log();
     log_canon_layer();
 }
 

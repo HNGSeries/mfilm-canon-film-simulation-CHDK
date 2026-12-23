@@ -5,6 +5,10 @@
  *   wheel, lens ring    turn the dial           left, right   the four pages
  *   up, down            what is on the left     SET           the amber button
  *   RING FUNC.          the button beside it    MENU          back
+ *
+ * A finger turns the dial by its face, and a name touched comes to the middle. Everything written on the left
+ * and along the bottom can be touched; there up and down is the next canister, or scrolls the prints and the
+ * options, and sideways is the next page.
  */
 
 #include "fos_touch.h"
@@ -19,6 +23,7 @@
 #define R_NAME  374                     /* where the names begin */
 #define STEP    2080                    /* between two of them, 65536 a turn */
 #define SOFT    FC(RAMP_GRAY, 196)
+enum { SPOT_TAB = 1, SPOT_FILTER, SPOT_OPTION };        /* what can be touched and is no button (SPOT) */
 
 /* ---------------------------------------------------------------- the dial */
 
@@ -119,6 +124,7 @@ static int tab, alone, ended;
 static int at[TABS];                    /* where the dial stands on each page */
 static int count;
 static struct spring pos;
+static struct roller roll;              /* pos, with a finger on it */
 
 /* the films */
 enum { F_ALL, F_COLOUR, F_SLIDE, F_BW, F_CINE, F_STAR, FILTERS };
@@ -133,7 +139,9 @@ static int exp_at;                      /* index into fos_exposure_choices */
 static uint8_t rolls[ROLLS];
 static int waiting, all, all_frames;    /* the first of them wait; all of them are to be developed; their frames */
 
-static int sm_first;                    /* the settings: the first option that shows */
+static struct spring sm;                /* the settings: options gone off the top */
+static int sm_first;                    /* where it is going */
+static struct roller sm_roller;
 
 /* asked twice: the button that has been pressed once */
 static int armed, armed_t;
@@ -286,17 +294,17 @@ static int film_of(int i)
     return dk_roll(roll_of(i))->gone[0] ? -1 : dk_roll(roll_of(i))->film;
 }
 
-static int can_step(void)
+/* the next canister that is missing, the chosen film's first and then those beside it. 1 when there was one */
+static int can_step(int beside)
 {
-    static int failed_at;
     static const int8_t ahead[] = { 0, 1, -1, 2, -2, 3, -3 };
-    for (int k = 0; k < (int) sizeof(ahead); k++)
+    for (int k = 0; k < (beside ? (int) sizeof(ahead) : 1); k++)
     {
         int i = cur() + ahead[k];
         if (i < 0 || i >= count || film_of(i) < 0) continue;
         int r = ui_can_make(film_of(i), exposures_of(i), CAN_X, CAN_FLOOR, CAN_S);
-        if (r > 0) { if (!k) failed_at = 0; continue; }
-        if (r < 0) { if (failed_at++ > 20) return 0; return 0; }
+        if (r > 0) continue;
+        if (r < 0) return 0;
         if (!k && lit_film != film_of(i)) { lit_film = film_of(i); lit_t = 0; }
         if (!k) d_left = 1;
         return 1;
@@ -346,20 +354,38 @@ static const char *filter_name(int i)
     return strcmp(s, fos_group_names[i - 1]) ? s : names[i];
 }
 
+/* the kinds of film along the top: the room there is shared out so that none is narrower than a finger */
+static void filters(void)
+{
+    int w[FILTERS], wide = 64, all_w;
+    do
+    {
+        all_w = 0;
+        for (int i = 0; i < FILTERS; i++)
+        {
+            w[i] = (i == F_STAR ? 26 : fos_text_w(&fos_font_mdb, filter_name(i), 0)) + 12;
+            if (w[i] < wide) w[i] = wide;
+            all_w += w[i];
+        }
+    }
+    while (all_w > 388 && (wide -= 4) >= 40);
+    for (int i = 0, x = 0; i < FILTERS; i++)
+    {
+        int on = i == filter, z = w[i] + (388 - all_w) / FILTERS, cx = x + z / 2, id = SPOT(SPOT_FILTER, i);
+        int tw = i == F_STAR ? 26 : fos_text_w(&fos_font_mdb, filter_name(i), 0);
+        fcol c = on || ui_pressed(id) ? C_TEXT : FC(RAMP_GRAY, 170);
+        if (i == F_STAR) ui_star(cx, 31, 11, on ? C_ACCENT : c, 1);
+        else fos_text(cv, &fos_font_mdb, cx - tw / 2, 38, filter_name(i), c, OPAQUE, 0);
+        if (on) fos_fill(cv, cx - tw / 2 - 4, 50, tw + 8, 3, C_ACCENT);
+        ui_spot(x, 0, z, 70, id);
+        x += z;
+    }
+}
+
 static void left_film(void)
 {
     char b[96];
-    int x = 20, gap = 26, all_w = 26;
-    for (int i = 0; i < F_STAR; i++) all_w += fos_text_w(&fos_font_mdb, filter_name(i), 0);
-    if (x + all_w + gap * F_STAR > 386) gap = fos_clamp((366 - all_w) / F_STAR, 8, 26);
-    for (int i = 0; i < FILTERS; i++)
-    {
-        int w = i == F_STAR ? 26 : fos_text_w(&fos_font_mdb, filter_name(i), 0), on = i == filter;
-        if (i == F_STAR) ui_star(x + 13, 31, 11, on ? C_ACCENT : FC(RAMP_GRAY, 170), 1);
-        else fos_text(cv, &fos_font_mdb, x, 38, filter_name(i), on ? C_TEXT : FC(RAMP_GRAY, 170), OPAQUE, 0);
-        if (on) fos_fill(cv, x - 4, 50, w + 8, 3, C_ACCENT);
-        x += w + gap;
-    }
+    filters();
     fos_tri(cv, 398, 25, 8, 3, FC(RAMP_GRAY, 150), OPAQUE);
     fos_tri(cv, 398, 39, 8, 1, FC(RAMP_GRAY, 150), OPAQUE);
     if (!count)
@@ -429,22 +455,40 @@ static void left_prints(void)
 }
 
 #define ROW 98
+static int sm_last(void) { int n = st_options(cur()); return n > 4 ? n - 4 : 0; }
+
+/* the option it is set to shows, with one above it */
+static void sm_show(int now)
+{
+    sm_first = fos_clamp(st_at(cur()) - 1, 0, sm_last());
+    sm_roller.runs = 0;
+    if (now) { sm.x = sm_first; sm.v = 0; }
+}
+
 static void left_settings(void)
 {
     char b[96];
     int i = cur(), n = st_options(i), is = st_at(i), y = 0;
+    struct fos_canvas save = *cv;
+    fos_clip(cv, 0, 0, PANE - 14, BAND);
     fos_fill(cv, 0, 0, PANE - 14, BAND, FC(RAMP_GRAY, 10));
-    sm_first = fos_clamp(is - 1, 0, n > 4 ? n - 4 : 0);
-    for (int k = sm_first; k < n && k < sm_first + 4; k++, y += ROW)
+    for (int k = 0; k < n; k++)
     {
+        y = (int) ((k - sm.x) * ROW + ROW + 0.5f) - ROW;
+        if (y <= -ROW || y >= BAND) continue;
         const char *note = st_note(i, k);
-        int on = k == is;
+        int on = k == is, id = SPOT(SPOT_OPTION, k);
+        if (ui_pressed(id)) fos_fill(cv, 0, y, PANE - 14, ROW - 1, FC(RAMP_GRAY, 34));
+        ui_spot(0, y, PANE - 14, ROW, id);
         fos_text_fit(cv, &fos_font_lg, 24, y + (note ? 47 : 59), st_option(i, k, b, sizeof(b)), on ? C_ACCENT : C_TEXT, OPAQUE, 0, 320);
         if (note) fos_text_fit(cv, &fos_font_md, 24, y + 74, note, SOFT, OPAQUE, 0, 330);
         if (on) ui_tick(372, y + 48, 13, C_ACCENT);
         fos_fill(cv, 0, y + ROW - 1, PANE - 14, 1, FC(RAMP_GRAY, 34));
     }
+    y = n * ROW;
+    *cv = save;
     if (n) { fos_tri(cv, 398, 30, 9, 3, FC(RAMP_GRAY, is ? 170 : 60), OPAQUE); fos_tri(cv, 398, 48, 9, 1, FC(RAMP_GRAY, is < n - 1 ? 170 : 60), OPAQUE); }
+    if (!n) y = st_codes(i, 24, 28, 360);
     if (y < BAND - 60 && !st_note(i, 0)) ui_text_wrap(&fos_font_md, 24, y + (n ? 40 : 60), 27, 344, n > 2 ? 2 : 6, st_help(i), SOFT);
 }
 
@@ -531,7 +575,9 @@ static void draw_band(void)
     for (int i = 0, x = 0; i < TABS; i++)
     {
         static const uint8_t w[] = { 84, 124, 96, 120 };
-        int on = i == tab, cx = x + w[i] / 2;
+        int on = i == tab, cx = x + w[i] / 2, id = SPOT(SPOT_TAB, i);
+        if (ui_pressed(id)) fos_fill(cv, x, BAND, w[i], FOS_H - BAND, FC(RAMP_GRAY, 48));
+        ui_spot(x, BAND, w[i], FOS_H - BAND, id);
         fos_text_cfit(cv, &fos_font_mdb, cx, BAND + 51, T(names[i]), on ? C_ACCENT : C_TEXT, OPAQUE, 0, w[i] - 8);
         if (on)
         {
@@ -542,7 +588,8 @@ static void draw_band(void)
         x += w[i];
     }
     action(t, sizeof(t), s, sizeof(s), &kind);
-    ui_button(PANE, BAND, FOS_W - PANE, FOS_H - BAND, 0, kind, t, s[0] ? s : 0, FK_SET);
+    if (t[0]) ui_button(PANE, BAND, FOS_W - PANE, FOS_H - BAND, 0, kind, t, s[0] ? s : 0, FK_SET);
+    else fos_fill(cv, PANE, BAND, FOS_W - PANE, FOS_H - BAND, FC(RAMP_GRAY, 28));        /* one only to read */
 }
 
 /* ---------------------------------------------------------------- the page */
@@ -552,6 +599,7 @@ static void turned(void)                /* the dial points at something else */
     armed = 0;
     if (tab == TAB_FILM && count) film_now = films[cur()];
     if (tab == TAB_PRINTS && count) gr_open(roll_of(cur()));
+    if (tab == TAB_SETTINGS) sm_show(1);
     d_dial = d_left = d_band = 1;
 }
 
@@ -568,6 +616,7 @@ static void go_tab(int to, int number)
     }
     pos.x = cur() - (count > 1 ? 0.6f : 0);
     pos.v = 0;
+    roll.runs = 0;
     can_first();
     turned();
     ui_clobbered = 1;
@@ -596,6 +645,7 @@ void dial_leave(void) { gr_close(); }
 static void swing(int d)
 {
     int to = cur() + d;
+    roll.runs = 0;
     if (to < 0 || to >= count) { pos.v += d * 4.0f; d_dial = 1; return; }
     at[tab] = to;
     turned();
@@ -627,6 +677,7 @@ static void pick(int i, int option)
     st_pick(i, option);
     if (!ui_dial_look()) return;
     count = st_count();
+    if (!sm_roller.runs) sm_show(0);
     d_dial = d_left = d_band = 1;
 }
 
@@ -661,7 +712,7 @@ static void press_set(void)
         case DO_FILM:    filter = F_ALL; go_tab(TAB_FILM, 0); break;
         case DO_DARK:    go_tab(TAB_DARK, 0); break;
         case DO_SETTING:
-            if (st_options(i)) { pick(i, (st_at(i) + 1) % st_options(i)); break; }
+            if (st_options(i)) { sm_roller.runs = 0; pick(i, (st_at(i) + 1) % st_options(i)); break; }
             st_do(i);
             d_left = d_band = d_dial = 1;
             break;
@@ -699,10 +750,11 @@ static void up_down(int d)
         film_list();
         pos.x = cur();
         pos.v = 0;
+        roll.runs = 0;
         turned();
     }
     else if (tab == TAB_PRINTS && count) { if (gr_move(d)) d_left = d_band = 1; }
-    else if (tab == TAB_SETTINGS && st_options(i)) pick(i, st_at(i) + d);
+    else if (tab == TAB_SETTINGS && st_options(i)) { sm_roller.runs = 0; pick(i, st_at(i) + d); }
 }
 
 static void star(void)
@@ -749,9 +801,112 @@ void dial_key(int k)
     }
 }
 
+/* ---------------------------------------------------------------- a finger */
+
+/* where x, y is on the dial's face, in things that go round on it: 0 level with its middle, 1 the next one down */
+static float around(int x, int y)
+{
+    float t = (float) (y - CY) / (CX - x), a = absf(t);
+    a = a > 1 ? 1.5707963f - a / (a * a + 0.28f) : a / (1 + 0.28f * a * a);         /* atan */
+    return (t < 0 ? -a : a) * (65536 / 6.2831853f / STEP);
+}
+
+/* the dial goes by what it had pointed at */
+static void passing(void)
+{
+    int to = (int) (clampf(roll.runs && absf(roll.goal - pos.x) < 0.6f ? roll.goal : pos.x, 0, count - 1) + 0.5f);
+    if (to != cur()) { at[tab] = to; turned(); }
+}
+
+/* which of these a finger on the page has hold of */
+enum { ON_DIAL, ON_CAN, ON_PRINTS, ON_OPTIONS, ON_PAGE };
+static int hold;
+
+static int hold_of(int x, int y)
+{
+    if (y >= BAND) return ON_PAGE;
+    if (x >= PANE - 14) return ON_DIAL;
+    return tab == TAB_PRINTS ? ON_PRINTS : tab == TAB_SETTINGS ? ON_OPTIONS : ON_CAN;
+}
+
+int dial_finger(int what, const struct finger *f)
+{
+    float last = count > 0 ? count - 1 : 0;
+    d_dial = 1;
+    switch (what)
+    {
+        case FG_DOWN:
+            hold = hold_of(f->x, f->y);
+            if (hold == ON_PRINTS) return count && gr_finger(what, f);
+            if (hold == ON_OPTIONS) return ui_roll_stop(&sm_roller, &sm);
+            return hold != ON_PAGE && ui_roll_stop(&roll, &pos);
+        case FG_TAP:
+            if (hold == ON_DIAL)
+            {
+                float d = around(f->x, f->y);
+                int n = (int) (d + (d < 0 ? -0.5f : 0.5f)), to = cur() + n;
+                if (n && to >= 0 && to < count) swing(n);
+            }
+            break;
+        case FG_DRAG:
+            if (hold != ON_DIAL && f->across) break;
+            if (hold == ON_DIAL) ui_roll_by(&roll, &pos, around(f->x - f->dx, f->y - f->dy) - around(f->x, f->y), 0, last);
+            if (hold == ON_CAN) ui_roll_by(&roll, &pos, -f->dy / 280.0f, 0, last);          /* as far apart as canisters() has them */
+            if (hold == ON_PRINTS && count) gr_finger(what, f);
+            if (hold == ON_OPTIONS) ui_roll_by(&sm_roller, &sm, -f->dy / (float) ROW, 0, sm_last());
+            if (hold <= ON_CAN) passing();
+            break;
+        case FG_DROP:
+        {
+            int d = hold != ON_DIAL && f->across ? ui_swipe(f->x - f->x0, f->vx) : 0;
+            if (hold == ON_DIAL)
+            {
+                /* how fast it goes round, from where the finger was a moment ago */
+                const float ms = 0.02f;
+                ui_roll_off(&roll, &pos, (around((int) (f->x - f->vx * ms), (int) (f->y - f->vy * ms)) - around(f->x, f->y)) / ms, 0, last, 1);
+            }
+            /* one at a time, however fast */
+            if (hold == ON_CAN) ui_roll_off(&roll, &pos, f->across ? 0 : clampf(-f->vy / 280, -1.5f, 1.5f), 0, last, 1);
+            if (hold == ON_PRINTS && count) gr_finger(what, f);
+            if (hold == ON_OPTIONS) ui_roll_off(&sm_roller, &sm, f->across ? 0 : -f->vy / ROW, 0, sm_last(), 1);
+            if (d && tab - d >= 0 && tab - d < TABS) go_tab(tab - d, 0);
+            break;
+        }
+    }
+    d_left = 1;
+    return 0;
+}
+
+void dial_spot(int id)
+{
+    int i = SPOT_AT(id);
+    if (id == KEY_STAR) { star(); return; }
+    switch (SPOT_KIND(id))
+    {
+        case SPOT_TAB: if (i != tab) go_tab(i, 0); break;
+        case SPOT_FILTER: if (tab == TAB_FILM) up_down(i - filter); break;
+        case SPOT_OPTION:
+            if (tab != TAB_SETTINGS) break;
+            /* the list stays where it is */
+            if (!sm_roller.runs) sm_roller.goal = sm_first;
+            sm_roller.runs = 1;
+            pick(cur(), i);
+            break;
+        case SPOT_PRINT:
+            if (tab != TAB_PRINTS || !count) break;
+            d_left = d_band = 1;
+            if (gr_touch(i)) press_set();
+            break;
+    }
+}
+
 int dial_update(int dt)
 {
-    int moving = spring_step(&pos, cur(), dt, 4.5f, 0.82f);
+    int moving = ui_roll_step(&roll, &pos, cur(), dt, 4.5f, 0.82f);
+    if (!moving) roll.runs = 0;
+    if (roll.runs) passing();
+    moving |= roll.held;
+    if (tab == TAB_SETTINGS && (ui_roll_step(&sm_roller, &sm, sm_first, dt, 3.0f, 0.95f) || sm_roller.held)) moving = d_left = 1;
     if (moving) { d_dial = 1; if (tab == TAB_FILM || tab == TAB_DARK) d_left = 1; }
     if (armed && (armed_t += dt) >= ARMED_MS) { armed = 0; d_left = d_band = 1; }
     if (down_at > 0 && ui_now - down_at >= 400) { down_at = -1; star(); }
@@ -761,8 +916,9 @@ int dial_update(int dt)
         else if (!moving && ui_settled() && gr_step()) moving = d_left = 1;
     }
     if (lit_t < 180) { lit_t += dt; moving = d_left = 1; }
-    if ((tab == TAB_FILM || tab == TAB_DARK) && count && !moving && ui_settled() && can_step())
-        moving = 1;
+    /* a finger that waits on a film sees its canister too */
+    int waits = roll.held && ui_roll_slow(&roll);
+    if ((tab == TAB_FILM || tab == TAB_DARK) && count && (!moving || waits) && ui_settled() && can_step(!moving)) moving = 1;
     if (d_dial || d_left) ui_damage(0, BAND);
     if (d_band) ui_damage(BAND, FOS_H);
     return moving || d_dial || d_left || d_band || armed || down_at;

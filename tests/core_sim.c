@@ -2,7 +2,7 @@
  * folder as the card, threads as the camera's tasks, a scripted keyboard, CHDK's RGBA layer, and the
  * camera's memory, handed out by CHDK's own allocator.
  *
- *   core_sim CARD_DIR SHOTS_DIR A.CR2 B.CR2 [again | sharp | dial | touch | keys "W .40 !films ..."]
+ *   core_sim CARD_DIR SHOTS_DIR A.CR2 B.CR2 [again | sharp | dial | touch | touch2 | other | keys "W .40 !films ..."]
  *
  * tests/build_core_sim.sh compiles the core against CHDK's headers and renames every CHDK function it
  * calls to ck_...; those are defined here and in core_sim_ck.c. The run goes through a whole roll the
@@ -10,8 +10,9 @@
  * delete them, change settings. "again" is the camera turned on once more with the same card, "sharp" a
  * new card, the sharp screen off and on after the shelf, and a roll developed with a language's file in
  * memory. Those three are in the Classic look. "dial" is a roll of 12 in the look with the dial, from
- * the film to its prints. "touch", in a build for it, is the touch test, and "keys" presses what it is
- * given, to look at a page. It fails when a key goes to the wrong side, the wrong screen shows (every
+ * the film to its prints. "touch" is a roll by finger alone in the look with the dial and "touch2" in the
+ * Classic look, "other" a firmware M-Film does not know the touch screen of, and "keys" presses and touches
+ * what it is given, to look at a page. It fails when a key goes to the wrong side, the wrong screen shows (every
  * text drawn is listed), a text is too small or cut short, a file is wrong, memory runs out, or the core
  * calls rename() or remove() (Canon's rename crashes the G7 X Mark II) or writes into A/DCIM. */
 
@@ -344,7 +345,7 @@ static char wrong[4096];
 extern const struct fos_font fos_font_c28;
 /* on pictures: the viewfinder's, a canister's (its film), and the label at power-on */
 static int pictured(const char *s) {
-    static const char *const t[] = { "WIND", "FILM", "f", "/36", "/12", "0", "125   f4   12", "35 MM FILM SYSTEM", "Portra 400  1/36",
+    static const char *const t[] = { "WIND", "FILM", "f", "/36", "/12", "0", "125   f4   12", "f4   12/36", "125  f4", "12/36", "35 MM FILM SYSTEM", "Portra 400  1/36",
                                      FOS_NAME, "WI-FI" };
     for (int i = 0; i < (int)(sizeof(t) / sizeof(*t)); ++i) if (!strcmp(s, t[i])) return 1;
     for (int i = 0; i < fos_nfilms; ++i) if (!strcmp(s, fos_films[i].name)) return 1;
@@ -415,6 +416,33 @@ static void *kbd_task(void *a) {
 static void wait_polls(int n) { int p = polls; while (polls - p < n) usleep(2000); }
 static void press(int k) { key_down[k] = 1; wait_polls(3); key_down[k] = 0; wait_polls(3); usleep(120000); }
 static void turn(int way) { dial = way; wait_polls(3); usleep(120000); }        /* 100 / 101 the rear dial, 102 / 103 the lens ring */
+
+/* ---- The touch screen, as Canon's driver has it ---- */
+
+struct sim_tp ck_sim_tp = { .runs = 1, .canon = 1, .events = 0x477708, .rom = { 0x10a18, 0xf92dc, 0x32880, 0x4378c } };
+static volatile int canon_felt;         /* Canon's screens were told of a finger */
+
+static void tp(int fingers, int x, int y) {
+    if (fingers) { ck_sim_tp.id = 1; ck_sim_tp.x = (short)x; ck_sim_tp.y = (short)y; }
+    ck_sim_tp.fingers = (unsigned char)fingers;
+    if (ck_sim_tp.canon) canon_felt = 1;
+    usleep(20000);                      /* it reads the screen fifty times a second */
+}
+static void touch_at(int x, int y) {
+    for (int i = 0; i < 4; ++i) tp(1, x + i % 2, y);        /* no finger is still */
+    tp(0, 0, 0);
+    usleep(200000);
+}
+/* from one place to another in ms; still: it stops there before it lets go */
+static void drag(int x0, int y0, int x1, int y1, int ms, int still) {
+    int n = ms / 20;
+    tp(1, x0, y0);
+    for (int i = 1; i <= n; ++i) tp(1, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n);
+    for (int i = 0; i < (still ? 10 : 0); ++i) tp(1, x1, y1);
+    tp(0, 0, 0);
+    usleep(200000);
+}
+
 /* a press Canon must not see any part of */
 static void press_ours(int k) {
     key_down[k] = 1;
@@ -748,86 +776,365 @@ static int sharp_after_shelf(void) {
     return done();
 }
 
-#ifdef MF_TOUCH_TEST
-char ck_sim_rom[SIM_ROM_BYTES];
-unsigned ck_sim_data[SIM_DATA_WORDS];
 
-/* what a finger on square i changes: a word in the first piece that is compared, and the last word of all */
-static void finger(int i) {
-    ck_sim_data[77] = i ? 1000 + i : 0;
-    ck_sim_data[SIM_DATA_WORDS - 1] = i;
+/* one finger more: another on the screen when the first has gone */
+static void tp_other(int x, int y) {
+    ck_sim_tp.id = 2; ck_sim_tp.x = (short)x; ck_sim_tp.y = (short)y;
+    usleep(20000);
 }
-
-static int touch(void) {
-    for (int i = 0; i < SIM_ROM_BYTES; ++i) ck_sim_rom[i] = (char)(i * 7 + i / 4096);
-    for (int i = 0; i < SIM_DATA_WORDS - 1; ++i) ck_sim_data[i] = i == 77 ? 0 : i * 3;
+/* the film in the middle, by its line of text; the button that says how many frames has it drawn again */
+static int film_now(int x, int y) {
+    hush();
+    touch_at(x, y);
+    usleep(200000);
+    for (int i = 0; i < fos_nfilms; ++i) if (heard(fos_films[i].desc)) return i;
+    return -1;
+}
+static void power_on(void) {
     start();
     core_spytask_can_start();
     ck_chdk_rgba = (unsigned char *)layer;
     CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
-    press(WIFI);
-    CHECK(wait_for("Touch test", 4000), "the touch test does not begin");
+    allowed_oom = 1;
+}
+
+/* a finger does it all, from the first film to the prints, in the look with the dial; Canon's screens hear
+ * nothing of it, and hear every finger there is while M-Film is closed */
+static int touch_dial(void) {
+    put_picture(100, "CR2");
+    power_on();
+    tp(1, 300, 200);
+    CHECK(canon_felt, "a finger before M-Film opens is not Canon's");
+    press_ours(WIFI);                               /* it is there still when M-Film opens */
+    CHECK(wait_for(DIAL, 6000), "the films after the boot animation");
+    CHECK(ck_sim_tp.canon == 1, "Canon's screens saw a finger come, and not go");
+    tp(1, 570, 440);
+    tp(0, 0, 0);
+    usleep(150000);
+    CHECK(!heard("of 36"), "a finger from before M-Film opened loads a film");
+    CHECK(ck_sim_tp.canon == 0, "Canon's screens are not kept out");
+    canon_felt = 0;
+
+    /* the dial: a name, its face, a fling, and a touch that stops it */
+    int first = film_now(334, 230);
+    touch_at(600, 288);
+    usleep(700000);
+    CHECK(film_now(334, 230) == first + 1, "a name touched is not in the middle");
+    drag(600, 274, 600, 154, 300, 1);
+    usleep(700000);
+    CHECK(film_now(334, 230) == first + 3, "the dial does not follow a finger");
+    CHECK(heard("36 frames"), "three touches of the length are not once round");
+    drag(600, 340, 600, 200, 120, 0);
+    usleep(1500000);
+    int flung = film_now(334, 230);
+    CHECK(flung > first + 6, "the dial does not go on by itself: %d", flung);
+    shot("touch-flung");
+    drag(600, 200, 600, 340, 100, 0);
+    usleep(100000);
+    touch_at(600, 214);
+    usleep(500000);
+    int stopped = film_now(334, 230);
+    usleep(900000);
+    CHECK(stopped > first && stopped < flung && film_now(334, 230) == stopped, "a touch does not stop the dial: %d", stopped);
+    drag(80, 260, 80, 90, 160, 0);
+    usleep(800000);
+    CHECK(film_now(334, 230) == stopped + 1, "the canister pushed up is not the next film");
+    for (int i = 0; i < 8; ++i) drag(600, 120, 600, 360, 100, 0);
+    usleep(1500000);
+    CHECK(film_now(334, 230) == first, "the dial does not end at its first film");
+
+    /* a button lets go of a finger that slides off it, and of one that isn't the same any more */
+    hush();
+    drag(570, 440, 570, 200, 200, 1);
+    tp(1, 570, 440);
+    tp(1, 571, 440);
+    tp_other(560, 440);
+    tp_other(560, 441);
+    tp(0, 0, 0);
+    usleep(700000);
+    CHECK(!heard("of 36") && !file_has("MFILM/ROLLS/ROLL_001.TXT", NULL), "a button pressed by a finger that left it");
+
+    /* the filters, a star and its page */
+    hush();
+    touch_at(188, 38);
+    CHECK(wait_for("Velvia 50", 1000), "the kinds of film");
+    touch_at(334, 130);
     usleep(300000);
-    shot("touch-ask");
-    press(MENU);
-    CHECK(wait_for(DIAL, 6000), "MENU does not go past it to the films");
-    CHECK(!file_has("MFILM/TOUCH/ROM.BIN", NULL), "written without being asked");
-    press(WIFI);
-    check_screen_gone("touch test not wanted");
     hush();
-    press(WIFI);
-    CHECK(wait_for("Touch test", 4000), "the touch test is not asked again");
-    press(SET);
-    CHECK(wait_for("Take your fingers off", 20000), "the camera's program is not copied");
-    press(SET);
-    CHECK(wait_for("Hold a finger on the square", 8000), "no first square");
-    for (int i = 1; i <= 5; ++i) {
-        usleep(300000);
-        if (i < 3) shot(i == 1 ? "touch-1" : "touch-2");
-        finger(i);
-        hush();
-        press(SET);
-        CHECK(wait_for(i < 5 ? "The next square" : "Take your fingers off", 8000), "nothing after square %d", i);
-    }
-    finger(0);
-    press(SET);
-    CHECK(wait_for("Done", 8000), "not done");
-    shot("touch-done");
+    touch_at(355, 30);
+    usleep(600000);
+    CHECK(!heard("No starred films"), "the star");
+    shot("touch-starred");
+    touch_at(30, 38);
+    usleep(600000);
+
+    /* a roll of 12, finished after five */
+    for (int i = 0; i < 3 && !heard("12 frames"); ++i) { hush(); touch_at(334, 230); usleep(200000); }
     hush();
-    press(SET);
-    CHECK(wait_for(DIAL, 6000), "the films after the touch test");
-    size_t n;
-    char *b = file_text("MFILM/TOUCH/ROM.BIN", &n);
-    CHECK(b && n == SIM_ROM_BYTES && !memcmp(b, ck_sim_rom, n), "ROM.BIN");
-    free(b);
-    b = file_text("MFILM/TOUCH/RAM.BIN", &n);
-    CHECK(b && n == sizeof(ck_sim_data) && !memcmp(b, ck_sim_data, n), "RAM.BIN");
-    free(b);
-    for (int i = 0; i <= 6; ++i) {
-        char name[40];
-        unsigned at[2] = { (unsigned)(unsigned long)&ck_sim_data[77], (unsigned)(unsigned long)&ck_sim_data[SIM_DATA_WORDS - 1] };
-        snprintf(name, sizeof(name), "MFILM/TOUCH/DIFF_%d.BIN", i);
-        b = file_text(name, &n);
-        unsigned *d = (unsigned *)b, v = (unsigned)i;
-        if (i == 0 || i == 6) CHECK(b && n == 0, "DIFF_%d with no finger: %d bytes", i, (int)n);
-        else CHECK(b && n == 16 && d[0] == at[0] && d[1] == 1000 + v && d[2] == at[1] && d[3] == v, "DIFF_%d: %d bytes", i, (int)n);
-        free(b);
-    }
-    CHECK(file_has("MFILM/TOUCH/DONE.TXT", "DIFF_5 640,400"), "DONE.TXT");
-    press(WIFI);
-    check_screen_gone("touch");
+    touch_at(570, 440);
+    CHECK(wait_for("of 12", 3000), "the amber button does not load");
+    touch_at(570, 440);
+    check_screen_gone("Shoot");
+    usleep(150000);
+    CHECK(ck_sim_tp.canon == 1, "Canon's screens hear nothing after M-Film has closed");
+    CHECK(!canon_felt, "Canon's screens felt a finger that was M-Film's");
+    tp(1, 300, 200);
+    tp(0, 0, 0);
+    CHECK(canon_felt, "a finger while shooting is not Canon's");
+    CHECK(!shutdown_held, "a finger on the viewfinder opens M-Film");
+    for (int i = 1; i <= 5; ++i) { shoot(100 + i); if (i < 5) press_ours(SET); }
+    press_ours(WIFI);
+    usleep(900000);
+    canon_felt = 0;
     hush();
+    touch_at(334, 270);
+    CHECK(wait_for("Press again", 2000), "the roll is finished without a question");
+    hush();
+    touch_at(334, 270);
+    CHECK(wait_for("is in the darkroom", 3000), "not finished");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# rewound"), "not finished on the card");
+
+    /* the darkroom, the question before it stops, and the prints */
+    hush();
+    touch_at(146, 435);
+    CHECK(wait_for("1 roll to develop", 3000), "the darkroom's tab");
+    hush();
+    touch_at(570, 440);
+    CHECK(wait_for("Frame 1 of 5", 8000), "it does not develop");
+    hush();
+    touch_at(570, 440);
+    CHECK(wait_for("Stop developing?", 3000), "it stops without a question");
+    shot("touch-stop");
+    touch_at(360, 60);                              /* beside the question: no */
+    CHECK(developed(0), "not developed");
+    usleep(1500000);
+    CHECK(heard("Lights on"), "the light stays off");
+    CHECK(file_has("MFILM/DARKROOM/R001/F05.BMP", NULL), "no fifth print");
+    hush();
+    touch_at(570, 440);
+    CHECK(wait_for("Print 1 of 5", 3000), "the prints");
+    usleep(900000);
+    hush();
+    drag(100, 330, 100, 60, 200, 1);                /* there is no more: it comes back */
+    usleep(900000);
+    CHECK(!heard("Print 2 of 5"), "a finger that scrolls has touched a print");
+    shot("touch-prints");
+    touch_at(100, 214);                             /* the first of the second row */
+    usleep(900000);
+    CHECK(heard("3"), "not the print that was touched");
+    shot("touch-print");
+    hush();
+    drag(560, 200, 260, 200, 200, 0);
+    usleep(900000);
+    CHECK(heard("4"), "sideways is not the next print");
+    shot("touch-next");
+    hush();
+    drag(360, 100, 360, 330, 200, 0);
+    CHECK(wait_for("Print 4 of 5", 3000), "down is not back to the prints");
+    hush();
+    drag(300, 200, 120, 200, 160, 0);
+    CHECK(wait_for("One big dial", 2000), "sideways is not the next page");
+    drag(560, 330, 560, 180, 160, 0);
+    usleep(1400000);
+    shot("touch-settings");
+    touch_at(30, 435);
+    CHECK(wait_for("Load", 2000), "the films' tab");
+    CHECK(!canon_felt, "Canon's screens felt a finger that was M-Film's");
+
+    /* closed by a key with a finger down: Canon's screens hear of the next one only */
+    tp(1, 300, 340);
     press(WIFI);
-    CHECK(wait_for(DIAL, 4000) && !heard("Touch test"), "the touch test comes back");
-    press(WIFI);
-    check_screen_gone("touch");
+    check_screen_gone("Wi-Fi with a finger down");
+    tp(1, 301, 340);
+    CHECK(ck_sim_tp.canon == 0 && !canon_felt, "Canon's screens see half a touch");
+    tp(0, 0, 0);
+    usleep(150000);
+    CHECK(ck_sim_tp.canon == 1, "Canon's screens hear nothing afterwards");
+
+    /* Canon's program turns its touches on while M-Film is open, and off: that is how they stay */
+    press_ours(WIFI);
+    usleep(300000);
+    ck_sim_tp.canon = 1;
+    usleep(150000);
+    CHECK(ck_sim_tp.canon == 0, "Canon's screens are not kept out for long");
+    ck_sim_tp.events = 0;
+    press_ours(WIFI);
+    check_screen_gone("Wi-Fi once more");
+    usleep(150000);
+    CHECK(ck_sim_tp.canon == 0, "touches turned on that Canon's program had turned off");
     return done();
 }
-#endif
+
+/* the same in the Classic look */
+static int touch_classic(void) {
+    put_picture(100, "CR2");
+    power_on();
+    press_ours(WIFI);
+    CHECK(wait_for(DIAL, 6000), "the films after the boot animation");
+    canon_felt = 0;
+    hush();
+    touch_at(360, 435);
+    CHECK(wait_for("One big dial", 2000), "the settings' tab");
+    hush();
+    touch_at(150, 160);
+    CHECK(wait_for("Look: Classic", 3000), "the other look");
+    hush();
+    touch_at(60, 30);
+    CHECK(wait_for(HOME, 3000), "< is not back");
+
+    /* the shelf: along it, a canister beside, the kinds of film, the sample */
+    hush();
+    touch_at(550, 130);
+    CHECK(wait_for("COLOUR", 3000), "the shelf");
+    usleep(900000);
+    int first = film_now(200, 430);
+    drag(460, 200, 310, 200, 300, 1);
+    usleep(800000);
+    CHECK(!strcmp(fos_films[film_now(200, 430)].name, "Ektar 100"), "the shelf does not follow a finger");
+    drag(600, 200, 300, 200, 120, 0);
+    usleep(1500000);
+    int flung = film_now(200, 430);
+    CHECK(flung > first + 3, "the shelf does not go on by itself: %d", flung);
+    touch_at(530, 200);
+    usleep(900000);
+    CHECK(film_now(200, 430) == flung + 1, "the canister beside is not in the middle");
+    shot("touch-shelf");
+    hush();
+    touch_at(250, 430);
+    usleep(400000);
+    CHECK(!heard("Sample.") , "the length is the sample");
+    touch_at(350, 430);
+    CHECK(wait_for("Sample.", 3000), "the sample");
+    hush();
+    drag(560, 200, 260, 200, 200, 0);
+    CHECK(wait_for("Sample.", 3000), "sideways is not the next sample");
+    shot("touch-sample");
+    touch_at(40, 435);
+    usleep(900000);
+    hush();
+    drag(360, 330, 360, 140, 160, 0);
+    usleep(900000);
+    CHECK(heard("Slide") || heard("Velvia 50"), "up is not the next shelf");
+    touch_at(550, 430);
+    for (int i = 0; i < 800 && shutdown_held; ++i) usleep(10000);
+    check_screen_gone("loaded");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "exposures"), "roll log");
+    CHECK(!canon_felt, "Canon's screens felt a finger that was M-Film's");
+    shoot(101);
+    press_ours(SET);
+    shoot(102);
+
+    /* the roll, rewound with a no first, and developed */
+    press_ours(WIFI);
+    usleep(900000);
+    canon_felt = 0;
+    hush();
+    touch_at(150, 200);
+    usleep(1200000);
+    shot("touch-roll");
+    hush();
+    press(RING);
+    usleep(700000);
+    CHECK(heard("unexposed"), "no question before a roll is finished");
+    hush();
+    touch_at(360, 40);                              /* beside it: no */
+    usleep(700000);
+    CHECK(!file_has("MFILM/ROLLS/ROLL_001.TXT", "# rewound"), "a touch beside the question is a yes");
+    press(RING);
+    usleep(700000);
+    hush();
+    touch_at(130, 415);
+    CHECK(wait_for(DEVELOPING, 8000), "not developed at once");
+    CHECK(developed(0), "not developed");
+    usleep(1500000);
+    CHECK(file_has("MFILM/DARKROOM/R001/F02.BMP", NULL), "no second print");
+    shot("touch-developed");
+    hush();
+    touch_at(590, 420);
+    usleep(1800000);
+    CHECK(heard("Roll 1, 2 prints"), "the prints");
+    touch_at(360, 200);                             /* the second */
+    usleep(1200000);
+    CHECK(heard("of 2"), "no print to look at");
+    drag(260, 200, 560, 200, 200, 0);
+    usleep(900000);
+    shot("touch-print-1");
+    drag(360, 100, 360, 330, 200, 0);
+    usleep(900000);
+    touch_at(40, 440);
+    usleep(900000);
+    shot("touch-darkroom");
+    hush();
+    touch_at(100, 430);
+    usleep(700000);
+    CHECK(heard("Delete the prints"), "no question before prints are deleted");
+    touch_at(360, 100);
+    usleep(700000);
+    CHECK(file_has("MFILM/DARKROOM/R001/F02.BMP", NULL), "a touch beside the question deletes");
+    touch_at(60, 30);
+    usleep(900000);
+
+    /* the settings: one with two, one with a page of its own */
+    hush();
+    touch_at(550, 410);
+    CHECK(wait_for("Date stamp", 3000), "the settings");
+    hush();
+    touch_at(200, 240);                             /* the one with a switch */
+    CHECK(wait_for("Date stamp: On", 2000), "a switch");
+    touch_at(200, 160);
+    CHECK(wait_for("Rangefinder", 2000), "the choices of the viewfinder");
+    hush();
+    touch_at(200, 165);
+    CHECK(wait_for("f4   12/36", 2000), "a choice of the viewfinder");
+    touch_at(200, 380);
+    shot("touch-options");
+    hush();
+    touch_at(60, 30);
+    CHECK(wait_for("Date stamp", 2000), "< is not back to the settings");
+    drag(200, 400, 200, 120, 200, 0);
+    usleep(1200000);
+    shot("touch-settings-end");
+    CHECK(!canon_felt, "Canon's screens felt a finger that was M-Film's");
+
+    /* Touch Operation off in Canon's menu: the driver stands still with what it read last, the keys go on */
+    ck_sim_tp.runs = 0;
+    hush();
+    touch_at(60, 30);
+    usleep(300000);
+    CHECK(!heard("Load film"), "a finger with the driver off");
+    press(MENU);
+    CHECK(wait_for(HOME, 3000), "MENU");
+    press(WIFI);
+    check_screen_gone("Wi-Fi");
+    CHECK(file_has("MFILM/MFILM.LOG", "Touch Operation"), "the log does not say so");
+    return done();
+}
+
+/* another firmware than the one the addresses are of: nothing of it is read or written, the keys work */
+static int other_firmware(void) {
+    ck_sim_tp.rom[1] += 4;
+    power_on();
+    press_ours(WIFI);
+    CHECK(wait_for(DIAL, 6000), "the films after the boot animation");
+    usleep(200000);
+    CHECK(ck_sim_tp.canon == 1, "the switch of another firmware");
+    hush();
+    touch_at(570, 440);
+    usleep(500000);
+    CHECK(!heard("of 36") && !file_has("MFILM/ROLLS/ROLL_001.TXT", NULL), "a finger with another firmware");
+    press(SET);
+    CHECK(wait_for("of 36", 3000), "SET");
+    press(SET);
+    check_screen_gone("Shoot");
+    CHECK(ck_sim_tp.canon == 1, "the switch of another firmware, at the end");
+    CHECK(file_has("MFILM/MFILM.LOG", "another firmware"), "the log does not say so");
+    return done();
+}
 
 /* keys from the command line, to look at any page: "W .40 !home R R S"
  *   L R U D  S(ET) M(ENU) P(LAYBACK) W(i-Fi) I (RING FUNC.)   H: DOWN held   T t: the wheel   G g: the lens ring
- *   .n: wait n tenths of a second   !name: a screenshot   Xn: a picture n   J: developed   m: memory */
+ *   .n: wait n tenths of a second   !name: a screenshot   Xn: a picture n   J: developed   m: memory
+ *   @x,y: a touch   @x,y>x,y/ms: a finger moves and lets go   @x,y=x,y/ms: it stops first   _x,y: a finger down   ^: up */
 static int keys_from(const char *s) {
     static const struct { char c; int key; } names[] = { { 'L', LEFT }, { 'R', RIGHT }, { 'U', UP }, { 'D', DOWN }, { 'S', SET }, { 'M', MENU },
                                                          { 'P', PLAYBACK }, { 'W', WIFI }, { 'I', RING } };
@@ -846,6 +1153,12 @@ static int keys_from(const char *s) {
         if (*t == 'H') { key_down[DOWN] = 1; usleep(700000); key_down[DOWN] = 0; wait_polls(3); }
         if (*t == 'T' || *t == 't') turn(*t == 'T' ? 101 : 100);
         if (*t == 'G' || *t == 'g') turn(*t == 'G' ? 103 : 102);
+        int a, b, c, d, ms;
+        if (sscanf(t, "@%d,%d>%d,%d/%d", &a, &b, &c, &d, &ms) == 5) drag(a, b, c, d, ms, 0);
+        else if (sscanf(t, "@%d,%d=%d,%d/%d", &a, &b, &c, &d, &ms) == 5) drag(a, b, c, d, ms, 1);
+        else if (sscanf(t, "@%d,%d", &a, &b) == 2) touch_at(a, b);
+        if (sscanf(t, "_%d,%d", &a, &b) == 2) tp(1, a, b);
+        if (*t == '^') tp(0, 0, 0);
         if (*t == 'J') CHECK(developed(0), "not developed");
         if (*t == 'm') memory("keys");
     }
@@ -1045,9 +1358,9 @@ int main(int argc, char **argv) {
     if (!card || !shots || !sample[0] || !sample[1]) { fprintf(stderr, "no such file or folder\n"); return 2; }
     if (getenv("SIM_EXMEM")) exmem_size = atoi(getenv("SIM_EXMEM")) * 1024;
     on_pc = getenv("SIM_HEAP") && !strcmp(getenv("SIM_HEAP"), "pc");
-#ifdef MF_TOUCH_TEST
-    if (argc > 5 && !strcmp(argv[5], "touch")) return touch();
-#endif
+    if (argc > 5 && !strcmp(argv[5], "touch")) return touch_dial();
+    if (argc > 5 && !strcmp(argv[5], "touch2")) return touch_classic();
+    if (argc > 5 && !strcmp(argv[5], "other")) return other_firmware();
     if (argc > 6 && !strcmp(argv[5], "keys")) return keys_from(argv[6]);
     if (argc > 5 && !strcmp(argv[5], "dial")) return dial_look();
     if (argc > 5) return !strcmp(argv[5], "sharp") ? sharp_after_shelf() : again();

@@ -1,6 +1,7 @@
 /* fos_touch.h: what the two looks of M-Film on a PowerShot share. Both are made for a finger: buttons
  * about 8 mm high (a screen of 720 x 480 on 3 inches has 11 pixels to the millimetre), 14 pixels between
- * them, nothing to read under 20 pixels.
+ * them, nothing to read under 20 pixels. Whatever a finger does a key does too, and its name is on the
+ * button: with gloves on, or with Canon's Touch Operation off, nothing is out of reach.
  *
  *   Dial      a new layout: one big dial under the right thumb turns through the films, the rolls, the
  *             prints and the settings (fos_dial.c)
@@ -18,11 +19,75 @@ enum { LOOK_DIAL, LOOK_CLASSIC };
 /* fos_tfont.c: Barlow Condensed 42, 35, 28 and 118 (digits), Barlow Bold 32 and SemiBold 23 */
 extern const struct fos_font fos_font_c42, fos_font_c35, fos_font_c28, fos_font_n118, fos_font_b32, fos_font_s23;
 
+/* ---- a finger ----
+ *
+ * mf_touch.c says where it is (fos_port_touch) and fos_ui_run hands it to ui_touch. What can be touched is a
+ * spot: a button makes one of itself as it is drawn, with its key for a name, and touching it is that key;
+ * a page makes its own (SPOT) and is told which was touched (its _spot function). A spot is gone with what is
+ * drawn over it or with ui_bg_restore, so what shows and what can be touched are the same. What is no spot,
+ * and every finger that moves, is the page's as well (its _finger function): dials, shelves and lists go with
+ * the finger and run on when it lets go (struct roller). */
+
+struct fos_touch { int what, x, y, ms; };
+enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_LOST };  /* LOST: no telling where it went */
+int  fos_port_touch(struct fos_touch *t);               /* 1: what it did next */
+void ui_touch(const struct fos_touch *t);
+int  ui_finger_on(void);
+
+#define SPOT(kind, i)   ((kind) << 10 | (i))            /* kind from 1, i to 1023 */
+#define SPOT_KIND(id)   ((id) >> 10)
+#define SPOT_AT(id)     ((id) & 1023)
+void ui_spot(int x, int y, int w, int h, int id);       /* only what of it the canvas's clip leaves */
+/* what follows covers all there is, up to the next whole ui_bg_restore: a question, a photograph */
+void ui_spots_over(void);
+void ui_spots_wiped(int x, int y, int w, int h);        /* fos_ui.c: ui_bg_restore */
+void ui_spots_baked_off(void);                          /* those made while drawing into ui_bg stay until this */
+
+struct finger
+{
+    int x0, y0, x, y;                                   /* where it came down, where it is */
+    int dx, dy;                                         /* moved by, since the page was told last */
+    int across;                                         /* it set out sideways */
+    float vx, vy;                                       /* let go at so many pixels a second */
+};
+/* FG_DOWN: to be answered with 1 when it has stopped something that moved, then it is no tap */
+enum { FG_DOWN, FG_TAP, FG_DRAG, FG_DROP };
+/* fos_ui.c: the page that shows */
+int  ui_page_finger(int what, const struct finger *f);
+void ui_page_spot(int id);
+void ui_page_key(int key);
+/* and the pages */
+int  shelf_finger(int what, const struct finger *f);
+int  page_finger(int what, const struct finger *f);
+int  dark_finger(int what, const struct finger *f);
+int  develop_finger(int what, const struct finger *f);
+int  prints_finger(int what, const struct finger *f);
+int  dial_finger(int what, const struct finger *f);
+void shelf_spot(int id);
+void home_spot(int id);
+void page_spot(int id);
+void dark_spot(int id);
+void prints_spot(int id);
+void dial_spot(int id);
+/* FG_DROP: a swipe. -1 to the left or up, 1 to the right or down, 0 none */
+int  ui_swipe(int moved, float speed);
+
+/* what a finger moves, s in things: it goes with the finger, a third as far past either end (lo, hi), and let
+ * go it runs on for as long as it was fast. runs: it is on its way to goal, or stays where a finger has left
+ * it, until the page clears it (a key moved something) */
+struct roller { float goal; int held, runs; float was, pace; };
+int  ui_roll_stop(struct roller *r, struct spring *s);  /* FG_DOWN: 1 when it moved */
+void ui_roll_by(struct roller *r, struct spring *s, float d, float lo, float hi);
+void ui_roll_off(struct roller *r, struct spring *s, float v, float lo, float hi, int whole);   /* whole: ends at one */
+/* a frame of it, towards rest when no finger has a say. 1 while it moves */
+int  ui_roll_step(struct roller *r, struct spring *s, float rest, int dt, float hz, float zeta);
+int  ui_roll_slow(const struct roller *r);              /* a pause of a frame or two would not be seen */
+
 /* ---- buttons ---- */
 
 enum { BTN_AMBER, BTN_DARK, BTN_PANEL, BTN_LIGHT, BTN_RED, BTN_LAMP, BTN_ROOM };
 /* a button: its label, a line under it (or 0), and the key that does the same (FK_*, KEY_STAR, or 0),
- * drawn on it as a small key; lit for a moment when that key is pressed */
+ * drawn on it as a small key; lit under a finger, and for a moment when that key is pressed */
 #define KEY_STAR 0x200                                  /* DOWN held */
 void ui_button(int x, int y, int w, int h, int r, int kind, const char *label, const char *sub, int key);
 fcol ui_button_ink(int kind);
@@ -30,9 +95,9 @@ fcol ui_button_ink(int kind);
 void ui_button_face(int x, int y, int w, int h, int r, int kind, int key);
 int  ui_key(int x, int cy, int key, fcol c);            /* a key's name in its outline, x its left; its width */
 int  ui_key_w(int key);
-/* fos_ui.c: a key went down (0: another screen). ui_pressed: it was that one, a moment ago */
+/* fos_ui.c: a key went down (0: another screen). ui_pressed: this key or spot has to be drawn lit */
 void ui_press(int key);
-int  ui_pressed(int key);
+int  ui_pressed(int id);
 int  ui_press_change(void);                             /* 1 when a button has to be drawn lit, or no longer */
 
 void ui_back(int x, int cy, fcol c);                    /* < */
@@ -44,7 +109,7 @@ void ui_brand(void);                                    /* the name, top left */
 void ui_camera(int cx, int cy, fcol c);
 /* text over a photograph in one of its fixed colours (PX_*, fos_dev.h), centred at cx */
 void ui_photo_ink(const struct fos_font *f, int cx, int y, const char *s, int px);
-void ui_top(const char *title);                         /* Classic's top line: back, the page's name, the film, the clock */
+void ui_top(const char *title);                         /* Classic's top line: back, the page's name, the clock */
 /* s in the first of the fonts it fits w in, cut short in the last */
 int  ui_text_in(const struct fos_font *const *fonts, int x, int y, const char *s, fcol c, int alpha, int w);
 /* the same for a name on its own, centred at cx */
@@ -106,6 +171,9 @@ int  gr_print(void);                                    /* there is a print of i
 int  gr_glide(int dt);                                  /* 1 while the grid moves */
 int  gr_step(void);                                     /* reads one picture that is missing; 1 when it did */
 void gr_draw(void);
+#define SPOT_PRINT 9                                    /* one picture of it: its frame */
+int  gr_touch(int no);                                  /* that one is chosen; 1 when there is a print of it */
+int  gr_finger(int what, const struct finger *f);       /* scrolls it; as a page's _finger */
 /* prints_enter: the print of one frame, from the Prints page of the dial */
 #define PRINTS_FRAME(no) ((no) << 20)
 
@@ -119,6 +187,7 @@ const char *st_option(int i, int k, char *b, int size);
 const char *st_note(int i, int k);                      /* what an option means, or 0 */
 int  st_at(int i);                                      /* the option now */
 void st_pick(int i, int k);
+int  st_codes(int i, int x, int y, int w);               /* the codes to scan, and how high they are */
 const char *st_action(int i);                           /* what SET does on one without options, or 0 */
 void st_do(int i);
 

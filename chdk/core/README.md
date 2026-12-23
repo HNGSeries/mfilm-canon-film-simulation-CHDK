@@ -22,7 +22,8 @@ Canon's CaptSeq, ExpDrv and FileWrite tasks run as Canon made them: CHDK replace
 | `mf_libc.c` | The few C library functions neither Canon nor CHDK has |
 | `fos_dial.c` | The look *Dial*: films, darkroom, prints, settings and developing around one large dial |
 | `fos_home.inc`, `fos_room.inc` | The look *Classic*: Home, the roll, settings (in `fos_pages.c`) and the darkroom (in `fos_dark.c`) with large rows and buttons. The shelf's layout is in `filmos.patch` |
-| `fos_touch.c` | Drawn by both: buttons, the sheet that asks, canisters kept for the dial, text in lines |
+| `mf_touch.c` | The touch screen: where the first finger is, taken from Canon's driver |
+| `fos_touch.c` | Used by both looks: what a finger does (taps, what it moves, how that comes to rest), buttons, the sheet that asks, canisters kept for the dial, text in lines |
 | `fos_tfont.c`, `mktfont.py` | The larger letters (Barlow, SIL OFL, as in the film OS), and the script that makes them |
 | `chdk.patch`, `filmos.patch` | The changes to the two sources above |
 
@@ -33,9 +34,9 @@ Settings > **Look** changes between them at once, and it is remembered. Both use
 - **Dial** (at first): what is chosen is on the left, and a large dial on the right goes through the films, the rolls, the prints and the settings.
 - **Classic**: M-Film's pages as on an EOS camera (Home, the shelf with its canisters, the darkroom), with buttons for a finger.
 
-Rules they were checked against (2026-12-23, with the ui-ux-pro-max checklist): no text under 20 px but in pictures, no English text cut short, targets of at least 78 px with 14 px between the main ones, contrast of at least 4.5:1, one amber button to a page, which is always **SET**, the key's name on every button, nothing that only a held key or a swipe can do but the star, and what cannot be undone asked a second time. `tests/core_sim.c` checks the first two on every page it goes through.
+Rules they were checked against (2026-12-23, with the ui-ux-pro-max checklist): no text under 20 px but in pictures, no English text cut short, targets of at least 78 px with 14 px between the main ones, contrast of at least 4.5:1, one amber button to a page, which is always **SET**, the key's name on every button, nothing that only a swipe can do, and what cannot be undone asked a second time. `tests/core_sim.c` checks the first two on every page it goes through.
 
-**A finger does nothing yet**: the pages are made for one, but how this camera reads its touch screen is not known (*Touch* below). Keys and rings do everything.
+**A finger or the keys**, whichever is nearer: each does everything. What can be touched is told where it is drawn (`ui_button`, `ui_spot`), so the two are never apart, and what is drawn over it takes the finger. A button does what its key does, when the finger is lifted on it. What moves (the dial, the shelf, lists, prints) stays under the finger, slows down after it, and stops at a touch. The gestures are in [the camera's guide](../../docs/G7XMARKII-TEST.md).
 
 ## What this camera made different
 
@@ -44,7 +45,7 @@ Rules they were checked against (2026-12-23, with the ui-ux-pro-max checklist): 
 - **Saving.** Canon's `RenameFile_Fut` crashes this camera (data abort, `ROMLOG` of 2026-12-23), so a print is kept in memory until it is complete and then written once with `open` / `write` / `close`. The core never calls `rename` or `remove`, and writes nothing in `A/DCIM`. "Delete" in the darkroom empties a print's file; RAW files are deleted in Canon's playback.
 - **Screen.** M-Film gives the camera a layer of its own at the full 720 x 480, as Canon's own is (`SCREEN` in the log of 2026-12-23). Its address has to be a multiple of 256: at one of 64, the camera showed the picture 16 pixels too far to the right. With Settings > Advanced > Screen colour > *Sharp screen* off, and on HDMI, it is CHDK's layer of 360 x 240, doubled each way by the camera. The layer is in M-Film's own memory: `umalloc` is Canon's heap, which has not the 1.35 MB.
 - **LiveView keeps Canon's colours**: there is no known way to change them on this camera. The film is in the print.
-- **Touch.** CHDK has none on this camera, and M-Film does not use it yet. A build with `MF_TOUCH_TEST=1` starts with a test (`mf_touch.c`) that copies the camera's program and what a finger changes in its memory to `MFILM/TOUCH`, to find out how. Those files are for the camera's owner; they are never put into this repository.
+- **Touch.** CHDK has none on this camera. Canon's driver keeps how many fingers there are and where the first one is in the camera's memory, in 720 x 480; `mf_touch.c` reads that every 10 ms and calls nothing of Canon's. One word there is Canon's switch for its own screens, which M-Film holds off while it is open, and changes only when no finger is on the screen. The addresses are those of firmware 1.01a and 1.01b, found with a test on a camera (2026-12-23; the test is in this file's history); four words of the camera's program are compared first, and with another firmware, or with *Touch Operation* off in Canon's menu, M-Film has its keys only.
 - **ISO.** Loading a film does not change the camera's ISO. Settings > *Film ISO: Locked* does; that call has not been tried on this camera, so it is off.
 - **Not there**, because the camera has nothing to match: lens profiles of adapted lenses, orientation, exposure simulation, flash, the camera's language, hiding Canon's graphics.
 
@@ -57,6 +58,6 @@ bash chdk/build_core.sh          # build/core/card and the zip
 python tests/run_pc_tests.py     # that, and the core against a pretend camera
 ```
 
-`tests/core_sim.c` runs this core on a PC against a pretend camera: a folder as the card, a scripted keyboard, CHDK's allocator in heaps as large as the camera's (5 MB, and 4 MB for a camera that gives no more), and the screen saved as pictures. It shoots, develops and deletes a whole roll in each look, turns the camera off and on, and fails when a key goes to the wrong side, a print is wrong, memory runs out, or the core renames or deletes a file or writes in `A/DCIM`.
+`tests/core_sim.c` runs this core on a PC against a pretend camera: a folder as the card, a scripted keyboard, CHDK's allocator in heaps as large as the camera's (5 MB, and 4 MB for a camera that gives no more), and the screen saved as pictures. It shoots, develops and deletes a whole roll in each look, by keys and by finger, turns the camera off and on, and fails when a key goes to the wrong side, a print is wrong, memory runs out, or the core renames or deletes a file or writes in `A/DCIM`.
 
 **On a camera** (2026-12-23, firmware 1.01b, build `cefd35a`): starts from the card, ready 1.7 s after power-on, 34 frames a second, a roll of 8 frames shot and developed in 14 to 20 s each. The sharp screen works there since build `d8f1347`, a little slower. **Not seen there yet:** the two looks, the lab's own memory, the sharp screen's place, the fifth megabyte and a sharp darkroom (all after `d8f1347`), *Film ISO: Locked*, video.

@@ -35,7 +35,20 @@ Needed again only after the card is formatted. Use a card of **32 GB or less**, 
 
 **The camera starts with its LED blinking and Wi-Fi opens nothing:** the `MFILM/DATA` folder is missing or was not copied whole.
 
-## 3. The keys
+## 3. Fingers and keys
+
+Touch what you see: buttons, names, canisters, rows, prints. Whatever moves follows the finger, and goes on a little when you let go. Canon's menu > **Touch Operation** has to be on (*Standard* or *Sensitive*); with it off, M-Film has its keys only.
+
+| Finger | *Dial* | *Classic* |
+|---|---|---|
+| Tap | A name on the dial brings it to the middle; the pages at the bottom, the kinds of film at the top, the choice of a setting, a print | A row, a canister (the middle one: its sample photograph), a kind of film, a setting (a switch turns, the others open their choices), a print |
+| Drag, fling | The dial; the canister up or down: one film; the prints and choices: scroll | The shelf sideways, up or down: another kind of film; lists and prints: scroll |
+| Sideways on the left part | The next page | On the sheet of prints: another roll |
+| On a print or a sample, both looks | Sideways: the next one. Down: back. Tap: the bar at the bottom | The same |
+| On a question, both looks | Beside it: no | The same |
+
+While M-Film is open Canon's own screens do not feel the finger; while you shoot, the screen is Canon's, with its touch focus and shutter.
+
 
 Every button on the screen names its key. The amber one is always **SET**; **RING** is the button beside the lens ring.
 
@@ -74,20 +87,10 @@ Canon menu: image quality **RAW** or **RAW + JPEG**, *File Numbering* **Continuo
 | 8 | Off, on, **Wi-Fi** | The same roll, frame count and settings |
 | 9 | Look at the left edge of the screen in M-Film | Nothing of the right edge there. *Sharp screen* is on by itself; Settings > Advanced > *Screen colour* turns it off |
 | 10 | Look along the shelf, change the language, shoot and develop | The prints come out, whatever was open before |
-| 11 | Settings > *Look*: *Classic*. Steps 3 to 6 again | Home, the shelf and the darkroom with large buttons; everything loaded, shot and developed before is there |
-| 12 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera |
-
-## Touch test (test builds only)
-
-A build whose id ends in `-touch` starts with a test the first time **Wi-Fi** is pressed. It finds out how the camera reads its touch screen; M-Film itself does not use touch yet.
-
-1. **SET**. The camera's program is copied to the card (32 MB, about a minute). Leave the camera on.
-2. Fingers off the screen, **SET**.
-3. Hold a finger on each of the five squares and press **SET** with the other hand. The square turns red for a moment while the camera saves.
-4. Fingers off, **SET**, and "Done". The test does not come back; **MENU** at the start puts it off to the next time.
-
-Send the folder `MFILM/TOUCH` as a zip. It contains Canon's firmware from your own camera: do not publish it.
+| 11 | A finger: turn the dial, tap a name, tap **Load**; in the darkroom tap a print, swipe to the next, swipe down | What is under the finger moves with it, a tap hits what it points at, also at the edges; after **Shoot**, Canon's touch focus works as before |
+| 12 | Settings > *Look*: *Classic*. Steps 3 to 6 and 11 again | Home, the shelf and the darkroom with large buttons; everything loaded, shot and developed before is there |
+| 13 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera |
 
 ## What to send back
 
-`MFILM/MFILM.LOG`, one print, and a photo of any screen that looks wrong. In the log: `READY after` is how long after power-on M-Film was ready, `film os: ... a second` how smooth it ran, `memory` lines how much was left, `SCREEN` lines describe Canon's screen layer.
+`MFILM/MFILM.LOG`, one print, and a photo of any screen that looks wrong. In the log: `READY after` is how long after power-on M-Film was ready, `film os: ... a second` how smooth it ran, `memory` lines how much was left, `SCREEN` lines describe Canon's screen layer, `touch` how many fingers M-Film felt and whether Canon's touch driver runs.

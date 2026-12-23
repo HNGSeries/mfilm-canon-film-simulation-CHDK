@@ -20,33 +20,254 @@ static const struct { fcol face, lit, ink, sub; } kinds[] =
 
 fcol ui_button_ink(int kind) { return kinds[kind].ink; }
 
-/* the key pressed last: a button that has it is lit for LIT_MS */
+/* what can be touched, in the order it was drawn */
+#define SPOTS 48
+static struct { int16_t x, y, w, h; uint16_t id; uint8_t baked; } spot[SPOTS];
+static int nspots, over;                                /* only those from over on can be touched */
+
+/* 1 when x, y is on it or at most by pixels from it */
+static int on_spot(int i, int x, int y, int by)
+{
+    return x >= spot[i].x - by && x < spot[i].x + spot[i].w + by && y >= spot[i].y - by && y < spot[i].y + spot[i].h + by;
+}
+
+static void spots_off(int x, int y, int w, int h, int baked)
+{
+    int n = 0;
+    for (int i = 0; i < nspots; i++)
+    {
+        int cx = spot[i].x + spot[i].w / 2, cy = spot[i].y + spot[i].h / 2;
+        if (spot[i].baked <= baked && i >= over && cx >= x && cx < x + w && cy >= y && cy < y + h) continue;
+        if (n < i) spot[n] = spot[i];
+        n++;
+    }
+    nspots = n;
+}
+
+void ui_spot(int x, int y, int w, int h, int id)
+{
+    int x1 = x + w, y1 = y + h;
+    if (x < cv->cx0) x = cv->cx0;
+    if (y < cv->cy0) y = cv->cy0;
+    if (x1 > cv->cx1) x1 = cv->cx1;
+    if (y1 > cv->cy1) y1 = cv->cy1;
+    if (!id || x1 <= x || y1 <= y) return;
+    spots_off(x, y, x1 - x, y1 - y, 1);
+    if (nspots < SPOTS) spot[nspots++] = (typeof(spot[0])) { x, y, x1 - x, y1 - y, id, cv->px == ui_bg };
+}
+
+/* fos_ui.c, ui_bg_restore: what was drawn there is gone */
+void ui_spots_wiped(int x, int y, int w, int h)
+{
+    if (w >= FOS_W && h >= FOS_H)
+    {
+        /* all of it, and so what covered the rest */
+        if (over) nspots = over;
+        over = 0;
+    }
+    spots_off(x, y, w, h, 0);
+}
+
+void ui_spots_over(void)
+{
+    if (over) nspots = over;                            /* again: in place of the last time */
+    else over = nspots;
+    if (!over && nspots < SPOTS) { spot[0] = (typeof(spot[0])) { -1, -1, 0, 0, 0, 1 }; nspots = over = 1; }
+}
+
+void ui_spots_baked_off(void)
+{
+    int n = 0;
+    for (int i = 0; i < nspots; i++)
+        if (!spot[i].baked) spot[n++] = spot[i];
+    nspots = n;
+    over = 0;
+}
+
+static int has_spot(int id)
+{
+    for (int i = over; i < nspots; i++)
+        if (spot[i].id == id) return 1;
+    return 0;
+}
+
+/* the finger: on what, and whether it has set out from where it came down */
+#define SLOP    16                                      /* pixels it may stray in a tap: 1.4 mm */
+#define STRAY   18                                      /* and off a button that it is on */
+#define WAIT_MS 70                                      /* a row is lit then: a finger that moves the list lights none */
+#define TRAIL   6
+static struct finger fg;
+static struct
+{
+    int on, moved, at, inside, stopped, since;          /* at: the spot, or 0 */
+    int16_t x, y, w, h;                                 /* that spot */
+    int n; struct { int x, y, ms; } trail[TRAIL];
+} ft;
+
+static int is_button(int id) { return id && id <= KEY_STAR; }
+
+int ui_finger_on(void) { return ft.on; }
+
+/* the key pressed last, or the spot touched: lit for LIT_MS */
 #define LIT_MS 140
-static int press_key, press_at, press_lit;
-static unsigned shown;                                  /* the keys there are buttons for on this screen */
-#define KEY_BIT(key) (1u << ((key) == KEY_STAR ? 31 : (key)))
+static int press_key, press_at, lit_drawn;
+
+static int lit_now(void)
+{
+    if (ft.on && ft.at && ft.inside && !ft.stopped && (is_button(ft.at) || ui_now - ft.since > WAIT_MS)) return ft.at;
+    return ui_now - press_at < LIT_MS ? press_key : 0;
+}
 
 void ui_press(int key)
 {
-    if (!key) { shown = 0; press_lit = 0; }
-    press_key = key && shown & KEY_BIT(key) ? key : 0;
+    if (!key) { nspots = over = 0; lit_drawn = 0; ft.on = 0; }
+    press_key = key && has_spot(key) ? key : 0;
     press_at = ui_now;
-    if (press_key) press_lit = -1;
 }
 
-int ui_pressed(int key)
-{
-    return key && key == press_key && ui_now - press_at < LIT_MS;
-}
+int ui_pressed(int id) { return id && id == lit_now(); }
 
 int ui_press_change(void)
 {
-    int lit = press_key && ui_now - press_at < LIT_MS;
-    if (lit == press_lit) return 0;
-    press_lit = lit;
-    if (!lit) press_key = 0;
+    int lit = lit_now();
+    if (lit == lit_drawn) return 0;
+    lit_drawn = lit;
     return 1;
 }
+
+/* how fast it was over the last tenth of a second; nothing when it had stopped before it let go */
+static void trail(int x, int y, int ms)
+{
+    if (ft.n == TRAIL) memmove(&ft.trail[0], &ft.trail[1], sizeof(ft.trail[0]) * --ft.n);
+    ft.trail[ft.n].x = x; ft.trail[ft.n].y = y; ft.trail[ft.n++].ms = ms;
+}
+
+static void speed(int ms)
+{
+    fg.vx = fg.vy = 0;
+    if (ft.n < 2 || ms - ft.trail[ft.n - 1].ms > 60) return;
+    int a = ft.n - 1, b = a;
+    while (a > 0 && ft.trail[b].ms - ft.trail[a - 1].ms <= 100) a--;
+    int t = ft.trail[b].ms - ft.trail[a].ms;
+    if (t <= 0) return;
+    fg.vx = (ft.trail[b].x - ft.trail[a].x) * 1000.0f / t;
+    fg.vy = (ft.trail[b].y - ft.trail[a].y) * 1000.0f / t;
+}
+
+static void come_down(const struct fos_touch *t)
+{
+    memset(&ft, 0, sizeof(ft));
+    fg = (struct finger) { t->x, t->y, t->x, t->y, 0, 0, 0, 0, 0 };
+    ft.on = 1;
+    ft.since = ui_now;
+    trail(t->x, t->y, t->ms);
+    for (int by = 0; by <= 8 && !ft.at; by += 8)        /* on it, or just beside it */
+        for (int i = nspots - 1; i >= over && !ft.at; i--)
+            if (spot[i].id && on_spot(i, t->x, t->y, by))
+            {
+                ft.at = spot[i].id;
+                ft.x = spot[i].x; ft.y = spot[i].y; ft.w = spot[i].w; ft.h = spot[i].h;
+            }
+    ft.inside = 1;
+    ft.stopped = ui_page_finger(FG_DOWN, &fg);
+}
+
+static void move(const struct fos_touch *t)
+{
+    fg.dx += t->x - fg.x; fg.dy += t->y - fg.y;
+    fg.x = t->x; fg.y = t->y;
+    trail(t->x, t->y, t->ms);
+    if (is_button(ft.at))
+    {
+        ft.inside = t->x >= ft.x - STRAY && t->x < ft.x + ft.w + STRAY && t->y >= ft.y - STRAY && t->y < ft.y + ft.h + STRAY;
+        return;
+    }
+    int dx = fg.x - fg.x0, dy = fg.y - fg.y0;
+    if (!ft.moved)
+    {
+        if (dx * dx + dy * dy < SLOP * SLOP) return;
+        ft.moved = 1;
+        ft.inside = 0;
+        fg.across = (dx < 0 ? -dx : dx) > (dy < 0 ? -dy : dy);
+        /* from here on, or what it moves would jump */
+        fg.dx = fg.dy = 0;
+    }
+    ui_page_finger(FG_DRAG, &fg);
+    fg.dx = fg.dy = 0;
+}
+
+void ui_touch(const struct fos_touch *t)
+{
+    if (t->what == TOUCH_DOWN) { come_down(t); return; }
+    if (!ft.on) return;
+    if (t->what == TOUCH_MOVE) { move(t); return; }
+    int id = ft.at, tap = t->what == TOUCH_UP && !ft.stopped && ft.inside && !ft.moved;
+    ft.on = 0;
+    if (ft.moved)
+    {
+        if (t->what == TOUCH_UP) speed(t->ms); else fg.vx = fg.vy = 0;
+        ui_page_finger(FG_DROP, &fg);
+    }
+    else if (ft.stopped) ui_page_finger(FG_DROP, &fg);  /* what it stopped goes to its place */
+    if (!tap) return;
+    if (!id) { ui_page_finger(FG_TAP, &fg); return; }
+    ui_press(id);
+    if (is_button(id) && id != KEY_STAR) ui_page_key(id);
+    else ui_page_spot(id);
+}
+
+int ui_swipe(int moved, float speed)
+{
+    if ((moved < 0) != (speed < 0) && (speed > 150 || speed < -150)) return 0;     /* back again */
+    if (moved > 90 || (moved > 20 && speed > 350)) return 1;
+    if (moved < -90 || (moved < -20 && speed < -350)) return -1;
+    return 0;
+}
+
+int ui_roll_stop(struct roller *r, struct spring *s)
+{
+    int moved = s->v > 0.6f || s->v < -0.6f;
+    if (moved) { r->held = 1; s->v = 0; }
+    return moved;
+}
+
+void ui_roll_by(struct roller *r, struct spring *s, float d, float lo, float hi)
+{
+    if ((s->x < lo && d < 0) || (s->x > hi && d > 0)) d /= 3;
+    s->x += d;
+    s->v = 0;
+    r->held = 1;
+    r->runs = 0;
+}
+
+/* it slows down as if in oil: a spring that begins at the speed it has, COAST seconds of that away from its goal */
+#define COAST 0.35f
+void ui_roll_off(struct roller *r, struct spring *s, float v, float lo, float hi, int whole)
+{
+    float to = clampf(s->x + v * COAST, lo, hi);
+    if (whole) to = (int) (to + 1000.5f) - 1000;
+    r->held = 0;
+    r->runs = 1;
+    r->goal = to;
+    s->v = s->x < lo || s->x > hi ? 0 : v;
+}
+
+int ui_roll_step(struct roller *r, struct spring *s, float rest, int dt, float hz, float zeta)
+{
+    /* how fast it has been these last frames, in things a second */
+    float pace = (s->x - r->was) * 1000 / (dt > 0 ? dt : 1);
+    if (pace < 0) pace = -pace;
+    r->was = s->x;
+    r->pace = pace > 20 ? 20 : pace > r->pace * 0.8f ? pace : r->pace * 0.8f;
+    if (r->held && ft.on) return 0;                     /* ui_roll_by has moved it */
+    r->held = 0;
+    if (!r->runs) return spring_step(s, rest, dt, hz, zeta);
+    float far = r->goal - s->x;
+    if (far > 0.6f || far < -0.6f) return spring_step(s, r->goal, dt, 1 / (6.2831853f * COAST), 1);
+    return spring_step(s, r->goal, dt, hz, zeta < 0.9f ? 0.9f : zeta);
+}
+
+int ui_roll_slow(const struct roller *r) { return r->pace < 1.5f; }
 
 static const char *key_word(int key)
 {
@@ -87,7 +308,7 @@ int ui_key(int x, int cy, int key, fcol c)
 void ui_button_face(int x, int y, int w, int h, int r, int kind, int key)
 {
     fcol c = ui_pressed(key) ? kinds[kind].lit : kinds[kind].face;
-    if (key) shown |= KEY_BIT(key);
+    if (key) ui_spot(x, y, w, h, key);
     if (r) fos_rrect(cv, x, y, w, h, r, c, OPAQUE);
     else fos_fill(cv, x, y, w, h, c);
 }
@@ -269,6 +490,7 @@ void ui_top(const char *title)
     ui_back(28, 30, C_ACCENT);
     fos_text(cv, &fos_font_mdb, 52, 37, title, C_TEXT, OPAQUE, 32);
     ui_clock(37, C_TEXT);
+    ui_spot(0, 0, 240, 62, FK_MENU);
 }
 
 /* ---------------------------------------------------------------- a question */
@@ -283,6 +505,8 @@ void ui_ask(float s, const char *title, const char *body, const char *yes, const
     ui_text_in((const struct fos_font *const[]) { &fos_font_b32, &fos_font_lg, 0 }, 32, y + 42, title, C_TEXT, OPAQUE, FOS_W - 64);
     ui_text_wrap(&fos_font_md, 32, y + 72, 25, FOS_W - 64, 2, body, FC(RAMP_GRAY, 196));
     int n = alt ? 3 : 2, gap = 14, w = (FOS_W - 48 - gap * (n - 1)) / n, x = 24, by = y + ASK_H - 98;
+    ui_spots_over();
+    ui_spot(0, 0, FOS_W, y, FK_MENU);                   /* beside the question is no */
     /* all of them alike */
     int small = narrow(w, yes, FK_SET) || narrow(w, no, FK_MENU) || (alt && narrow(w, alt, FK_INFO));
     button(x, by, w, 84, 12, kind, yes, 0, FK_SET, small);
@@ -341,7 +565,7 @@ int ui_can_make(int film, int exposures, int cx, int floor, int scale)
     fos_port_free(box);
     if (k->s) ui_can_done(film);
     ui_paint_ms += fos_port_ms() - t0;
-    return k->s ? 1 : -1;
+    return k->s ? 0 : -1;
 }
 
 int ui_can_put(int film, int exposures, int cx, int floor, int scale, int dy, int light)

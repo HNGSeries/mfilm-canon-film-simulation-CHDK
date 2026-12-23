@@ -30,9 +30,9 @@ void dk_time(char *buf, int size, int frames) { format_eta(buf, size, frames, ms
 
 int dk_raws(int i)
 {
-    static int of = -1, left;               /* the card is read for it: the roll asked for last is kept */
-    if (of != rolls[i].number) { of = rolls[i].number; left = fos_lab_left(of, dm->frames); }
-    return left;
+    /* the card is read for it, once for each roll */
+    if (raws_left[i] < 0) raws_left[i] = fos_lab_left(rolls[i].number, dm->frames);
+    return raws_left[i];
 }
 
 void dk_develop(int i)
@@ -74,20 +74,50 @@ static void dark_bake()
     ui_to_bg(0);
 }
 
+#define SPOT_ROLL 1
+#define SPOT_MARK 2
+
+/* a roll touched is the one chosen, and once more shows its prints; its mark is a touch of its own */
+void dark_spot(int id)
+{
+    int i = SPOT_AT(id);
+    if (dk_ask || dk_doing || i >= nrolls) return;
+    if (SPOT_KIND(id) == SPOT_MARK) marked[i] ^= 1;
+    else if (i == dk_sel && !is_waiting(&rolls[i]) && !rolls[i].in_camera && has_prints(&rolls[i])) { dark_key(FK_SET); return; }
+    dk_sel = i;
+    /* the list stays where it is, as far as all of this one shows */
+    int top = dk_roller.runs ? (int) dk_roller.goal : (int) (dk_scroll.x + 0.5f);
+    dk_roller.runs = 1;
+    dk_roller.goal = fos_clamp(top, i - DK_ROWS + 1, i);
+    ui_damage(DK_Y - 4, FOS_H);
+}
+
+int dark_finger(int what, const struct finger *f)
+{
+    float last = nrolls > DK_ROWS ? nrolls - DK_ROWS : 0;
+    if (dk_ask || dk_doing || !nrolls) return 0;
+    switch (what)
+    {
+        case FG_DOWN: return ui_roll_stop(&dk_roller, &dk_scroll);
+        case FG_DRAG: if (!f->across) ui_roll_by(&dk_roller, &dk_scroll, -f->dy / (float) DK_ROW, 0, last); break;
+        case FG_DROP: ui_roll_off(&dk_roller, &dk_scroll, f->across ? 0 : -f->vy / DK_ROW, 0, last, 1); break;
+    }
+    ui_damage(DK_Y - 4, DK_Y1 + 4);
+    return 0;
+}
+
 /* which rolls the list shows, wholly or in part */
 static int row_shown(int i, float top) { return i > top - 1 && i < top + (DK_Y1 - DK_Y) / (float) DK_ROW; }
 
 /* at rest: the next little canister that is missing. 1 when there was one to make */
 static int row_cans()
 {
-    static int failed = -1;
     for (int i = 0; i < nrolls; i++)
     {
         if (!row_shown(i, dk_scroll.x) || rolls[i].gone[0]) continue;
         int r = ui_can_make(rolls[i].film, rolls[i].exposures, 60, 200, CAN_S);
         if (r > 0) continue;
-        if (r < 0) { if (failed == i) return 0; failed = i; return 0; }
-        return 1;
+        return !r;
     }
     return 0;
 }
@@ -97,7 +127,8 @@ static void dark_row(int i, int y)
     const struct fos_lab_roll *r = &rolls[i];
     int sel = i == dk_sel, cy = y + ROW_H / 2, rx = DK_X + DK_W - 24, waiting = is_waiting(r);
     char b[200];
-    fos_rrect(cv, DK_X, y, DK_W, ROW_H, 12, FC(RAMP_GRAY, sel ? 40 : 24), OPAQUE);
+    fos_rrect(cv, DK_X, y, DK_W, ROW_H, 12, FC(RAMP_GRAY, ui_pressed(SPOT(SPOT_ROLL, i)) ? 58 : sel ? 40 : 24), OPAQUE);
+    ui_spot(DK_X, y, DK_W, ROW_H, SPOT(SPOT_ROLL, i));
     if (sel) fos_rrect_line(cv, DK_X, y, DK_W, ROW_H, 12, 3, C_ACCENT, OPAQUE);
     if (r->gone[0] || !ui_can_put(r->film, r->exposures, DK_X + 44, y + 77, CAN_S, 0, 256))
         fos_rrect_line(cv, DK_X + 28, y + 16, 32, 56, 5, 2, FC(RAMP_GRAY, 90), OPAQUE);
@@ -108,6 +139,7 @@ static void dark_row(int i, int y)
         int cx = rx - 20;
         if (marked[i]) { fos_disc(cv, cx * 256, cy * 256, 21 * 256, C_ACCENT, OPAQUE); ui_tick(cx, cy, 10, FC(RAMP_GRAY, 12)); }
         else fos_ring(cv, cx * 256, cy * 256, 21 * 256, 3 * 256, FC(RAMP_GRAY, 130), OPAQUE);
+        ui_spot(cx - 54, y, DK_X + DK_W - cx + 54, ROW_H, SPOT(SPOT_MARK, i));
         room -= 60;
     }
     else if (!waiting)
@@ -119,7 +151,7 @@ static void dark_row(int i, int y)
     }
     fos_text_fit(cv, &fos_font_lg, x, cy - 3, dk_name(i), C_TEXT, OPAQUE, 0, room);
     if (r->developed && waiting) snprintf(b, sizeof(b), T("Roll %d, %d of %d developed"), r->number, r->developed, r->shot);
-    else snprintf(b, sizeof(b), T("Roll %d, %d frames, %s"), r->number, r->shot, dk_date(i));
+    else snprintf(b, sizeof(b), T(r->shot == 1 ? "Roll %d, %d frame, %s" : "Roll %d, %d frames, %s"), r->number, r->shot, dk_date(i));
     fos_text_fit(cv, &fos_font_md, x, cy + 25, b, SOFT, OPAQUE, 0, room);
 }
 
@@ -202,7 +234,7 @@ void dark_draw()
     {
         int h = DK_Y1 - DK_Y;
         fos_rrect(cv, 710, DK_Y, 4, h, 2, FC(RAMP_GRAY, 34), OPAQUE);
-        fos_rrect(cv, 710, DK_Y + (int) (dk_scroll.x * h / nrolls), 4, h * DK_ROWS / nrolls, 2, FC(RAMP_GRAY, 130), OPAQUE);
+        fos_rrect(cv, 710, DK_Y + (int) (clampf(dk_scroll.x, 0, nrolls - DK_ROWS) * h / nrolls), 4, h * DK_ROWS / nrolls, 2, FC(RAMP_GRAY, 130), OPAQUE);
     }
     ui_damage(DK_Y - 2, DK_Y1);
     if (sheet) dark_sheet();
@@ -340,12 +372,20 @@ static void develop_hints()
         if (dv_look != LOOK_DIAL)
         {
             int kw = ui_key(PNL_X, y - 30, FK_INFO, SL(190));
+            ui_spot(PNL_X, y - 56, PNL_W, 54, FK_INFO);
             fos_text_fit(cv, &fos_font_md, PNL_X + kw + 10, y - 23, dv_dimmed ? T("Light the screen") : T("Dim the screen"), SL(190), OPAQUE, 0, PNL_W - kw - 10);
         }
     }
     else if (done_frames > failed_frames) ui_button(x, y, w, h, r, lamp, dv_look == LOOK_DIAL ? T("See the prints") : T("Prints"), 0, FK_SET);
     else ui_button(x, y, w, h, r, BTN_ROOM, T("Back"), 0, FK_MENU);
     ui_damage(y - 56, y + h);
+}
+
+/* a dimmed screen lights up wherever it is touched */
+int develop_finger(int what, const struct finger *f)
+{
+    if (what == FG_TAP && dv_dimmed) develop_key(FK_INFO);
+    return 0;
 }
 
 static void room_battery()
@@ -409,12 +449,32 @@ static struct spring gr_top;            /* rows gone off the top */
 static unsigned gr_clock;
 static int gr_cols, gr_w, gr_h, gr_gap, gr_view;
 
+static struct roller gr_roller;         /* gr_top, with a finger on it */
+
+/* the first and the last place of gr_top; the same, half way, when all the rows fit */
+static float gr_most()
+{
+    int rows = (gr_n + gr_cols - 1) / gr_cols;
+    return rows - (float) (gr_view + gr_gap) / (gr_h + gr_gap);
+}
+
 static float gr_goal()
 {
     /* the row of the one chosen in the middle, as far as there are rows */
-    int rows = (gr_n + gr_cols - 1) / gr_cols, row = (gr_cur - 1) / gr_cols;
-    float fit = (float) (gr_view + gr_gap) / (gr_h + gr_gap), most = rows - fit;
-    return clampf(row + 0.5f - fit / 2, most < 0 ? most / 2 : 0, most < 0 ? most / 2 : most);
+    float most = gr_most(), fit = (float) (gr_view + gr_gap) / (gr_h + gr_gap);
+    return clampf((gr_cur - 1) / gr_cols + 0.5f - fit / 2, most < 0 ? most / 2 : 0, most < 0 ? most / 2 : most);
+}
+
+int gr_finger(int what, const struct finger *f)
+{
+    float most = gr_most(), lo = most < 0 ? most / 2 : 0, hi = most < 0 ? most / 2 : most, row = gr_h + gr_gap;
+    switch (what)
+    {
+        case FG_DOWN: return ui_roll_stop(&gr_roller, &gr_top);
+        case FG_DRAG: if (!f->across) ui_roll_by(&gr_roller, &gr_top, -f->dy / row, lo, hi); break;
+        case FG_DROP: ui_roll_off(&gr_roller, &gr_top, f->across ? 0 : -f->vy / row, lo, hi, 0); break;
+    }
+    return 0;
 }
 
 void gr_close(void)
@@ -433,6 +493,7 @@ void gr_open(int i)
     gr_cur = fos_clamp(gr_cur, 1, gr_n > 0 ? gr_n : 1);
     for (int k = 0; k < GR_MAX; k++) gr[k].no = 0;
     gr_top.x = gr_goal(); gr_top.v = 0;
+    gr_roller.runs = 0;
 }
 
 int gr_at(void) { return gr_cur; }
@@ -442,9 +503,18 @@ int gr_print(void) { return gr_n && !gr_none[gr_cur]; }
 int gr_move(int d)
 {
     int to = gr_cur + d;
+    gr_roller.runs = 0;
     if (to < 1 || to > gr_n) return 0;
     gr_cur = to;
     return 1;
+}
+
+int gr_touch(int no)
+{
+    gr_cur = fos_clamp(no, 1, gr_n);
+    gr_roller.goal = gr_roller.runs ? gr_roller.goal : gr_top.x;        /* it stays where it is */
+    gr_roller.runs = 1;
+    return gr_print();
 }
 
 static int gr_y(int no) { return (int) (((no - 1) / gr_cols - gr_top.x) * (gr_h + gr_gap) + 0.5f); }
@@ -458,7 +528,7 @@ static int gr_slot(int no)
 }
 
 /* 1 while the grid moves */
-int gr_glide(int dt) { return spring_step(&gr_top, gr_goal(), dt, 3.0f, 0.95f); }
+int gr_glide(int dt) { return ui_roll_step(&gr_roller, &gr_top, gr_goal(), dt, 3.0f, 0.95f) | gr_roller.held; }
 
 /* reads the next picture that is missing of those that show; 1 when there was one */
 int gr_step(void)
@@ -507,7 +577,9 @@ void gr_draw(void)
             fos_text_c(cv, &fos_font_c42, x + gr_w / 2, y + gr_h / 2 + (gr_none[no] ? 0 : 14), b, FC(RAMP_GRAY, 90), OPAQUE, 0);
             if (gr_none[no]) fos_text_c(cv, &fos_font_md, x + gr_w / 2, y + gr_h / 2 + 32, T("Not developed"), FC(RAMP_GRAY, 170), OPAQUE, 0);
         }
-        if (no == gr_cur)
+        ui_spot(x, y, gr_w, gr_h, SPOT(SPOT_PRINT, no));
+        if (ui_pressed(SPOT(SPOT_PRINT, no))) fos_rrect_line(cv, x, y, gr_w, gr_h, 1, 8, C_ACCENT, OPAQUE);
+        else if (no == gr_cur)
         {
             fos_rrect_line(cv, x + 4, y + 4, gr_w - 8, gr_h - 8, 1, 2, FC(RAMP_GRAY, 0), OPAQUE);
             fos_rrect_line(cv, x, y, gr_w, gr_h, 1, 4, C_ACCENT, OPAQUE);
@@ -523,6 +595,7 @@ enum { PV_GRID, PV_IN, PV_SHOW, PV_OUT, PV_NONE };
 static int pv_state, pv_t, pv_to;       /* PV_OUT: 0 to the grid, or the frame that comes next */
 static int pv_roll, pv_alone, pv_left;  /* leaving the film OS once it is black */
 static int pv_bar, pv_bar_t, pv_have, pv_dirty;
+static struct spring pv_x;              /* the print goes sideways with the finger */
 #define BAR_H (ui_dial_look() ? 88 : 80)
 #define BAR_MS 3000
 
@@ -546,6 +619,7 @@ static void pv_load(int no)
         fos_port_log(msg);
     }
     gr_cur = no;
+    pv_x.x = pv_x.v = 0;
     pv_state = PV_IN;
     pv_t = 0;
     pv_dirty = 1;
@@ -625,6 +699,14 @@ static int next_roll(int dir)
     return i >= 0 ? i : prints_roll_at(dir > 0 ? 0 : nrolls - 1, dir);
 }
 
+/* the frame beside the one that shows, 0: there is none */
+static int pv_beside(int d)
+{
+    int to = gr_cur + d;
+    while (to >= 1 && to <= gr_n && gr_none[to]) to += d;
+    return to >= 1 && to <= gr_n ? to : 0;
+}
+
 void prints_key(int k)
 {
     if (k == FK_HOME && (pv_state == PV_GRID || pv_state == PV_NONE)) { ui_leave(); return; }
@@ -654,15 +736,54 @@ void prints_key(int k)
             break;
         case PV_SHOW:
         {
-            int d = k == FK_LEFT || k == FK_WHEEL_L || k == FK_UP ? -1 : k == FK_RIGHT || k == FK_WHEEL_R || k == FK_DOWN ? 1 : 0, to = gr_cur + d;
-            while (d && to >= 1 && to <= gr_n && gr_none[to]) to += d;
-            if (d && to >= 1 && to <= gr_n) pv_out(to, 0);
+            int d = k == FK_LEFT || k == FK_WHEEL_L || k == FK_UP ? -1 : k == FK_RIGHT || k == FK_WHEEL_R || k == FK_DOWN ? 1 : 0;
+            if (d && pv_beside(d)) pv_out(pv_beside(d), 0);
             else if (k == FK_SET || k == FK_INFO) { pv_bar = !pv_bar; pv_bar_t = 0; pv_dirty = 1; }
             else if (k == FK_MENU) pv_out(0, 0);
             else if (k == FK_PLAY || k == FK_HOME) pv_out(0, 1);
             break;
         }
     }
+}
+
+void prints_spot(int id)
+{
+    if (pv_state != PV_GRID || SPOT_KIND(id) != SPOT_PRINT) return;
+    if (gr_touch(SPOT_AT(id))) pv_open(gr_cur);
+    else ui_clobbered = 1;
+}
+
+/* the grid: up and down it scrolls, sideways the other rolls. A print: sideways the next one, down back to the
+ * grid, and a touch takes the bar away or brings it */
+int prints_finger(int what, const struct finger *f)
+{
+    static int dragged;                 /* sideways, on a print */
+    int d = what != FG_DROP ? 0 : f->across ? ui_swipe(f->x - f->x0, f->vx) : ui_swipe(f->y - f->y0, f->vy);
+    if (pv_state == PV_GRID)
+    {
+        int stopped = gr_finger(what, f);
+        if (d && f->across) prints_key(d < 0 ? FK_WHEEL_R : FK_WHEEL_L);
+        ui_clobbered |= what != FG_DOWN;
+        return stopped;
+    }
+    if (what == FG_DOWN) dragged = 0;
+    if (pv_state != PV_SHOW) return 0;
+    switch (what)
+    {
+        case FG_TAP: prints_key(FK_SET); break;
+        case FG_DRAG:
+            if (!f->across) break;
+            dragged = 1;
+            pv_x.x += pv_beside(pv_x.x + f->dx < 0 ? 1 : -1) ? f->dx : f->dx / 3.0f;
+            pv_x.v = 0;
+            pv_dirty = 1;
+            break;
+        case FG_DROP:
+            if (d && dragged) prints_key(d < 0 ? FK_RIGHT : FK_LEFT);
+            else if (d > 0 && !f->across) prints_key(FK_MENU);
+            break;
+    }
+    return 0;
 }
 
 int prints_update(int dt)
@@ -693,6 +814,7 @@ int prints_update(int dt)
             else { gr_open(pv_roll); ui_clobbered = 1; }
             return 1;
         case PV_SHOW:
+            if (pv_x.x && !ui_finger_on()) { spring_step(&pv_x, 0, dt, 4.0f, 1); pv_dirty = 1; }
             /* the bar goes after a while on its own */
             if (pv_bar && (pv_bar_t += dt) >= BAR_MS) { pv_bar = 0; pv_dirty = 1; return 1; }
             return pv_dirty;
@@ -725,6 +847,7 @@ static void print_bar()
 {
     int y = FOS_H - BAR_H, no = gr_cur, x = 104;
     char b[96];
+    ui_spot(0, y, 88, BAR_H, FK_MENU);
     for (int j = y; j < FOS_H; j++)
     {
         memset(&cv->px[j * cv->pitch], ui_pressed(FK_MENU) ? PX_G1 : PX_LINE, 88);
@@ -763,7 +886,12 @@ void prints_draw()
     if (!pv_dirty && !ui_clobbered) return;
     pv_dirty = ui_clobbered = 0;
     ui_damage_all();
-    if (pv_have) memcpy(cv->px, pv_print.px, FOS_W * FOS_H);
+    ui_spots_over();
+    int dx = fos_clamp((int) pv_x.x, -FOS_W, FOS_W), w = FOS_W - (dx < 0 ? -dx : dx);
+    if (dx) memset(cv->px, PX_BLACK, FOS_W * FOS_H);
+    if (pv_have && !dx) memcpy(cv->px, pv_print.px, FOS_W * FOS_H);
+    else if (pv_have)
+        for (int y = 0; y < FOS_H; y++) memcpy(&cv->px[y * FOS_W + (dx > 0 ? dx : 0)], &pv_print.px[y * FOS_W + (dx < 0 ? -dx : 0)], w);
     else
     {
         memset(cv->px, PX_BLACK, FOS_W * FOS_H);

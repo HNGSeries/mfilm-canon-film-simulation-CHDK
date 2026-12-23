@@ -177,16 +177,17 @@ def chdk_module():
     sh(f"CHDK_SRC='{chdk_src}' MFILM_EOS='{os.environ['MFILM_EOS']}' MF_CARD_DIR='{os.environ.get('MF_CARD_DIR', '')}' "
        "bash chdk/build_core.sh build/core")
     print("=== The core against a pretend camera (tests/core_sim.c) ===")
-    sh("SIM_SAN= bash tests/build_core_sim.sh build/sim build/core && bash tests/build_core_sim.sh build/simsan build/core && "
-       "MF_TOUCH_TEST=1 bash tests/build_core_sim.sh build/simtouch build/core")
+    sh("SIM_SAN= bash tests/build_core_sim.sh build/sim build/core && bash tests/build_core_sim.sh build/simsan build/core")
     go = "./build/{0}/core_sim build/{0}/card build/{0}/shots build/{0}/a.CR2 build/{0}/b.CR2"
-    sh("for d in sim simsan simsharp simfour simtouch simdial simdialsan; do rm -rf build/$d/card build/$d/shots; mkdir -p build/$d/shots; cp -r build/core/card build/$d/card; done; "
+    sh("for d in sim simsan simsharp simfour simtouch simtouch2 simother simdial simdialsan; do rm -rf build/$d/card build/$d/shots; mkdir -p build/$d/shots; cp -r build/core/card build/$d/card; done; "
        "(SIM_HEAP=pc " + go.format("simsan") + " && SIM_HEAP=pc ./build/simsan/core_sim build/simdialsan/card build/simdialsan/shots "
        "build/simsan/a.CR2 build/simsan/b.CR2 dial) > build/simsan/out.txt 2>&1 & "   # at the same time: they are the slowest
        "./build/sim/core_sim build/simdial/card build/simdial/shots build/sim/a.CR2 build/sim/b.CR2 dial && "
        "./build/sim/core_sim build/simsharp/card build/simsharp/shots build/sim/a.CR2 build/sim/b.CR2 sharp && "
        "SIM_EXMEM=4096 ./build/sim/core_sim build/simfour/card build/simfour/shots build/sim/a.CR2 build/sim/b.CR2 sharp && "
-       + go.format("simtouch") + " touch && "
+       "./build/sim/core_sim build/simother/card build/simother/shots build/sim/a.CR2 build/sim/b.CR2 other && "
+       "./build/sim/core_sim build/simtouch/card build/simtouch/shots build/sim/a.CR2 build/sim/b.CR2 touch && "
+       "./build/sim/core_sim build/simtouch2/card build/simtouch2/shots build/sim/a.CR2 build/sim/b.CR2 touch2 && "
        + go.format("sim") + " && " + go.format("sim") + " again; ok=$?; wait $! || ok=1; echo '--- under the sanitizers'; cat build/simsan/out.txt; exit $ok")
 
 

@@ -28,6 +28,7 @@ static char home_dark[48];              /* what waits in the darkroom */
 
 static int home_h() { return (CARD_H + LIST_GAP) / home_n - LIST_GAP; }
 static float home_y(float i) { return CARD_Y + i * (home_h() + LIST_GAP); }
+#define SPOT_ROW 1                      /* a row, here and in the settings */
 
 static void home_layout(int want)
 {
@@ -57,6 +58,7 @@ static void home_card()
     int cx = CARD_X + CARD_W / 2, y = CARD_Y + 272;
     char b[96];
     fos_rrect(cv, CARD_X, CARD_Y, CARD_W, CARD_H, 16, FC(RAMP_GRAY, 16), OPAQUE);
+    ui_spot(CARD_X, CARD_Y, CARD_W, CARD_H, ui_roll.loaded ? FK_LEFT : SPOT(SPOT_ROW, 0));      /* 0: load a film */
     if (!ui_roll.loaded)
     {
         fos_rrect_line(cv, cx - 44, CARD_Y + 72, 88, 146, 14, 2, FC(RAMP_GRAY, 70), OPAQUE);
@@ -132,6 +134,14 @@ void home_key(int k)
     }
 }
 
+void home_spot(int id)
+{
+    if (SPOT_KIND(id) != SPOT_ROW) return;
+    home_sel = SPOT_AT(id);
+    home_dirty |= HD_LIST;
+    home_open(home_rows[home_sel]);
+}
+
 int home_update(int dt)
 {
     home_t += dt;
@@ -183,7 +193,9 @@ static void home_list()
     int h = home_h(), y = (int) (home_y(home_hl.x) + 0.5f);
     for (int i = 0; i < home_n; i++)
     {
-        fos_rrect(cv, LIST_X, (int) home_y(i), LIST_W, h, 14, FC(RAMP_GRAY, 28), OPAQUE);
+        int id = SPOT(SPOT_ROW, i);
+        fos_rrect(cv, LIST_X, (int) home_y(i), LIST_W, h, 14, FC(RAMP_GRAY, ui_pressed(id) ? 58 : 28), OPAQUE);
+        ui_spot(LIST_X, (int) home_y(i), LIST_W, h, id);
         home_row(i, 0);
     }
     /* the one chosen: amber, gliding from row to row, and what it is over is written dark on it */
@@ -205,6 +217,7 @@ void home_draw()
         ui_bg_restore(0, 0, FOS_W, FOS_H);
         ui_damage_all();
         what = HD_CAN | HD_LIST;
+        if (ui_pressed(FK_LEFT)) fos_rrect_line(cv, CARD_X, CARD_Y, CARD_W, CARD_H, 16, 3, C_ACCENT, OPAQUE);
     }
     if (what & HD_CAN)
     {
@@ -227,11 +240,20 @@ void home_draw()
 
 /* ---------------------------------------------------------------- settings */
 
+static int opt_count(const struct item *it);
+static int opt_at(const struct item *it);
+static const char *opt_text(const struct item *it, int k, char *b, int size);
+static const char *opt_note(const struct item *it, int k);
+static void opt_pick(const struct item *it, int k);
+
+static int rows_n() { return picking ? opt_count(&pages[page].items[page_sel]) : pages[page].n; }
+static int rows_at() { return picking ? opt_at(&pages[page].items[page_sel]) : page_sel; }
+
 static void page_bake()
 {
     ui_bg_plain();
     ui_to_bg(1);
-    ui_top(T(pages[page].title));
+    ui_top(T(picking ? pages[page].items[page_sel].label : pages[page].title));
     fos_rrect(cv, PV_X, PV_Y, PV_W, PV_H, 16, FC(RAMP_GRAY, 16), OPAQUE);
     ui_to_bg(0);
 }
@@ -278,6 +300,74 @@ static void page_row(const struct item *it, int i, int y, int sel)
     ui_text_in(f, P_X + 22, base, b, soft, OPAQUE, room);
 }
 
+/* A setting with more than two options, once its row is touched: they are the rows, the panel beside them
+ * shows what the one picked does, and < is back to the settings. */
+static void option_row(const struct item *it, int k, int y, int on)
+{
+    char b[96];
+    const char *note = opt_note(it, k);
+    int cy = y + P_ROW_H / 2, room = P_W - 22 - 64;
+    fos_text_fit(cv, &fos_font_s23, P_X + 22, note ? cy - 4 : cy + 8, opt_text(it, k, b, sizeof(b)), on ? C_ACCENT : C_TEXT, OPAQUE, 0, room);
+    if (note) fos_text_fit(cv, &fos_font_md, P_X + 22, cy + 22, note, FC(RAMP_GRAY, 196), OPAQUE, 0, room);
+    if (on) ui_tick(P_X + P_W - 34, cy, 12, C_ACCENT);
+}
+
+static void pick_open(int on)
+{
+    static int top;                     /* of the settings, meanwhile */
+    if (on) top = page_top;
+    picking = on;
+    page_top = on ? fos_clamp(rows_at() - P_ROWS / 2, 0, rows_n() > P_ROWS ? rows_n() - P_ROWS : 0) : top;
+    page_hl.x = rows_at(); page_hl.v = 0;
+    page_scroll.x = page_top; page_scroll.v = 0;
+    roll.runs = 0;
+    page_bake();
+    page_damage(D_ALL);
+}
+
+static void pick_option(int k)
+{
+    const struct item *it = &pages[page].items[page_sel];
+    opt_pick(it, fos_clamp(k, 0, opt_count(it) - 1));
+    if (page_settled()) page_bake();
+    page_damage(D_ALL);
+}
+
+static void pick_key(int k)
+{
+    switch (k)
+    {
+        case FK_UP: case FK_LEFT: case FK_WHEEL_L:    pick_option(rows_at() - 1); break;
+        case FK_DOWN: case FK_RIGHT: case FK_WHEEL_R: pick_option(rows_at() + 1); break;
+        case FK_HOME: case FK_PLAY: ui_leave(); return;
+        default: pick_open(0); return;
+    }
+    if (rows_at() < page_top) page_top = rows_at();
+    if (rows_at() >= page_top + P_ROWS) page_top = rows_at() - P_ROWS + 1;
+}
+
+void page_spot(int id)
+{
+    if (SPOT_KIND(id) != SPOT_ROW) return;
+    if (picking) { pick_option(SPOT_AT(id)); return; }
+    page_sel = SPOT_AT(id);
+    if (opt_count(&pages[page].items[page_sel]) > 2) pick_open(1);
+    else { page_key(FK_SET); page_damage(D_LIST | D_PREV); }
+}
+
+int page_finger(int what, const struct finger *f)
+{
+    float last = rows_n() > P_ROWS ? rows_n() - P_ROWS : 0;
+    switch (what)
+    {
+        case FG_DOWN: return ui_roll_stop(&roll, &page_scroll);
+        case FG_DRAG: if (!f->across) ui_roll_by(&roll, &page_scroll, -f->dy / (float) P_ROW_H, 0, last); break;
+        case FG_DROP: ui_roll_off(&roll, &page_scroll, f->across ? 0 : -f->vy / P_ROW_H, 0, last, 1); page_top = (int) roll.goal; break;
+    }
+    page_damage(D_LIST);
+    return 0;
+}
+
 /* the picture of a setting, at the top of the panel, and how high it is (0: it has none) */
 static int preview(const struct item *it)
 {
@@ -311,7 +401,7 @@ static void page_panel(const struct item *it)
 void page_draw()
 {
     const struct item *items = pages[page].items;
-    int n = pages[page].n, what = ui_clobbered ? D_ALL : pg_dirty;
+    int n = rows_n(), at = rows_at(), what = ui_clobbered ? D_ALL : pg_dirty;
     pg_dirty = 0;
     if (what & D_ALL)
     {
@@ -337,8 +427,11 @@ void page_draw()
     {
         int y = P_LIST_Y + (int) ((i - top) * P_ROW_H + 0.5f);
         if (y <= P_LIST_Y - P_ROW_H || y >= P_LIST_Y + P_ROWS * P_ROW_H) continue;
-        page_row(&items[i], i, y, i == page_sel);
-        if (i < n - 1 && i != page_sel && i + 1 != page_sel) fos_fill(cv, P_X + 22, y + P_ROW_H, P_W - 44, 1, FC(RAMP_GRAY, 38));
+        ui_spot(P_X, y, P_W, P_ROW_H, SPOT(SPOT_ROW, i));
+        if (ui_pressed(SPOT(SPOT_ROW, i))) fos_rrect(cv, P_X, y, P_W, P_ROW_H, 12, FC(RAMP_GRAY, 58), OPAQUE);
+        if (picking) option_row(&items[page_sel], i, y, i == at);
+        else page_row(&items[i], i, y, i == at);
+        if (i < n - 1 && i != at && i + 1 != at) fos_fill(cv, P_X + 22, y + P_ROW_H, P_W - 44, 1, FC(RAMP_GRAY, 38));
     }
     *cv = save;
     /* how far down the list is */
@@ -346,7 +439,7 @@ void page_draw()
     {
         int h = P_ROWS * P_ROW_H, bh = h * P_ROWS / n;
         fos_rrect(cv, 446, P_LIST_Y, 4, h, 2, FC(RAMP_GRAY, 34), OPAQUE);
-        fos_rrect(cv, 446, P_LIST_Y + (int) (top * h / n), 4, bh, 2, FC(RAMP_GRAY, 130), OPAQUE);
+        fos_rrect(cv, 446, P_LIST_Y + (int) (clampf(top, 0, n - P_ROWS) * h / n), 4, bh, 2, FC(RAMP_GRAY, 130), OPAQUE);
     }
 }
 
@@ -459,15 +552,14 @@ const char *st_help(int i)
     return help_of(st_items[i], b, sizeof(b));
 }
 
-int st_options(int i)
+/* what an item can be set to, from the top of a list down */
+static int opt_count(const struct item *it)
 {
-    const struct item *it = st_items[i];
     return it->kind == IT_TOGGLE ? 2 : it->kind == IT_CHOICE ? it->n : it->kind == IT_LEVEL ? 2 * FOS_SCR_STEPS + 1 : 0;
 }
 
-const char *st_option(int i, int k, char *b, int size)
+static const char *opt_text(const struct item *it, int k, char *b, int size)
 {
-    const struct item *it = st_items[i];
     if (it->kind == IT_TOGGLE) return k ? T("Off") : T("On");
     if (it->kind == IT_LEVEL)
     {
@@ -479,14 +571,13 @@ const char *st_option(int i, int k, char *b, int size)
     return T(it->choices[k]);
 }
 
-const char *st_note(int i, int k)
+static const char *opt_note(const struct item *it, int k)
 {
     static const char *const finder[] = { N_("LEDs and a needle, like an SLR"), N_("A small readout in the corner"),
                                           N_("Bright frame lines"), N_("Only the picture and the frame"), N_("Canon's own screen") };
     static const char *const look[] = { N_("One big dial for everything"), N_("M-Film's own pages, big buttons") };
     static const char *const mode[] = { N_("A finished roll can be developed"), N_("A finished roll is rewound first") };
     static const char *const iso[] = { N_("Turn it as you like"), N_("It stays at the film's") };
-    const struct item *it = st_items[i];
     if (it->kind != IT_CHOICE) return 0;
     switch (it->setting)
     {
@@ -498,21 +589,24 @@ const char *st_note(int i, int k)
     return 0;
 }
 
-int st_at(int i)
+static int opt_at(const struct item *it)
 {
-    const struct item *it = st_items[i];
     int v = item_value(it);
     return it->kind == IT_TOGGLE ? !v : it->kind == IT_LEVEL ? FOS_SCR_STEPS - v : v;
 }
 
-void st_pick(int i, int k)
+static void opt_pick(const struct item *it, int k)
 {
-    const struct item *it = st_items[i];
-    if (k < 0 || k >= st_options(i) || k == st_at(i)) return;
+    if (k < 0 || k >= opt_count(it) || k == opt_at(it)) return;
     pg_set(it->setting, it->kind == IT_TOGGLE ? !k : it->kind == IT_LEVEL ? FOS_SCR_STEPS - k : k);
     if (it->setting == FS_SHARP && !k && !pg_get(FS_SHARP)) ui_toast(T("Not enough memory now"));
-    page_settled();
 }
+
+int st_options(int i) { return opt_count(st_items[i]); }
+const char *st_option(int i, int k, char *b, int size) { return opt_text(st_items[i], k, b, size); }
+const char *st_note(int i, int k) { return opt_note(st_items[i], k); }
+int st_at(int i) { return opt_at(st_items[i]); }
+void st_pick(int i, int k) { opt_pick(st_items[i], k); page_settled(); }
 
 const char *st_action(int i)
 {
@@ -521,3 +615,14 @@ const char *st_action(int i)
 }
 
 void st_do(int i) { page_action(st_items[i]); }
+
+/* the codes of the page that asks for a coffee, across w from (x, y) down; how high they are, 0: another setting, or none */
+int st_codes(int i, int x, int y, int w)
+{
+    if (st_items[i]->kind != IT_INFO || st_items[i]->setting != -3) return 0;
+    if (nqr < 0) qr_load();
+    if (nqr <= 0) return 0;
+    int each = w / nqr, side = each < 236 ? each - 16 : 220;
+    for (int k = 0; k < nqr; k++) draw_qr(&qrs[k], x + each * k + each / 2, y + side / 2, side / (qrs[k].n + 4), y + side + 26);
+    return side + 40;
+}

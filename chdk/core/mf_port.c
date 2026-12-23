@@ -16,7 +16,7 @@
 
 #include "fos.h"
 #include "fos_dev.h"
-#include "fos_ui.h"
+#include "fos_touch.h"
 #include "mf_core.h"
 
 #define CARD            "A/"
@@ -43,6 +43,7 @@ void fos_port_sleep(int ms) {
 }
 
 int fos_port_key() { return mf_next_key(); }
+int fos_port_touch(struct fos_touch *t) { return mf_next_touch(t); }
 
 void fos_port_clock(char *buf, int size) {
     static char text[8];

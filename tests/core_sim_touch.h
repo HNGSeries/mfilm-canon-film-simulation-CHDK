@@ -1,10 +1,15 @@
-/* The camera's program and data for the touch test (chdk/core/mf_touch.c): tests/core_sim.c makes them up,
- * as ck_sim_rom and ck_sim_data (tests/build_core_sim.sh renames them). */
-#define SIM_ROM_BYTES   (1000 * 1024 + 40)
-#define SIM_DATA_WORDS  70001
-extern const char sim_rom[];
-extern const unsigned sim_data[];
-#define MF_ROM          sim_rom
-#define MF_ROM_BYTES    SIM_ROM_BYTES
-#define MF_DATA         ((const char *)sim_data)
-#define MF_DATA_END     ((const char *)(sim_data + SIM_DATA_WORDS))
+/* Canon's touch driver for chdk/core/mf_touch.c, as tests/core_sim.c plays it: sim_tp (tests/build_core_sim.sh
+ * renames it to ck_sim_tp). */
+#ifndef CORE_SIM_TOUCH_H
+#define CORE_SIM_TOUCH_H
+struct sim_tp { volatile unsigned char fingers; volatile int runs, canon, events; volatile unsigned short id; volatile short x, y; unsigned rom[4]; };
+extern struct sim_tp sim_tp;
+#define TP_FINGERS  sim_tp.fingers
+#define TP_RUNS     sim_tp.runs
+#define TP_ID       sim_tp.id
+#define TP_X        sim_tp.x
+#define TP_Y        sim_tp.y
+#define TP_CANON    sim_tp.canon
+#define TP_EVENTS   sim_tp.events
+#define TP_ROM(at)  sim_tp.rom[(at) == 0xe04637a4 ? 0 : (at) == 0xe04637e8 ? 1 : (at) == 0xe013f970 ? 2 : 3]
+#endif
