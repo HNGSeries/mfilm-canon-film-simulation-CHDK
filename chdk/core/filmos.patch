@@ -962,7 +962,7 @@ index a92ce15..2e47f1c 100644
          if (!failed) each_log(logs_log, &f);
          for (int i = 0; i < f.n; i++) failed += remove_logged(f.paths[i]);
 diff --git a/filmos/fos_pages.c b/filmos/fos_pages.c
-index 7e0f330..0bb5e6f 100644
+index 7e0f330..62d88a0 100644
 --- a/filmos/fos_pages.c
 +++ b/filmos/fos_pages.c
 @@ -426,6 +426,7 @@ static const char *const std_choices[] = { "Canon", "Rec.709" };
@@ -999,7 +999,17 @@ index 7e0f330..0bb5e6f 100644
              fitted[n++] = src[i];
          }
          pages[p].items = fitted + first;
-@@ -618,11 +621,39 @@ static void page_damage(int what)
+@@ -592,6 +595,9 @@ static void change(const struct item *it, int dir)
+     {
+         case IT_TOGGLE:
+             pg_set(it->setting, !v);
++#ifdef FOS_POWERSHOT
++            if (it->setting == FS_SHARP && !v && !pg_get(FS_SHARP)) ui_toast("Not enough memory now");
++#endif
+             break;
+         case IT_CHOICE:
+             pg_set(it->setting, fos_clamp(v + dir, 0, it->n - 1));
+@@ -618,11 +624,39 @@ static void page_damage(int what)
      if (what & D_HELP) ui_damage(HELP_RECT_Y0, HINTS_Y);
  }
  
@@ -1039,7 +1049,7 @@ index 7e0f330..0bb5e6f 100644
      /* moving the selection redraws the list, the help and the preview (which
       * shows the selected row); changing a value, list and preview */
      int dirty = k == FK_UP || k == FK_DOWN || k == FK_WHEEL_L || k == FK_WHEEL_R ? D_LIST | D_HELP | D_PREV
-@@ -700,6 +731,11 @@ int page_update(int dt)
+@@ -700,6 +734,11 @@ int page_update(int dt)
          if (spring_step(&knob[i], knob_target(&pages[page].items[i]), dt, 4.0f, 0.75f))
              dirty |= D_LIST;
      if (help_fade < 400) { help_fade += dt; dirty |= D_HELP; }
@@ -1051,7 +1061,7 @@ index 7e0f330..0bb5e6f 100644
      if (page == PAGE_LENS)
      {
          const struct item *it = &pages[page].items[page_sel];
-@@ -1223,8 +1259,9 @@ void page_draw()
+@@ -1223,8 +1262,9 @@ void page_draw()
      {
          /* help for the selected row, fading in */
          float a = clampf(help_fade / 260.0f, 0, 1);

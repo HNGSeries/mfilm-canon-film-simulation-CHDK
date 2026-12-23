@@ -179,8 +179,9 @@ def chdk_module():
     print("=== The core against a pretend camera (tests/core_sim.c) ===")
     sh("SIM_SAN= bash tests/build_core_sim.sh build/sim build/core && bash tests/build_core_sim.sh build/simsan build/core")
     go = "./build/{0}/core_sim build/{0}/card build/{0}/shots build/{0}/a.CR2 build/{0}/b.CR2"
-    sh("for d in sim simsan; do rm -rf build/$d/card build/$d/shots; mkdir -p build/$d/shots; cp -r build/core/card build/$d/card; done; "
+    sh("for d in sim simsan simsharp; do rm -rf build/$d/card build/$d/shots; mkdir -p build/$d/shots; cp -r build/core/card build/$d/card; done; "
        "SIM_HEAP=pc " + go.format("simsan") + " > build/simsan/out.txt 2>&1 & "       # at the same time: it is the slowest
+       "./build/sim/core_sim build/simsharp/card build/simsharp/shots build/sim/a.CR2 build/sim/b.CR2 sharp && "
        + go.format("sim") + " && " + go.format("sim") + " again; ok=$?; wait $! || ok=1; echo '--- under the sanitizers'; cat build/simsan/out.txt; exit $ok")
 
 

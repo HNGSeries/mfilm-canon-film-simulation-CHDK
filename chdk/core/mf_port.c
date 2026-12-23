@@ -363,6 +363,10 @@ void fos_port_set(int s, int value) {
             sharp_until = 0;
             mf_log("screen: sharp, kept");
         } else {
+            if (value) {                /* the shelf's canisters may have the memory it needs; they are drawn again */
+                ui_cans_free();
+                ui_plain_free();
+            }
             int on = mf_screen_sharp(value);
             sharp_until = on ? fos_port_ms() + SHARP_TRIAL_MS : 0;
             value = on;

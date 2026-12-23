@@ -2,12 +2,13 @@
  * folder as the card, threads as the camera's tasks, a scripted keyboard, CHDK's RGBA layer, and the
  * camera's memory, handed out by CHDK's own allocator.
  *
- *   core_sim CARD_DIR SHOTS_DIR A.CR2 B.CR2 [again]
+ *   core_sim CARD_DIR SHOTS_DIR A.CR2 B.CR2 [again | sharp]
  *
  * tests/build_core_sim.sh compiles the core against CHDK's headers and renames every CHDK function it
  * calls to ck_...; those are defined here and in core_sim_ck.c. The run goes through a whole roll the
  * way a person would: power on, Wi-Fi, load a film, shoot, wind on, rewind, develop, look at the prints,
- * delete them, change settings. "again" is the camera turned on once more with the same card. It fails
+ * delete them, change settings. "again" is the camera turned on once more with the same card, "sharp" a
+ * new card and the sharp screen turned on after the shelf. It fails
  * when a key goes to the wrong side, the wrong screen shows (every text drawn is listed), a file is
  * wrong, memory runs out, or the core calls rename() or remove() (Canon's rename crashes the G7 X Mark
  * II) or writes into A/DCIM. */
@@ -564,6 +565,51 @@ static void libc_parts(void) {
             }
 }
 
+/* the sharp screen, turned on with SET after a look along the shelf, whose canisters fill the memory */
+static int sharp_after_shelf(void) {
+    allowed_oom = 1;
+    start();
+    core_spytask_can_start();
+    ck_chdk_rgba = (unsigned char *)layer;
+    CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
+    press(WIFI);
+    CHECK(wait_for("HOME", 6000), "home after the boot animation");
+    usleep(900000);
+    hush();
+    press(SET);
+    CHECK(wait_for("COLOUR", 3000), "the shelf");
+    for (int i = 0; i < 10; ++i) press(RIGHT);
+    usleep(500000);
+    press(MENU);
+    usleep(900000);
+    hush();
+    press(RING);
+    CHECK(wait_for("Date stamp", 3000), "settings");
+    memory("settings after the shelf");
+    for (int i = 0; i < 12 && !heard("LEDs, wind lever"); ++i) { press(DOWN); usleep(100000); }
+    press(SET);
+    CHECK(wait_for("LEDs on half-press", 3000), "advanced settings");
+    for (int i = 0; i < 12 && !heard("Match these colours"); ++i) { press(DOWN); usleep(100000); }
+    press(SET);
+    CHECK(wait_for("Sharp screen", 3000), "screen settings");
+    press(SET);
+    usleep(300000);
+    CHECK(ck_mf_sharp_layer, "SET does not turn the sharp screen on");
+    press(UP);
+    usleep(SHARP_TRIAL_MS * 1000 + 500000);
+    CHECK(ck_mf_sharp_layer, "the sharp screen was not kept");
+    shot("sharp-after-shelf");
+    memory("sharp after the shelf");
+    press(MENU);
+    press(MENU);
+    press(MENU);
+    usleep(500000);
+    shot("sharp-home");
+    press(WIFI);
+    check_screen_gone("sharp");
+    return done();
+}
+
 int main(int argc, char **argv) {
     if (argc < 5) return 2;
     card = realpath(argv[1], NULL);
@@ -572,7 +618,7 @@ int main(int argc, char **argv) {
     sample[1] = realpath(argv[4], NULL);
     if (!card || !shots || !sample[0] || !sample[1]) { fprintf(stderr, "no such file or folder\n"); return 2; }
     on_pc = getenv("SIM_HEAP") && !strcmp(getenv("SIM_HEAP"), "pc");
-    if (argc > 5) return again();
+    if (argc > 5) return !strcmp(argv[5], "sharp") ? sharp_after_shelf() : again();
     libc_parts();
 
     put_picture(100, "CR2");                        /* older than the first roll */
