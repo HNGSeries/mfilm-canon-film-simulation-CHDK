@@ -8,9 +8,9 @@ The **M-Film core** ([chdk/core](../chdk/core/README.md)) for the **Canon PowerS
 |---|---|---|
 | Firmware | The core is built for 1.01a and 1.01b (CHDK's `101a` build). CHDK also has 110b (BETA) and 120a (ALPHA) | Other firmware needs its own build; the core refuses to start on it. **Do not update Canon's firmware**: 1.2.0 is the least tested CHDK build and nobody on the CHDK forum has managed to roll this camera back. |
 | Processor / OS | DIGIC 7, DryOS r58, Thumb-2 armv7-a | |
-| RAM (measured 2026-12-23) | ARAM 136 KB, a 4 MB EXMEM heap, Canon's heap about 1,300 KB free | Mode B (`720 x 480`) with plenty to spare |
+| RAM (measured 2026-12-23) | ARAM 136 KB, a 4 MB EXMEM heap, Canon's heap about 1,300 KB free | Small prints (`720 x 480`); the film OS and its darkroom are fitted into the 4 MB |
 | RAW | Canon `.CR2`, 14-bit lossless, active area `132,40 5472 x 3648`, black about 2048 | Decode, colour and JPEG worked on the camera (2026-12-23, build `baf697f`) |
-| Canon's rename | `RenameFile_Fut` crashes with a data abort (`ROMLOG`, 2026-12-23): the module's develop turned the camera off at *Saving* | Prints are written once, straight to `.JPG`. Nothing is renamed or deleted. |
+| Canon's rename | `RenameFile_Fut` crashes with a data abort (`ROMLOG`, 2026-12-23): the module's develop turned the camera off at *Saving* | Prints are kept in memory until they are complete and written once, straight to `.JPG`. Nothing is renamed or deleted. |
 | Files in `A/DCIM` | CHDK's `platform/g7x2/notes.txt`: creating or deleting non-Canon files there may crash the camera | M-Film only reads `.CR2` files in `DCIM`. Roll logs are in `A/MFILM/ROLLS/`. |
 
 Firmware version: take one **JPEG**, copy it to a computer unedited and read the Canon EXIF tag *Firmware Revision* (`exiftool -FirmwareRevision IMG_0001.JPG`). `1.01 rev 1.00` is 101a, `1.01 rev 2.00` is 101b.
@@ -25,32 +25,47 @@ Needed again only after the card is formatted. Use a card of **32 GB or less**, 
 
 ## 2. Put M-Film on the card
 
-1. Copy everything in `MFilm-G7X2-core-<hash>.zip` to the card root and replace `DISKBOOT.BIN`.
-2. A `CHDK` folder and CHDK's text files from before can be deleted. `PS.FI2` may stay: it is what section 1 needs after a format.
+1. Copy everything in `MFilm-G7X2-core-<hash>.zip` (about 40 MB unpacked) to the card root. Replace `DISKBOOT.BIN` and let the `MFILM` folder merge with the one that is there: rolls and prints in it stay.
+2. From an older core, `MFILM/ART.BIN` and `MFILM/LUT` can be deleted; so can a `CHDK` folder and CHDK's text files. `PS.FI2` may stay: it is what section 1 needs after a format.
 3. Slide the card's lock switch to **LOCK**. That is what makes the camera start from the card. M-Film and Canon can still save to it; a computer cannot until it is unlocked.
 
 **Back to a plain Canon camera:** unlock the card, or use another one. (Canon's own Wi-Fi button works then, too.)
 
 **The camera starts as a plain Canon with the card locked:** the card is exFAT, or section 1 did not finish.
 
-## 3. Test
+**The camera starts with its LED blinking and Wi-Fi opens nothing:** the `MFILM/DATA` folder is missing or was not copied whole.
+
+## 3. The keys
+
+| Key | In M-Film | While shooting |
+|---|---|---|
+| **Wi-Fi** | Closes M-Film from any page (asks first during a develop) | Opens M-Film |
+| **Half press**, **video** | Leaves for the camera at once | Canon |
+| **SET** | Open, load, yes | Winds the film on after a frame; opens the page of a finished roll. Otherwise Canon |
+| **MENU** | Back; from Home, Canon's menu | Canon |
+| **RING** button | Settings, exposures of a film, info (INFO on an EOS camera) | Canon |
+| **PLAYBACK** | Prints; a sample of a film | M-Film's prints (Settings > Advanced > *PLAY shows prints only*, off: Canon's playback) |
+| Arrows, rear dial, lens ring | Move, turn pages, zoom. Hold **down** on the shelf: star a film | Canon |
+
+Canon's playback with *PLAY shows prints only* on: turn the camera on with the Playback button.
+
+## 4. Test
 
 Canon menu: image quality **RAW** or **RAW + JPEG**, *File Numbering* **Continuous**. Do the steps in order and stop at the first failure. If the camera hangs, take the battery out.
 
 | # | Do | Pass |
 |---|---|---|
-| 1 | Turn the camera on | "M-Film: press Wi-Fi" shows in the top left corner for 3 seconds; the camera works as usual |
-| 2 | Press **Wi-Fi** | Home at once, right colours, nothing cut off; the build id at the bottom |
-| 3 | *New film*, arrows, **SET** | `MFILM/ROLLS/ROLL_nnn.TXT`; nothing new in `DCIM` |
-| 4 | Half press the shutter, take 3 pictures | M-Film closes by itself and the camera focuses and shoots |
-| 5 | **Wi-Fi**, *Darkroom*, the roll | Three frames with pictures |
-| 6 | A frame, **SET** | The print appears while it develops, then *Saved*; the camera stays on; `MF_rrffS.JPG` (720 x 480) opens on a computer |
-| 7 | The same frame again, **SET** | The print, full screen |
-| 8 | Develop, **MENU** (*Stop*), **SET** | Back to the contact sheet, no file for that frame |
-| 9 | Develop five frames in a row | No hang; `MFILM.LOG` has five `OK` lines |
-| 10 | Off, on, **Wi-Fi** | The same roll and frame count |
-| 11 | Shoot a video, play pictures, zoom, menu | All as on a plain Canon camera |
+| 1 | Turn the camera on | "M·FILM  WI-FI" shows in the top left corner for 3 seconds; the camera works as usual |
+| 2 | Press **Wi-Fi** | The aperture opens on the name, then Home: right colours, nothing cut off, moves smoothly |
+| 3 | *Load film*: left, right, up, down on the shelf, **SET** | Canisters glide, the film winds in; `MFILM/ROLLS/ROLL_nnn.TXT`; nothing new in `DCIM` |
+| 4 | Take a picture, **SET** to wind on, take another | The viewfinder's strip under LiveView; the frame count goes up; the camera focuses and shoots as usual |
+| 5 | **Wi-Fi**, *Change film* or the roll, finish it, *Darkroom*, develop | The red light; each print appears while it develops; the camera stays on; `MFILM/PRINTS/<day>/` holds 720 x 480 JPEGs that open on a computer |
+| 6 | **PLAYBACK** | The prints; **SET** the sheet, lens ring zooms |
+| 7 | Develop another roll, **MENU** during it | It asks, then stops; the rest can be developed later |
+| 8 | Off, on, **Wi-Fi** | The same roll, frame count and settings |
+| 9 | Settings > Advanced > *Screen colour* > *Sharp screen* | Text twice as sharp: press **up** to keep it. If the screen is black or wrong, wait 10 seconds |
+| 10 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera |
 
 ## What to send back
 
-`MFILM/MFILM.LOG`, one print, and a photo of any screen that looks wrong. In the log: `READY ms` is how long after power-on M-Film was ready, `TIME develop-ms` how long a develop took, `SCREEN` lines describe Canon's screen layer for a sharper M-Film screen later.
+`MFILM/MFILM.LOG`, one print, and a photo of any screen that looks wrong. In the log: `READY after` is how long after power-on M-Film was ready, `film os: ... a second` how smooth it ran, `memory` lines how much was left, `SCREEN` lines describe Canon's screen layer.

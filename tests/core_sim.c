@@ -418,6 +418,12 @@ static void check_screen_gone(const char *when) {
     CHECK(!shutdown_held, "%s: auto power off is still held", when);
     CHECK(canon_sees, "%s: keys not given back", when);
 }
+static char stack[4 << 20] __attribute__((aligned(4096)));
+static int stack_used(void) {
+    int i = 0;
+    while (i < (int)sizeof(stack) && stack[i] == (char)0xA5) ++i;
+    return (int)sizeof(stack) - i;
+}
 static void start(void) {
     pthread_t t;
     extern void fos_gfx_init(void);
@@ -429,7 +435,8 @@ static void start(void) {
     pthread_create(&t, NULL, kbd_task, NULL);
     pthread_attr_t a;
     pthread_attr_init(&a);
-    pthread_attr_setstacksize(&a, 4 << 20);
+    memset(stack, 0xA5, sizeof(stack));
+    pthread_attr_setstack(&a, stack, sizeof(stack));
     pthread_create(&t, &a, (void *(*)(void *))(void *)core_spytask, NULL);
 }
 static void memory(const char *what) {
@@ -445,6 +452,7 @@ static void memory(const char *what) {
 }
 static int allowed_oom;                 /* the sharp screen leaves less: the shelf then keeps fewer canisters */
 static int done(void) {
+    printf("stack of the screen task: %d bytes at most, the C library's here included\n", stack_used());
     size_t n = 0;
     char *log = file_text("MFILM/MFILM.LOG", &n);
     CHECK(log, "no log");
@@ -489,14 +497,16 @@ static int again(void) {
     CHECK(wait_for("FILM", 3000), "the shelf");
     for (int i = 0; i < 14; ++i) { press(RIGHT); if (i % 5 == 4) turn(103); }
     usleep(500000);
-    press(PLAYBACK);
-    usleep(1500000);
-    shot("again-sample");
-    CHECK(!heard("No sample"), "no sample");
-    press(RIGHT);
-    usleep(1200000);
-    shot("again-sample-2");
-    press(MENU);
+    if (file_has("MFILM/SAMPLES/F001.BMP", NULL)) {
+        press(PLAYBACK);
+        usleep(1500000);
+        shot("again-sample");
+        CHECK(!heard("No sample"), "no sample");
+        press(RIGHT);
+        usleep(1200000);
+        shot("again-sample-2");
+        press(MENU);
+    }
     usleep(900000);
     press(MENU);
     usleep(500000);
@@ -537,14 +547,33 @@ static int again(void) {
     return done();
 }
 
+/* what the core has of its own instead of a C library (mf_libc.c) */
+extern void *t_memmove(void *d, const void *s, unsigned long n);
+extern int t_atoi(const char *s);
+static void libc_parts(void) {
+    static const char *const number[] = { "0", "42", " -17x", "+8", "x", "" };
+    for (int i = 0; i < 6; ++i) CHECK(t_atoi(number[i]) == atoi(number[i]), "atoi(%s)", number[i]);
+    char a[80], b[80];
+    for (int from = 0; from < 20; ++from)
+        for (int to = 0; to < 20; ++to)
+            for (int n = 0; n < 60; n += 7) {
+                for (int i = 0; i < 80; ++i) a[i] = b[i] = (char)i;
+                CHECK(t_memmove(a + to, a + from, (unsigned long)n) == a + to, "memmove");
+                memmove(b + to, b + from, (size_t)n);
+                CHECK(!memcmp(a, b, 80), "memmove %d to %d, %d bytes", from, to, n);
+            }
+}
+
 int main(int argc, char **argv) {
     if (argc < 5) return 2;
-    card = argv[1];
-    shots = argv[2];
-    sample[0] = argv[3];
-    sample[1] = argv[4];
+    card = realpath(argv[1], NULL);
+    shots = realpath(argv[2], NULL);
+    sample[0] = realpath(argv[3], NULL);
+    sample[1] = realpath(argv[4], NULL);
+    if (!card || !shots || !sample[0] || !sample[1]) { fprintf(stderr, "no such file or folder\n"); return 2; }
     on_pc = getenv("SIM_HEAP") && !strcmp(getenv("SIM_HEAP"), "pc");
     if (argc > 5) return again();
+    libc_parts();
 
     put_picture(100, "CR2");                        /* older than the first roll */
     start();

@@ -1220,6 +1220,15 @@ static void test_fmt_and_div64(void) {
     CHECK(mf_snprintf(b, sizeof(b), "%d", (int)0x80000000u) == 11 && strcmp(b, "-2147483648") == 0);
     CHECK(mf_snprintf(b, 6, "%s", "truncated") == 9 && strcmp(b, "trunc") == 0);
     CHECK(mf_snprintf(b, sizeof(b), "%s", (const char *)NULL) == 0 && b[0] == '\0');
+    /* what the film OS uses besides */
+    CHECK(mf_snprintf(b, sizeof(b), "%+d %+d %+d", 3, -3, 0) == 8 && strcmp(b, "+3 -3 +0") == 0);
+    CHECK(mf_snprintf(b, sizeof(b), "%+04d|%-+4d|", 7, 7) == 10 && strcmp(b, "+007|+7  |") == 0);
+    CHECK(mf_snprintf(b, sizeof(b), "[%*d|%*d]", 4, 42, -4, 42) == 11 && strcmp(b, "[  42|42  ]") == 0);
+    CHECK(mf_snprintf(b, sizeof(b), "[%.3s|%.*s|%5.2s]", "abcdef", 2, "xyz", "pq") == 14 && strcmp(b, "[abc|xy|   pq]") == 0);
+    {
+        const char raw[3] = { 'a', 'b', 'c' };      /* a precision reads no further than itself */
+        CHECK(mf_snprintf(b, sizeof(b), "%.3s", raw) == 3 && strcmp(b, "abc") == 0);
+    }
 
     unsigned long long seed = 0x9E3779B97F4A7C15ull;
     for (int i = 0; i < 20000; ++i) {
@@ -2631,9 +2640,30 @@ static void test_roll_log_writer_and_o_excl_protection(void) {
     CHECK(info.has_start == 1 && info.start_key == 1000100);
     CHECK(nos[0] == 1 && strcmp(names[0], "IMG_0001.CR2") == 0);
     CHECK(nos[1] == 2 && strcmp(names[1], "IMG_0002.CR2") == 0);
+    CHECK(strcmp(info.loaded_at, "2026-12-07 10:00:00") == 0 && info.folder[0] == '\0');
+    CHECK(info.last[0].no == 2 && strcmp(info.last[0].when, "2026-12-07 10:02:00") == 0 && strcmp(info.last[0].fstop, "4.0") == 0);
+    CHECK(info.last[1].no == 1 && strcmp(info.last[1].fstop, "2.8") == 0 && info.last[2].no == 0);
     CHECK(mf_roll_read(log2, &info, NULL, NULL) == MF_ERR_NONE);
     CHECK(info.roll_number == 1 && strcmp(info.film_key, "gold200") == 0 && info.exposures == 24);
+    CHECK(info.last[0].no == 0);
     CHECK(info.frame_count == 0 && info.rewound == 0 && info.has_start == 0);   /* no marker: no sync */
+    /* A log kept away from its pictures: the folder lines, and only the newest frames are kept */
+    CHECK(mf_roll_append_folder(log2, "") == MF_ERR_LOG);
+    CHECK(mf_roll_append_folder(log2, "762___01") == MF_ERR_NONE);
+    for (int i = 1; i <= MF_ROLL_LAST + 2; ++i) {
+        char file[16], when[24];
+        mf_snprintf(file, sizeof(file), "IMG_%04d.CR2", 200 + i);
+        mf_snprintf(when, sizeof(when), "2026-12-08 11:%02d:00", i);
+        if (i == 4) CHECK(mf_roll_append_folder(log2, "763___02") == MF_ERR_NONE);
+        CHECK(mf_roll_append_frame(log2, i, file, when, i == 5 ? NULL : "11") == MF_ERR_NONE);
+    }
+    CHECK(mf_roll_read(log2, &info, NULL, NULL) == MF_ERR_NONE);
+    CHECK(info.frame_count == MF_ROLL_LAST + 2 && strcmp(info.folder, "763___02") == 0);
+    for (int i = 0; i < MF_ROLL_LAST; ++i) {
+        CHECK(info.last[i].no == MF_ROLL_LAST + 2 - i);
+        CHECK(strcmp(info.last[i].fstop, info.last[i].no == 5 ? "" : "11") == 0);
+    }
+    CHECK(strcmp(info.last[0].when, "2026-12-08 11:07:00") == 0);
     CHECK(mf_roll_read("tests/out/ROLL_404.TXT", &info, NULL, NULL) == MF_ERR_LOG);
     write_text(log2, "not a roll\n");
     CHECK(mf_roll_read(log2, &info, NULL, NULL) == MF_ERR_LOG);

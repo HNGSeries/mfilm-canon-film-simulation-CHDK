@@ -42,8 +42,7 @@ typedef enum {
     MF_ACT_LIST_ROLLS,          /* S4 opened: fill rolls with mf_menu_set_rolls */
     MF_ACT_LIST_FRAMES,         /* S5 opened for rolls[roll_sel]: fill frames with mf_menu_set_frames */
     MF_ACT_ENTER_SIZE,          /* S6 opened: measure RAM/card/battery, call mf_menu_enter_size */
-    MF_ACT_CLOSE,               /* M-Film closed (S0): host leaves its menu */
-    MF_ACT_VIEW_PRINT           /* mf_ui_key only: decode the selected frame's print into ui->print */
+    MF_ACT_CLOSE                /* M-Film closed (S0): host leaves its menu */
 } mf_action_t;
 
 /* Film catalog (v0): what S2 offers and which film table each roll develops with. */
@@ -114,8 +113,6 @@ typedef struct {
     mf_frame_item_t frames[MF_MENU_MAX_FRAMES];
     int frame_count;
     int selected_frame;
-    int frame_cols;             /* S5 as a contact sheet: Left / Right one frame, Up / Down one row of
-                                 * this many. 0 (mf_menu_init): a list, Up / Down one, Left / Right a page */
 
     /* S6 pre-checks (filled by mf_menu_enter_size) */
     mf_size_t selected_size;    /* Always MF_SIZE_S in v0 */
@@ -203,10 +200,6 @@ void mf_menu_finish_dev(mf_menu_state_t *st, mf_err_t err, int canceled, const c
 
 /* Show S11 for an error found by the host (e.g. E-LOG after MF_ACT_LOAD_ROLL). */
 void mf_menu_show_error(mf_menu_state_t *st, mf_err_t err);
-
-/* Texts of S11 for st->last_err: the title and up to 5 more lines ("" when unused). */
-#define MF_ERR_LINES 5
-const char *mf_menu_error_text(const mf_menu_state_t *st, char lines[MF_ERR_LINES][48]);
 
 /* Redraw decision at tick now_ms: 1 when a full redraw is due, or the progress changed and at
  * least MF_PROGRESS_REDRAW_MS passed since the last redraw. mf_menu_drawn records the redraw. */

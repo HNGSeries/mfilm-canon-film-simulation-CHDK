@@ -7,15 +7,27 @@ DISKBOOT.BIN is free software under the GNU General Public License, version 2
 It is made of
   - CHDK 1.7.0, https://chdk.fandom.com, (c) the CHDK developers, GPL-2.0,
     source revision 3d8aa10 of https://github.com/eoschdk/trunk, changed by
-    chdk/core/chdk.patch of the M-Film repository
-  - M-Film, https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK
-  - bitmaps of JetBrains Mono and Material Design Icons (FONTS.txt)
+    chdk/core/chdk.patch of the M-Film CHDK repository
+  - the film OS of M-Film for Canon 0.3.0, GPL-2.0, source revision 47b0a57 of
+    https://github.com/HNGSeries/mfilm-canon-film-simulation, changed by
+    chdk/core/filmos.patch of the M-Film CHDK repository
+  - M-Film CHDK, GPL-2.0,
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK
+  - parts of newlib's libm (float functions), https://sourceware.org/newlib,
+    under its permissive licences (COPYING.NEWLIB there)
 
-Complete source: the M-Film repository at the commit shown at the bottom of
-M-Film's Home screen and in MFILM/MFILM.LOG. chdk/build_core.sh builds this
-file from it.
+Complete source: the M-Film CHDK repository at the commit in the "START" line
+of MFILM/MFILM.LOG. chdk/build_core.sh builds this file from it and from the
+two revisions above.
 
-MFILM/ART.BIN: film canister pictures drawn for M-Film (art/canisters).
-MFILM/LUT: film tables, see LUT-NOTICE.txt.
+The other files come from M-Film for Canon 0.3.0:
+  MFILM/DATA       fonts (Barlow and others, SIL Open Font License 1.1), film
+                   list, canister labels, languages
+  MFILM/DARKROOM   film tables. Most are under CC BY-SA 4.0, not GPL-2.0:
+                   credits and changes in THIRD_PARTY.txt and
+                   SPEKTRAFILM_LICENSE.txt
+  MFILM/SAMPLES    M-Film's own photographs, printed through those tables
+THIRD_PARTY.txt names every source. In it, "ML/" is "MFILM/" on this card, and
+ML-SETUP.FIR and the Magic Lantern files are not here.
 
 M-Film is not made or approved by Canon. Film names belong to their owners.

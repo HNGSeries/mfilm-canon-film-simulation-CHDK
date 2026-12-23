@@ -108,26 +108,6 @@ static mf_err_t probe_ljpeg(FILE *f, mf_cr2_info_t *info) {
     return MF_ERR_RAW;
 }
 
-size_t mf_cr2_thumb(const char *path, uint8_t *buf, size_t cap) {
-    uint8_t h[8], n2[2], nx[4];
-    uint32_t off = 0, len = 0;
-    size_t got = 0;
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
-    if (read_at(f, 0, h, 8) && h[0] == 'I' && h[1] == 'I' && h[2] == 42) {
-        uint32_t ifd0 = rd32(h + 4);
-        /* IFD1 follows IFD0: its offset stands after IFD0's last 12-byte entry */
-        if (ifd0 && read_at(f, ifd0, n2, 2) && read_at(f, ifd0 + 2u + 12u * rd16(n2), nx, 4)) {
-            uint32_t ifd1 = rd32(nx);
-            if (tiff_tag(f, ifd1, 0x0201, &off, NULL) && tiff_tag(f, ifd1, 0x0202, &len, NULL) && off && len &&
-                len <= cap && read_at(f, off, buf, len))
-                got = len;
-        }
-    }
-    fclose(f);
-    return got;
-}
-
 mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info) {
     if (!info) return MF_ERR_RAW;
     memset(info, 0, sizeof(*info));

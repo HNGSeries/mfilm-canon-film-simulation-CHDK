@@ -28,7 +28,7 @@ CHDK_SRC=/path/to/chdk python tests/run_pc_tests.py             # on Windows: a 
 
 1. Builds CHDK's host tools `elf2flt` (`tools/elf2flt`) and `makeexport` (`tools/makeexport.c`), once.
 2. Generates `exportlist.inc` from `modules/module_exportlist.c` and `modules/module_exportlist.inc`: the symbols CHDK gives a module.
-3. For each build, compiles `src/*.c` (not the core's screen files), `chdk/mf_cam.c` and `chdk/mfilm_mod.c` with `-DMF_TARGET_CHDK` against CHDK `include/std` (`-nostdinc`), with the flags of CHDK's `makefile_modules.inc` + `arm_rules.inc`: `-mlong-calls -DCHDK_MODULE_CODE -Os -fno-inline -fno-strict-aliasing -fno-schedule-insns2 -fno-tree-loop-distribute-patterns -fno-reorder-functions` and the family flags in the table above, plus `-mfloat-abi=soft -mgeneral-regs-only` for every file, the glue included, so any float use fails to compile.
+3. For each build, compiles `src/*.c` and `chdk/mfilm_mod.c` with `-DMF_TARGET_CHDK` against CHDK `include/std` (`-nostdinc`), with the flags of CHDK's `makefile_modules.inc` + `arm_rules.inc`: `-mlong-calls -DCHDK_MODULE_CODE -Os -fno-inline -fno-strict-aliasing -fno-schedule-insns2 -fno-tree-loop-distribute-patterns -fno-reorder-functions` and the family flags in the table above, plus `-mfloat-abi=soft -mgeneral-regs-only` for every file, the glue included, so any float use fails to compile.
 4. Links like `modules/Makefile` (`-nostdlib`, relocatable, `tools/link-boot.ld`, `-Ttext 0x24`) and converts with `elf2flt`, which fails on any symbol not in the export list.
 5. Checks the undefined symbols again: all must be in the export list; no 64-bit helper (`__aeabi_ldivmod`, `__aeabi_uldivmod`, `__aeabi_lmul`, `__aeabi_l*`, `__gnu_thumb1_case_*`); no soft-float (`__aeabi_f*`, `__aeabi_d*`, and the int-to-float conversions `__aeabi_i2f`, `ui2f`, `i2d`, `ui2d`, `l2f`, `l2d`...); no `libm`; and no VFP instruction in the disassembly (`arm-none-eabi-objdump -d`). The 32-bit division helpers (`__aeabi_idiv`, `__aeabi_uidiv`, `__aeabi_idivmod`, `__aeabi_uidivmod`) are allowed: CHDK exports them.
 
@@ -107,7 +107,7 @@ A CHDK module only runs while it is open in `ALT` mode, so it cannot count frame
 2. **Each time M-Film opens** (not when it comes back to a running develop), `sync_roll` takes the roll in the camera. When its header has the marker and the roll is not full, every `.CR2` in the `DCIM` folders whose number is above the marker's (folder number × 10000 + file number) and that is not in the roll yet is added, oldest first, up to the roll's exposures (at most 40 per open). The frame time is the file's modification time (`stat` → `localtime`). One `SYNC` line goes to `MFILM.LOG`.
 3. Only `.CR2` counts. JPEG-only pictures and CHDK DNG files do not. A roll written by an older build (no marker) is never synced. Changing or formatting the card during a roll breaks the count, because file numbers start again.
 
-`src/mfilm_roll.c` holds the marker and ordering logic (`mf_dcim_key`, `mf_roll_sync_*`) and the C tests cover it, including a three-shot roll filled over two opens; `chdk/mf_cam.c` only walks the folders and appends.
+`src/mfilm_roll.c` holds the marker and ordering logic (`mf_dcim_key`, `mf_roll_sync_*`) and the C tests cover it, including a three-shot roll filled over two opens; `chdk/mfilm_mod.c` only walks the folders and appends.
 
 ## 4. Screens and film catalog
 

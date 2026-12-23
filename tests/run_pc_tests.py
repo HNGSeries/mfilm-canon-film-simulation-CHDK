@@ -3,7 +3,7 @@
     python tests/run_pc_tests.py [--keep-artifacts]
 
 1. tools/gen_tables.py --check: src/mfilm_tables.h matches its generator.
-2. C core tests and the tests of the M-Film core's screen (tests/test_mfilm_ui.c) with GCC -Wall -Wextra -Werror -std=c99, linked WITHOUT -lm, then again under
+2. C core tests with GCC -Wall -Wextra -Werror -std=c99, linked WITHOUT -lm, then again under
    AddressSanitizer + UndefinedBehaviorSanitizer (leak check on, first error is fatal).
 3. No floating point: every src/*.c compiles with -mgeneral-regs-only (x86 GCC rejects any float/double),
    and, when arm-none-eabi-gcc is installed, as soft-float objects for the three camera processor
@@ -12,9 +12,11 @@
    ...), no libm function and no 64-bit libgcc helper, and whose code has no VFP instruction (objdump).
 4. Optional CHDK module: with CHDK_SRC set to a CHDK 1.7.0 source tree, chdk/build_flt.sh builds the
    real MFILM.FLT for each family into build/chdk/<family> and fails on any symbol CHDK does not
-   export, any 64-bit helper, soft-float, libm or VFP instruction. chdk/build_core.sh then builds the
-   G7 X Mark II core into build/core, and with MF_SIM_CR2 set to a .CR2 file tests/core_sim.c runs that
-   core here against a pretend camera (keys, screen, card). Without CHDK_SRC this prints SKIP.
+   export, any 64-bit helper, soft-float, libm or VFP instruction. Without CHDK_SRC this prints SKIP.
+   With MFILM_EOS set to a clone of mfilm-canon-film-simulation as well, chdk/build_core.sh builds the
+   G7 X Mark II core into build/core, and tests/core_sim.c runs that core here against a pretend camera
+   (keys, screen, card, memory): with CHDK's allocator in the camera's 4 MB, turned on a second time on
+   the same card, and under the sanitizers.
 5. Optional real CR2 files (CC0 samples, never committed): set MF_CR2_DIR to a folder with any of
    G7X, G5X, G7X2, G16, G15, S110, G1X, SX50, G12, S95 (.CR2), and MF_LUT_PATH to a LOOKnn.LUT. Each
    is developed in Mode B and Mode C by tests/mf_dev_cli.c; results go to
@@ -51,10 +53,8 @@ SRC = [
     "src/mfilm_cr2.c",
     "src/mfilm_dev_s.c",
 ]
-UI_SRC = ["src/mfilm_ui.c", "src/mfilm_art.c", "src/mfilm_jpgdec.c"]     # the M-Film core's screen only
 C_TESTS = {
     "test_mfilm_core": SRC + ["tests/test_mfilm_core.c"],
-    "test_mfilm_ui": SRC + UI_SRC + ["tests/test_mfilm_ui.c"],
 }
 CLI_SOURCES = ["src/mfilm_mem.c", "src/mfilm_cr2.c", "src/mfilm_dev_s.c", "tests/mf_dev_cli.c"]
 CFLAGS = "-Wall -Wextra -Werror -std=c99"
@@ -129,7 +129,7 @@ def compile_and_run_c():
 
 def check_no_float():
     print("=== No floating point: gcc -mgeneral-regs-only on every src/*.c ===")
-    sh(" && ".join(f"gcc {CFLAGS} -O2 -mgeneral-regs-only -Isrc -c {s} -o build/nofloat.o" for s in SRC + UI_SRC)
+    sh(" && ".join(f"gcc {CFLAGS} -O2 -mgeneral-regs-only -Isrc -c {s} -o build/nofloat.o" for s in SRC)
        + " && echo 'OK: no float/double in src/'")
 
     has_arm = sh("command -v arm-none-eabi-gcc >/dev/null && echo yes || echo no", capture=True).stdout.strip()
@@ -140,7 +140,7 @@ def check_no_float():
         print(f"=== ARM camera build check ({fam}): arm-none-eabi-gcc {flags} ===")
         objs = []
         cmds = [f"mkdir -p build/arm/{fam}"]
-        for s in SRC + (UI_SRC if fam == "d7" else []):
+        for s in SRC:
             o = f"build/arm/{fam}/" + Path(s).stem + ".o"
             objs.append(o)
             cmds.append(f"arm-none-eabi-gcc {CFLAGS} {flags} -Isrc -c {s} -o {o}")
@@ -170,15 +170,18 @@ def chdk_module():
         return
     print("=== CHDK 1.7.0 module: chdk/build_flt.sh -> build/chdk/{d45,d6,d7}/MFILM.FLT ===")
     sh(f"CHDK_SRC='{chdk_src}' bash chdk/build_flt.sh build/chdk")
-    print("=== G7 X Mark II core: chdk/build_core.sh -> build/core/card ===")
-    sh(f"CHDK_SRC='{chdk_src}' bash chdk/build_core.sh build/core")
-    cr2 = os.environ.get("MF_SIM_CR2")
-    if not cr2:
-        print("SKIP: the core against a pretend camera (set MF_SIM_CR2 to a .CR2 file, as a WSL path on Windows)")
+    if not os.environ.get("MFILM_EOS"):
+        print("SKIP: the G7 X Mark II core (set MFILM_EOS to a clone of mfilm-canon-film-simulation, as a WSL path on Windows)")
         return
+    print("=== G7 X Mark II core: chdk/build_core.sh -> build/core/card ===")
+    sh(f"CHDK_SRC='{chdk_src}' MFILM_EOS='{os.environ['MFILM_EOS']}' MF_CARD_DIR='{os.environ.get('MF_CARD_DIR', '')}' "
+       "bash chdk/build_core.sh build/core")
     print("=== The core against a pretend camera (tests/core_sim.c) ===")
-    sh(f"CHDK_SRC='{chdk_src}' bash tests/build_core_sim.sh build/sim && rm -rf build/sim/card build/sim/shots && "
-       f"mkdir -p build/sim/card build/sim/shots && ./build/sim/core_sim build/sim/card build/sim/shots '{cr2}'")
+    sh("SIM_SAN= bash tests/build_core_sim.sh build/sim build/core && bash tests/build_core_sim.sh build/simsan build/core")
+    go = "./build/{0}/core_sim build/{0}/card build/{0}/shots build/{0}/a.CR2 build/{0}/b.CR2"
+    sh("for d in sim simsan; do rm -rf build/$d/card build/$d/shots; mkdir -p build/$d/shots; cp -r build/core/card build/$d/card; done; "
+       "SIM_HEAP=pc " + go.format("simsan") + " > build/simsan/out.txt 2>&1 & "       # at the same time: it is the slowest
+       + go.format("sim") + " && " + go.format("sim") + " again; ok=$?; wait $! || ok=1; echo '--- under the sanitizers'; cat build/simsan/out.txt; exit $ok")
 
 
 def darkrooms_dir():

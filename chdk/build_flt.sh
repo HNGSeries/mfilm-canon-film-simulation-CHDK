@@ -16,7 +16,7 @@
 # CRLF line ends works too (version.inc and the export list are read without the CR). Steps:
 #   1. host tools: elf2flt (tools/elf2flt) and makeexport (tools/makeexport.c)
 #   2. exportlist.inc from modules/module_exportlist.c: the symbols CHDK gives a module
-#   3. per family: compile src/*.c and chdk/*.c with -DMF_TARGET_CHDK against CHDK
+#   3. per family: compile src/*.c and chdk/mfilm_mod.c with -DMF_TARGET_CHDK against CHDK
 #      include/std; link like modules/Makefile (-nostdlib, relocatable); convert with elf2flt
 #      (fails on any symbol CHDK does not export)
 #   4. per family: symbol checks: every undefined symbol is exported by CHDK, no 64-bit libgcc
@@ -72,7 +72,7 @@ COMMON="-fno-tree-loop-distribute-patterns -fno-inline -Os -fno-strict-aliasing 
  -Wno-builtin-declaration-mismatch
  -nostdinc -I$CHDK_SRC/include -I$CHDK_SRC/include/std -I$CHDK_SRC/core -I$CHDK_SRC/modules -I$OUT/tools
  -I$REPO/src -DMF_TARGET_CHDK"
-SRCS="src/mfilm_fmt.c src/mfilm_mem.c src/mfilm_roll.c src/mfilm_cr2.c src/mfilm_dev_s.c src/mfilm_menu.c chdk/mf_cam.c chdk/mfilm_mod.c"
+SRCS="src/mfilm_fmt.c src/mfilm_mem.c src/mfilm_roll.c src/mfilm_cr2.c src/mfilm_dev_s.c src/mfilm_menu.c chdk/mfilm_mod.c"
 
 for FAM in $FAMILIES; do
     case "$FAM" in
@@ -82,7 +82,7 @@ for FAM in $FAMILIES; do
         # calls between CHDK and the module interwork through BLX on armv5te.
         d45) ARCH="-marm -mtune=arm946e-s -march=armv5te -DOPT_ARCHITECTURE=GCC_EABI_THUMB -DCAM_DRAW_8BIT" ;;
         d6)  ARCH="-mthumb -march=armv7-r -DTHUMB_FW -DOPT_ARCHITECTURE=GCC_EABI_THUMB2 -DCAM_DRAW_RGBA" ;;
-        # d7 also keeps roll logs out of A/DCIM (MF_ROLLS_IN_MFILM, see chdk/mf_cam.c)
+        # d7 also keeps roll logs out of A/DCIM (MF_ROLLS_IN_MFILM, see chdk/mfilm_mod.c)
         d7)  ARCH="-mthumb -march=armv7-a -DTHUMB_FW -DOPT_ARCHITECTURE=GCC_EABI_THUMB2A -DCAM_DRAW_RGBA -DMF_ROLLS_IN_MFILM" ;;
         *)   echo "FAIL: unknown family $FAM (d45, d6, d7)"; exit 1 ;;
     esac

@@ -5,7 +5,7 @@
 
 /* Explicit memory tracker: enforces RAM budgets and proves 0-byte leaks.
  * On the camera, mf_mem_alloc maps to CHDK's malloc (ARAM -> EXMEM -> system), or, when an
- * arena is set, to one block the module borrowed from Canon's EXMEM (chdk/mf_cam.c). */
+ * arena is set, to one block the module borrowed from Canon's EXMEM (chdk/mfilm_mod.c). */
 typedef struct {
     size_t budget_bytes;    /* Max allowed live working bytes (0 = unlimited) */
     size_t live_bytes;
