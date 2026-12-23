@@ -12,6 +12,7 @@
 
 #include "fos.h"
 #include "fos_dev.h"
+#include "fos_touch.h"
 #include "mf_core.h"
 
 extern unsigned char *chdk_rgba;        /* lib.c; NULL until Canon's screen has started */
@@ -74,6 +75,34 @@ static inline uint32_t mix(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
            ((sum & 0x3FFu) * k >> 8 & 0xFFu);
 }
 
+/* ---- pictures in their own colours (fos_touch.h) ---- */
+
+static struct fos_tile tiles[FOS_TILES];
+static int ntiles;
+
+void fos_port_tiles(const struct fos_tile *t, int n) {
+    ntiles = n > FOS_TILES ? FOS_TILES : n;
+    memcpy(tiles, t, ntiles * sizeof(*t));
+}
+
+static inline uint32_t from565(uint32_t c) {
+    c = (c & 0xF800u) << 8 | (c & 0x7E0u) << 5 | (c & 0x1Fu) << 3;
+    return 0xFF000000u | c | (c >> 5 & 0x070007u) | (c >> 6 & 0x0300u);
+}
+
+/* row y's pixels of them onto d, the layer's row: each pixel of the screen (step 1) or every second one */
+static void tile_row(int y, uint32_t *d, int step) {
+    const uint8_t *s = mf_shadow + y * FOS_W;
+    for (int i = 0; i < ntiles; ++i) {
+        const struct fos_tile *t = &tiles[i];
+        if (y < t->y || y >= t->y + t->h) continue;
+        const uint16_t *p = t->px + (y - t->y) * t->w - t->x;
+        int x = t->x < 0 ? 0 : (t->x + step - 1) / step * step, x1 = t->x + t->w > FOS_W ? FOS_W : t->x + t->w;
+        for (; x < x1; x += step)
+            if (s[x] == IX_TILE) d[x / step] = from565(p[x]);
+    }
+}
+
 void mf_screen_flush(void) {
     if (!chdk_rgba || !mf_shadow) return;
     if (display_needs_refresh) {        /* lib.c has just cleared the layer (LCD <-> HDMI) */
@@ -93,6 +122,7 @@ void mf_screen_flush(void) {
                 uint32_t p = *s++, a = whole[p & 0xFF], b = whole[p >> 8 & 0xFF], c = whole[p >> 16 & 0xFF], e = whole[p >> 24];
                 d[0] = a; d[1] = b; d[2] = c; d[3] = e;
             }
+            if (ntiles) tile_row(y, sharp + y * FOS_W, 1);
         }
     } else {
         int left = (bm_w - FOS_W / 2) / 2, top = (bm_h - FOS_H / 2) / 2;        /* HDMI: 480 x 270 */
@@ -101,6 +131,7 @@ void mf_screen_flush(void) {
             const uint8_t *a = mf_shadow + y * FOS_W, *b = a + FOS_W;
             uint32_t *d = (uint32_t *)(void *)chdk_rgba + (top + y / 2) * LAYER_STRIDE + left;
             for (int x = 0; x < FOS_W / 2; ++x, a += 2, b += 2) *d++ = mix(lut[a[0]], lut[a[1]], lut[b[0]], lut[b[1]]);
+            if (ntiles) tile_row(y, d - FOS_W / 2, 2);
         }
     }
     int t1 = (int)get_tick_count();

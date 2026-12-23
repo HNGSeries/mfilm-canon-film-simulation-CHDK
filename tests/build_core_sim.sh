@@ -18,7 +18,7 @@ mkdir -p "$OUT/o"
 TIMES="-DIDLE_CLOSE_MS=6000"
 SAN="-g ${SIM_SAN--O1 -fsanitize=address,undefined -fno-sanitize=alignment}"
 [ -n "${SIM_SAN-x}" ] || SAN="-g -O2"
-FOS="-std=gnu11 -DFOS_POWERSHOT -DFOS_LOWMEM -DFOS_TEXT_TRACE -DMFILM_VERSION=\"0.3.0\" -I$FOS_SRC"
+FOS="-std=gnu11 -DFOS_POWERSHOT -DFOS_LOWMEM -DFOS_TEXT_TRACE -DMFILM_VERSION=\"0.3.0\" -I$FOS_SRC -I$REPO/chdk/core"
 CFLAGS="-nostdinc -std=gnu11 -fno-builtin $SAN $TIMES -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare -Wno-builtin-declaration-mismatch
  -Wno-pointer-to-int-cast -isystem $CHDK_SRC/include -isystem $CHDK_SRC/include/std -isystem $CHDK_SRC/core -isystem $CHDK_SRC/platform/g7x2
  -I$REPO/chdk/core/inc -I$REPO/src -I$REPO/chdk/core $FOS -DMF_TARGET_CHDK -DMF_ROLLS_IN_MFILM -DCAM_DRAW_RGBA -DTHUMB_FW -DLOW_LEVEL
@@ -36,6 +36,9 @@ cc1 "$REPO/chdk/core/mf_libc.c" mf_libc $CFLAGS
 CK="$OBJS"
 for s in gfx film ui shelf spr pages hud print dark dev lab looks jpeg lang; do
     cc1 "$FOS_SRC/fos_$s.c" "fos_$s" $FOS $SAN -Dsnprintf=mf_snprintf -w
+done
+for s in touch tfont dial; do
+    cc1 "$REPO/chdk/core/fos_$s.c" "fos_$s" $FOS $SAN -Dsnprintf=mf_snprintf -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
 done
 for j in $(jobs -p); do wait "$j"; done
 objcopy --redefine-sym memmove=t_memmove --redefine-sym atoi=t_atoi --redefine-sym __errno=t_errno "$OUT/o/mf_libc.o"

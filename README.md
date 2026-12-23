@@ -89,10 +89,10 @@ Ten Canon PowerShot models across three `MFILM.FLT` processor builds. Check your
 ### G7 X Mark II: M-Film without CHDK's menus
 
 <p align="center">
-  <img src="docs/images/core-g7x2.png" width="100%" alt="M-Film on the G7 X Mark II, drawn on a PC: home, the film shelf, loading a film, the viewfinder, the darkroom and a print">
+  <img src="docs/images/core-g7x2.png" width="100%" alt="M-Film on the G7 X Mark II, drawn on a PC. Above, the look Dial: films, developing, prints. Below, the look Classic: home, the film shelf, the darkroom">
 </p>
 
-The [M-Film core](chdk/core/README.md) turns a card into M-Film alone: turn the camera on, press **Wi-Fi**, and it is there. It is the same M-Film as on [Canon's EOS cameras](https://github.com/HNGSeries/mfilm-canon-film-simulation) (0.3.0): the shelf, the darkroom, the prints and their animations, 79 films, 25 languages. No CHDK menu, scripts or modules. Prints are Small (720 x 480), and LiveView keeps Canon's colours. Built from source with `chdk/build_core.sh` for firmware 1.01a / 1.01b; not in a release yet. Install and test steps: [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md).
+The [M-Film core](chdk/core/README.md) turns a card into M-Film alone: turn the camera on, press **Wi-Fi**, and it is there. It is the M-Film of [Canon's EOS cameras](https://github.com/HNGSeries/mfilm-canon-film-simulation) (0.3.0): its darkroom, prints, animations, 79 films and 25 languages, with pages of its own for a small screen, in two looks: *Dial*, one large dial for everything, and *Classic*, M-Film's own pages with large buttons. Keys and rings do everything; a finger does nothing yet. No CHDK menu, scripts or modules. Prints are Small (720 x 480), and LiveView keeps Canon's colours. Built from source with `chdk/build_core.sh` for firmware 1.01a / 1.01b; not in a release yet. Install and test steps: [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md).
 
 ---
 

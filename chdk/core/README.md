@@ -1,6 +1,6 @@
 # The M-Film core (G7 X Mark II)
 
-`chdk/build_core.sh` makes a `DISKBOOT.BIN` with two things in it: the parts of CHDK that start the camera's own code and read its keys, screen and card, and the **film OS** of [M-Film for Canon](https://github.com/HNGSeries/mfilm-canon-film-simulation) (EOS), version 0.3.0. So the shelf, home, darkroom, prints and settings are the same program as on an EOS camera, with the same animations, fonts, canisters, 79 films and 25 languages. With the card set up once, the camera starts it by itself: turn the camera on, press **Wi-Fi**, and M-Film is there. There is no CHDK menu, `<ALT>` mode, script, module or settings file. The module for the other cameras (`chdk/build_flt.sh`, `MFILM.FLT`) is not changed by any of this.
+`chdk/build_core.sh` makes a `DISKBOOT.BIN` with two things in it: the parts of CHDK that start the camera's own code and read its keys, screen and card, and the **film OS** of [M-Film for Canon](https://github.com/HNGSeries/mfilm-canon-film-simulation) (EOS), version 0.3.0. So the darkroom, the prints, the films' colours, the canisters, 79 films and 25 languages are the same program as on an EOS camera. Its pages are drawn anew for a 3-inch touch screen, in two looks to choose from (below). With the card set up once, the camera starts it by itself: turn the camera on, press **Wi-Fi**, and M-Film is there. There is no CHDK menu, `<ALT>` mode, script, module or settings file. The module for the other cameras (`chdk/build_flt.sh`, `MFILM.FLT`) is not changed by any of this.
 
 Built for the PowerShot G7 X Mark II with firmware 1.01a / 1.01b (CHDK port `g7x2`, `101a`) only. How to put it on a card, the keys and the camera test: [docs/G7XMARKII-TEST.md](../../docs/G7XMARKII-TEST.md).
 
@@ -20,7 +20,22 @@ Canon's CaptSeq, ExpDrv and FileWrite tasks run as Canon made them: CHDK replace
 | `mf_screen.c` | The film OS's 720 x 480 picture onto Canon's screen |
 | `mf_rolls.c` | The roll in the camera: frames counted from new `.CR2` files, roll logs in `MFILM/ROLLS` |
 | `mf_libc.c` | The few C library functions neither Canon nor CHDK has |
+| `fos_dial.c` | The look *Dial*: films, darkroom, prints, settings and developing around one large dial |
+| `fos_home.inc`, `fos_room.inc` | The look *Classic*: Home, the roll, settings (in `fos_pages.c`) and the darkroom (in `fos_dark.c`) with large rows and buttons. The shelf's layout is in `filmos.patch` |
+| `fos_touch.c` | Drawn by both: buttons, the sheet that asks, canisters kept for the dial, text in lines |
+| `fos_tfont.c`, `mktfont.py` | The larger letters (Barlow, SIL OFL, as in the film OS), and the script that makes them |
 | `chdk.patch`, `filmos.patch` | The changes to the two sources above |
+
+## The two looks
+
+Settings > **Look** changes between them at once, and it is remembered. Both use M-Film's own colours and do the same things.
+
+- **Dial** (at first): what is chosen is on the left, and a large dial on the right goes through the films, the rolls, the prints and the settings.
+- **Classic**: M-Film's pages as on an EOS camera (Home, the shelf with its canisters, the darkroom), with buttons for a finger.
+
+Rules they were checked against (2026-12-23, with the ui-ux-pro-max checklist): no text under 20 px but in pictures, no English text cut short, targets of at least 78 px with 14 px between the main ones, contrast of at least 4.5:1, one amber button to a page, which is always **SET**, the key's name on every button, nothing that only a held key or a swipe can do but the star, and what cannot be undone asked a second time. `tests/core_sim.c` checks the first two on every page it goes through.
+
+**A finger does nothing yet**: the pages are made for one, but how this camera reads its touch screen is not known (*Touch* below). Keys and rings do everything.
 
 ## What this camera made different
 
@@ -42,6 +57,6 @@ bash chdk/build_core.sh          # build/core/card and the zip
 python tests/run_pc_tests.py     # that, and the core against a pretend camera
 ```
 
-`tests/core_sim.c` runs this core on a PC against a pretend camera: a folder as the card, a scripted keyboard, CHDK's allocator in heaps as large as the camera's (5 MB, and 4 MB for a camera that gives no more), and the screen saved as pictures. It shoots, develops and deletes a whole roll, turns the camera off and on, and fails when a key goes to the wrong side, a print is wrong, memory runs out, or the core renames or deletes a file or writes in `A/DCIM`.
+`tests/core_sim.c` runs this core on a PC against a pretend camera: a folder as the card, a scripted keyboard, CHDK's allocator in heaps as large as the camera's (5 MB, and 4 MB for a camera that gives no more), and the screen saved as pictures. It shoots, develops and deletes a whole roll in each look, turns the camera off and on, and fails when a key goes to the wrong side, a print is wrong, memory runs out, or the core renames or deletes a file or writes in `A/DCIM`.
 
-**On a camera** (2026-12-23, firmware 1.01b, build `cefd35a`): starts from the card, ready 1.7 s after power-on, 34 frames a second, a roll of 8 frames shot and developed in 14 to 20 s each. The sharp screen works there since build `d8f1347`, a little slower. **Not seen there yet:** the lab's own memory, the sharp screen's place, the fifth megabyte and a sharp darkroom (all after `d8f1347`), *Film ISO: Locked*, video.
+**On a camera** (2026-12-23, firmware 1.01b, build `cefd35a`): starts from the card, ready 1.7 s after power-on, 34 frames a second, a roll of 8 frames shot and developed in 14 to 20 s each. The sharp screen works there since build `d8f1347`, a little slower. **Not seen there yet:** the two looks, the lab's own memory, the sharp screen's place, the fifth megabyte and a sharp darkroom (all after `d8f1347`), *Film ISO: Locked*, video.

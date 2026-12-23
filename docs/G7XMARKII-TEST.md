@@ -37,17 +37,26 @@ Needed again only after the card is formatted. Use a card of **32 GB or less**, 
 
 ## 3. The keys
 
+Every button on the screen names its key. The amber one is always **SET**; **RING** is the button beside the lens ring.
+
 | Key | In M-Film | While shooting |
 |---|---|---|
 | **Wi-Fi** | Closes M-Film from any page (asks first during a develop) | Opens M-Film |
 | **Half press**, **video** | Leaves for the camera at once | Canon |
-| **SET** | Open, load, yes | Winds the film on after a frame; opens the page of a finished roll. Otherwise Canon |
-| **MENU** | Back; from Home, Canon's menu | Canon |
-| **RING** button | Settings, exposures of a film, info (INFO on an EOS camera) | Canon |
+| **SET** | The amber button: load, shoot, develop, view, yes | Winds the film on after a frame; opens the page of a finished roll. Otherwise Canon |
+| **MENU** | Back; from the first page it closes M-Film | Canon |
+| **RING** button | The second button: frames on a roll, finish the roll, all rolls, delete (press twice). In *Classic* from Home: Settings | Canon |
 | **PLAYBACK** | Prints; a sample of a film | M-Film's prints (Settings > Advanced > *PLAY shows prints only*, off: Canon's playback) |
-| Arrows, rear dial, lens ring | Move, turn pages, zoom. Hold **down** on the shelf: star a film | Canon |
+| Rear dial, lens ring | *Dial*: turn the dial. *Classic*: move, zoom | Canon |
+| Left, right | *Dial*: Film, Darkroom, Prints, Settings. *Classic*: move; left on Home: the roll in the camera | Canon |
+| Up, down | *Dial*: the kind of film, the next print, the choice of a setting. *Classic*: move. Hold **down** on a film: star it | Canon |
 
 Canon's playback with *PLAY shows prints only* on: turn the camera on with the Playback button.
+
+Two looks: Settings > **Look**, *Dial* or *Classic*.
+
+- To *Classic*: **right** three times (Settings; *Look* is the first), **SET**.
+- Back to *Dial*: on Home **RING** (Settings), **SET** on *Look*.
 
 ## 4. Test
 
@@ -56,16 +65,17 @@ Canon menu: image quality **RAW** or **RAW + JPEG**, *File Numbering* **Continuo
 | # | Do | Pass |
 |---|---|---|
 | 1 | Turn the camera on | "M·FILM  WI-FI" shows in the top left corner for 3 seconds; the camera works as usual |
-| 2 | Press **Wi-Fi** | The aperture opens on the name, then Home: right colours, nothing cut off, moves smoothly |
-| 3 | *Load film*: left, right, up, down on the shelf, **SET** | Canisters glide, the film winds in; `MFILM/ROLLS/ROLL_nnn.TXT`; nothing new in `DCIM` |
+| 2 | Press **Wi-Fi** | The aperture opens on the name, then the films beside the dial: right colours, nothing cut off, moves smoothly |
+| 3 | Turn the rear dial or the lens ring to a film, **SET** | The canister changes with the name, the film winds in; `MFILM/ROLLS/ROLL_nnn.TXT`; nothing new in `DCIM` |
 | 4 | Take a picture, **SET** to wind on, take another | The viewfinder's strip under LiveView; the frame count goes up; the camera focuses and shoots as usual |
-| 5 | **Wi-Fi**, *Change film* or the roll, finish it, *Darkroom*, develop | The red light, as sharp as the other screens; each print appears while it develops; the camera stays on; `MFILM/PRINTS/<day>/` holds 720 x 480 JPEGs that open on a computer |
+| 5 | **Wi-Fi**, **RING** twice (*Finish roll*), **right** (*Darkroom*), **SET** (*Develop*) | The red light, as sharp as the other screens; each print appears while it develops; the camera stays on; `MFILM/PRINTS/<day>/` holds 720 x 480 JPEGs that open on a computer |
 | 6 | **PLAYBACK** | The prints; **SET** the sheet, lens ring zooms |
 | 7 | Develop another roll, **MENU** during it | It asks, then stops; the rest can be developed later |
 | 8 | Off, on, **Wi-Fi** | The same roll, frame count and settings |
 | 9 | Look at the left edge of the screen in M-Film | Nothing of the right edge there. *Sharp screen* is on by itself; Settings > Advanced > *Screen colour* turns it off |
 | 10 | Look along the shelf, change the language, shoot and develop | The prints come out, whatever was open before |
-| 11 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera |
+| 11 | Settings > *Look*: *Classic*. Steps 3 to 6 again | Home, the shelf and the darkroom with large buttons; everything loaded, shot and developed before is there |
+| 12 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera |
 
 ## Touch test (test builds only)
 

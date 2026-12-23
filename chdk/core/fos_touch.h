@@ -1,0 +1,142 @@
+/* fos_touch.h: what the two looks of M-Film on a PowerShot share. Both are made for a finger: buttons
+ * about 8 mm high (a screen of 720 x 480 on 3 inches has 11 pixels to the millimetre), 14 pixels between
+ * them, nothing to read under 20 pixels.
+ *
+ *   Dial      a new layout: one big dial under the right thumb turns through the films, the rolls, the
+ *             prints and the settings (fos_dial.c)
+ *   Classic   the screens of M-Film for Canon's EOS cameras with big buttons in place of the line of key
+ *             names (fos_home.inc, fos_room.inc, and FOS_POWERSHOT in fos_shelf.c and fos_pages.c) */
+
+#ifndef _fos_touch_h_
+#define _fos_touch_h_
+
+#include "fos_ui.h"
+
+enum { LOOK_DIAL, LOOK_CLASSIC };
+#define ui_dial_look()  (fos_port_get(FS_LOOK) == LOOK_DIAL)
+
+/* fos_tfont.c: Barlow Condensed 42, 35, 28 and 118 (digits), Barlow Bold 32 and SemiBold 23 */
+extern const struct fos_font fos_font_c42, fos_font_c35, fos_font_c28, fos_font_n118, fos_font_b32, fos_font_s23;
+
+/* ---- buttons ---- */
+
+enum { BTN_AMBER, BTN_DARK, BTN_PANEL, BTN_LIGHT, BTN_RED, BTN_LAMP, BTN_ROOM };
+/* a button: its label, a line under it (or 0), and the key that does the same (FK_*, KEY_STAR, or 0),
+ * drawn on it as a small key; lit for a moment when that key is pressed */
+#define KEY_STAR 0x200                                  /* DOWN held */
+void ui_button(int x, int y, int w, int h, int r, int kind, const char *label, const char *sub, int key);
+fcol ui_button_ink(int kind);
+/* only the button's face, for what draws its own middle; its colours are those of the kind */
+void ui_button_face(int x, int y, int w, int h, int r, int kind, int key);
+int  ui_key(int x, int cy, int key, fcol c);            /* a key's name in its outline, x its left; its width */
+int  ui_key_w(int key);
+/* fos_ui.c: a key went down (0: another screen). ui_pressed: it was that one, a moment ago */
+void ui_press(int key);
+int  ui_pressed(int key);
+int  ui_press_change(void);                             /* 1 when a button has to be drawn lit, or no longer */
+
+void ui_back(int x, int cy, fcol c);                    /* < */
+void ui_chevron(int x, int cy, int dir, int size, fcol c, int alpha);       /* dir as fos_tri's */
+void ui_tick(int cx, int cy, int size, fcol c);
+void ui_star(int cx, int cy, int r, fcol c, int filled);
+void ui_clock(int y, fcol text);                        /* the time and the battery, top right */
+void ui_brand(void);                                    /* the name, top left */
+void ui_camera(int cx, int cy, fcol c);
+/* text over a photograph in one of its fixed colours (PX_*, fos_dev.h), centred at cx */
+void ui_photo_ink(const struct fos_font *f, int cx, int y, const char *s, int px);
+void ui_top(const char *title);                         /* Classic's top line: back, the page's name, the film, the clock */
+/* s in the first of the fonts it fits w in, cut short in the last */
+int  ui_text_in(const struct fos_font *const *fonts, int x, int y, const char *s, fcol c, int alpha, int w);
+/* the same for a name on its own, centred at cx */
+void ui_text_cin(int cx, int y, const char *s, fcol c, int w);
+/* s from (x, y) on as many lines as it needs, at most n, dy apart; returns how many */
+int  ui_text_wrap(const struct fos_font *f, int x, int y, int dy, int w, int n, const char *s, fcol c);
+
+/* a question over the page: SET says yes, INFO is the other answer (or 0), MENU is no. yes is drawn as
+ * kind: BTN_AMBER, or BTN_RED for what can't be undone. s: how far it is up, 0..1 */
+void ui_ask(float s, const char *title, const char *body, const char *yes, const char *alt, const char *no, int kind);
+
+/* ---- canisters, kept as sprites ----
+ *
+ * As they stand on ui_bg at (cx, floor), scale and light in 1/256. ui_can_make: one step towards film's
+ * sprite (its label is read from the card), for a moment of rest: 1 when it is there, 0 when a step was
+ * taken, -1 when there is no memory. ui_can_put: 1 when it was there to be drawn, dy below its place */
+int  ui_can_make(int film, int exposures, int cx, int floor, int scale);
+int  ui_can_put(int film, int exposures, int cx, int floor, int scale, int dy, int light);
+void ui_can_sprites_free(void);                         /* ui_cans_free calls it */
+void ui_can_done(int film);                             /* fos_shelf.c: the label can go */
+void ui_can_shadow(int cx, int y, int rx, int ry, int strength);        /* fos_shelf.c: under one, on cv */
+
+/* ---- pictures in their own colours ----
+ *
+ * The film OS draws in 254 colours. A tile is a picture in 65,536 of them that shows wherever the canvas
+ * under it has IX_TILE; what is drawn over it stays over it. */
+#define IX_TILE   255
+#define FOS_TILES 16
+struct fos_tile { int16_t x, y, w, h; const uint16_t *px; };
+/* mf_screen.c: these from now on (0 of them: none). The rows they were in and are in have to be presented */
+void fos_port_tiles(const struct fos_tile *t, int n);
+struct fos_print;
+void ui_tile_make(uint16_t *px, int w, int h, const struct fos_print *p);   /* the print, all of it, w x h */
+
+/* ---- the rolls (fos_room.inc, in fos_dark.c) ---- */
+
+struct fos_lab_roll;
+void dk_count(int *waiting, int *prints);               /* rolls to develop, rolls with prints */
+int  dk_scan(void);                                     /* reads the card; how many rolls, newest first */
+const struct fos_lab_roll *dk_roll(int i);
+int  dk_waiting(int i);                                 /* to be developed */
+int  dk_again(int i);                                   /* developed, and its RAW files are there still */
+int  dk_prints(int i);                                  /* has prints */
+int  dk_due(int i);                                     /* frames to develop */
+int  dk_raws(int i);                                    /* its RAW files on the card */
+const char *dk_name(int i);
+const char *dk_date(int i);
+void dk_time(char *buf, int size, int frames);          /* "about 7 min" */
+void dk_develop(int i);                                 /* roll i, or with -1 all that wait: leaves for the darkroom */
+int  dk_clear(int i, int whole);                        /* its prints, or the roll; what could not be deleted */
+const char *dk_worry(void);                             /* what could go wrong before developing: battery, focus; or 0 */
+
+/* a roll's prints as a grid, at the left of the dial or on the whole width of the Classic look's page */
+void gr_open(int i);                                    /* roll i; the same one again keeps the print chosen */
+void gr_close(void);
+int  gr_move(int d);                                    /* the print chosen; 1 when it moved */
+int  gr_at(void);                                       /* its frame */
+int  gr_print(void);                                    /* there is a print of it */
+int  gr_glide(int dt);                                  /* 1 while the grid moves */
+int  gr_step(void);                                     /* reads one picture that is missing; 1 when it did */
+void gr_draw(void);
+/* prints_enter: the print of one frame, from the Prints page of the dial */
+#define PRINTS_FRAME(no) ((no) << 20)
+
+/* ---- the settings (fos_home.inc, in fos_pages.c) ---- */
+
+int  st_count(void);
+const char *st_label(int i);
+const char *st_help(int i);
+int  st_options(int i);                                 /* how many there are to pick from, 0: SET does it */
+const char *st_option(int i, int k, char *b, int size);
+const char *st_note(int i, int k);                      /* what an option means, or 0 */
+int  st_at(int i);                                      /* the option now */
+void st_pick(int i, int k);
+const char *st_action(int i);                           /* what SET does on one without options, or 0 */
+void st_do(int i);
+
+/* ---- the dial (fos_dial.c) ---- */
+
+enum { TAB_FILM, TAB_DARK, TAB_PRINTS, TAB_SETTINGS, TABS };
+#define DIAL_ALONE 0x100                                /* opened by PLAY from the camera */
+#define DIAL_ENDED 0x200                                /* opened by the end of a roll */
+#define DIAL_ROLL  12
+void dial_enter(int arg);                               /* a tab, or-ed with these; a roll's number << DIAL_ROLL */
+void dial_leave(void);
+void dial_key(int key);
+void dial_released(int key);
+int  dial_update(int dt);
+void dial_draw(void);
+/* the dial alone, for the darkroom and for winding on: numbers 0 .. n under the red light or not, x its
+ * left edge on the screen, down to row y1. baked: only what moves, over what dial_face put in ui_bg */
+void dial_face(int safelight, int cy, int y1);
+void dial_numbers(int safelight, float at, int n, int cy, int y1);
+
+#endif

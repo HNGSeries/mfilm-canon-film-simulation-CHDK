@@ -90,10 +90,10 @@ flowchart LR
 ### G7 X Mark II: เหลือแต่ M-Film ไม่มีเมนู CHDK
 
 <p align="center">
-  <img src="docs/images/core-g7x2.png" width="100%" alt="M-Film บน G7 X Mark II (ภาพจาก PC): Home ชั้นฟิล์ม ใส่ฟิล์ม ช่องมองภาพ ห้องมืด และรูปที่ล้างแล้ว">
+  <img src="docs/images/core-g7x2.png" width="100%" alt="M-Film บน G7 X Mark II (ภาพจาก PC) แถวบนแบบ Dial: เลือกฟิล์ม ล้างรูป ดูรูป แถวล่างแบบ Classic: Home ชั้นฟิล์ม ห้องมืด">
 </p>
 
-[M-Film core](chdk/core/README.md) ทำให้การ์ดใบนั้นเป็น M-Film อย่างเดียว เปิดกล้องแล้วกด **Wi-Fi** เข้าได้ทันที เป็น M-Film ตัวเดียวกับบน[กล้อง Canon EOS](https://github.com/HNGSeries/mfilm-canon-film-simulation) (0.3.0) ทั้งชั้นฟิล์ม ห้องมืด หน้าดูรูป และ animation มีฟิล์ม 79 ชนิด 25 ภาษา ไม่มีเมนู สคริปต์ หรือโมดูลของ CHDK รูปที่ล้างเป็นขนาด Small (720 x 480) และสีใน LiveView เป็นสีของ Canon บิลด์จากซอร์สด้วย `chdk/build_core.sh` สำหรับเฟิร์มแวร์ 1.01a / 1.01b ยังไม่อยู่ในรุ่นที่ปล่อย วิธีลงและทดสอบ: [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md)
+[M-Film core](chdk/core/README.md) ทำให้การ์ดใบนั้นเป็น M-Film อย่างเดียว เปิดกล้องแล้วกด **Wi-Fi** เข้าได้ทันที เป็น M-Film ตัวเดียวกับบน[กล้อง Canon EOS](https://github.com/HNGSeries/mfilm-canon-film-simulation) (0.3.0) ทั้งห้องมืด หน้าดูรูป animation ฟิล์ม 79 ชนิด และ 25 ภาษา แต่หน้าจอทำใหม่ให้เหมาะกับจอเล็ก เลือกได้ 2 แบบ: *Dial* ใช้วงแหวนใหญ่วงเดียวทำทุกอย่าง และ *Classic* หน้าตาเดิมแต่ปุ่มใหญ่ ตอนนี้สั่งด้วยปุ่มและวงแหวน ยังแตะจอไม่ได้ ไม่มีเมนู สคริปต์ หรือโมดูลของ CHDK รูปที่ล้างเป็นขนาด Small (720 x 480) และสีใน LiveView เป็นสีของ Canon บิลด์จากซอร์สด้วย `chdk/build_core.sh` สำหรับเฟิร์มแวร์ 1.01a / 1.01b ยังไม่อยู่ในรุ่นที่ปล่อย วิธีลงและทดสอบ: [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md)
 
 ---
 
