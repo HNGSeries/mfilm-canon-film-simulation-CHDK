@@ -26,7 +26,7 @@
 struct mf_roll_now mf_roll;
 
 static char log_file[40];
-static char log_folder[12];             /* the DCIM folder the log says its last frames are in */
+static char log_folder[12];             /* the DCIM folder the log says its last frames are in, "" = it does not */
 static char loaded_at[20];
 static struct { int no; char when[20], fstop[8]; } last[FOS_RECENT];
 
@@ -104,9 +104,6 @@ static int read_log(mf_roll_frame_fn fn, void *ctx) {
     mf_roll.shot = info.frame_count;
     mf_snprintf(loaded_at, sizeof(loaded_at), "%s", info.loaded_at);
     mf_snprintf(log_folder, sizeof(log_folder), "%s", info.folder);
-    /* a roll loaded before the logs said it: the folder of its marker */
-    if (!log_folder[0] && info.start_key >= 0 && mf_dcim_folder_num(top) == info.start_key / 10000)
-        mf_snprintf(log_folder, sizeof(log_folder), "%s", top);
     memset(last, 0, sizeof(last));
     for (int i = 0; i < FOS_RECENT && i < MF_ROLL_LAST; ++i) {
         last[i].no = info.last[i].no;
@@ -145,7 +142,7 @@ static int add_frame(const char *folder, const char *file, int av96) {
 
 static void known(void *ctx, int no, const char *file) {
     (void)no;
-    mf_roll_sync_known(ctx, file);
+    mf_roll_sync_known(ctx, info.folder, file);
 }
 
 /* Every picture on the card that is newer than the roll and not in its log. Reads whole folders. av96 is

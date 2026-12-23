@@ -21,12 +21,15 @@
 
 #define CARD            "A/"
 #define HOME            "A/MFILM"       /* the film OS's own folder is ML, as on Canon's EOS cameras: see real_path */
+#define SAVE_AFTER_MS   1200            /* the last change to a setting, and it is written: not each step of a slider */
 #define CANON_KEEPS     (500 * 1024)    /* of its own memory, however much the darkroom would like */
 
 /* ---- time ---- */
 
 int fos_port_ms() { return (int)get_tick_count(); }
 int fos_port_dev_cap() { return 0; }
+
+static int save_at;                     /* the settings have changed: they are written then, 0 = as they are */
 
 /* A frame that is late already is not held back by a rest every time: the least msleep has is one of
  * the camera's 10 ms ticks. The tasks below ours still get one every 200 ms, and every time while a
@@ -40,6 +43,8 @@ void fos_port_sleep(int ms) {
         rested = fos_port_ms();
     }
     mf_rolls_poll();                    /* Wi-Fi right after a picture: it is still being saved */
+    /* The camera may be switched off from here, and nothing of M-Film runs then */
+    if (save_at && !mf_busy && fos_port_ms() - save_at >= 0) mf_settings_save();
 }
 
 int fos_port_key() { return mf_next_key(); }
@@ -214,16 +219,18 @@ int fos_port_seek(void *h, int offset) {
     return f && f->in && fseek(f->in, offset, SEEK_SET) == 0 ? 0 : -1;
 }
 
-void fos_port_close(void *h) {
+int fos_port_close(void *h) {
     struct file *f = h;
-    if (!f) return;
+    if (!f) return 0;
     if (f->in) fclose(f->in);
     if (f->out >= 0) {
         write_out(f);
-        close(f->out);
+        if (close(f->out) < 0) f->ok = 0;
         ufree(f->buf);
     }
+    int ok = f->ok;
     free(f);
+    return ok;
 }
 
 static const char *listed_dir;
@@ -365,6 +372,7 @@ void mf_settings_load(void) {
 
 void mf_settings_save(void) {
     static int roll_saved = -1;
+    save_at = 0;
     if (roll_saved < 0) roll_saved = saved_seq ? mf_last_roll : 0;
     if (!changed && roll_saved == mf_last_roll) return;
     struct saved s;
@@ -377,8 +385,7 @@ void mf_settings_save(void) {
     s.sum = saved_sum(&s);
     void *f = fos_port_open(saved_path[s.seq & 1], 1);
     int ok = f && fos_port_write(f, &s, sizeof(s)) == (int)sizeof(s);
-    fos_port_close(f);
-    if (!ok) return;
+    if (!fos_port_close(f) || !ok) return;
     saved_seq = s.seq;
     roll_saved = mf_last_roll;
     changed = 0;
@@ -419,6 +426,7 @@ void fos_port_set(int s, int value) {
     if (s < 0 || s >= FS_COUNT || set[s] == value) return;
     set[s] = value;
     changed = 1;
+    save_at = (fos_port_ms() + SAVE_AFTER_MS) | 1;
     if (s == FS_DEBUG) mf_log_on = value;
     if (s == FS_SCR_SAT || s == FS_SCR_WARM || s == FS_SCR_BRIGHT) fos_port_palette();
 }

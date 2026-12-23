@@ -401,7 +401,7 @@ static void newest_picture(char *buf, size_t cap) {
 
 static void on_known_frame(void *ctx, int frame_no, const char *filename) {
     (void)frame_no;
-    mf_roll_sync_known(ctx, filename);
+    mf_roll_sync_known(ctx, "", filename);         /* this build's logs do not say the folder */
 }
 
 /* Add the CR2 files shot since the film was loaded (or since the last open) to the roll in the

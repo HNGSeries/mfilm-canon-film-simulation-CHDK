@@ -923,7 +923,7 @@ static void lite_roll_draw(void)
 
 /* ---------------------------------------------------------------- the darkroom */
 
-#define ROLLS 48
+#define ROLLS FOS_MAX_ROLLS
 static uint8_t rolls[ROLLS], marks[ROLLS];      /* the list's; marks by the darkroom's own numbers (dk_*) */
 static int waiting;
 static int armed, armed_t;              /* a key that asks to be pressed once more */

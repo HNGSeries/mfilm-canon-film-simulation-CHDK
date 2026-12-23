@@ -227,6 +227,7 @@ struct tm *ck_localtime(const unsigned long *t) { time_t v = (time_t)*t; return 
 struct tm *ck_get_localtime(void) { time_t v = time(NULL); return localtime(&v); }
 
 static volatile int open_files;
+static volatile int no_last_bytes;      /* a card that is full when the last bytes of a file come */
 FILE *ck_fopen(const char *p, const char *m) {
     char b[512];
     if (m[0] != 'r') CHECK(0, "fopen(%s, %s): only open / write / close may write", p, m);
@@ -246,7 +247,10 @@ int ck_open(const char *p, int fl, int mode) {
     if (fd >= 0) ++open_files;
     return fd;
 }
-int ck_write(int fd, const void *b, long n) { return (int)write(fd, b, (size_t)n); }
+int ck_write(int fd, const void *b, long n) {
+    if (no_last_bytes && n < 16384 && !(fcntl(fd, F_GETFL) & O_APPEND)) return 0;
+    return (int)write(fd, b, (size_t)n);
+}
 int ck_close(int fd) { --open_files; return close(fd); }
 long ck_mkdir(const char *p) { char b[512]; no_dcim(p, "mkdir"); return mkdir(real_path(p, b), 0755); }
 int ck_rename(const char *a, const char *b) { CHECK(0, "rename(%s, %s)", a, b); return -1; }
@@ -258,22 +262,34 @@ int ck_stat(const char *p, ck_stat_t *o) {
     if (o) { o->attrib = S_ISDIR(st.st_mode) ? 0x10 : 0x20; o->size = (unsigned long)st.st_size; o->ctime = o->mtime = (unsigned long)st.st_mtime; }
     return 0;
 }
+/* A card gives the names in the order the files were made; nearly all of them are numbered, so: by name */
+struct listing { struct dirent **e; int n, at; };
 ck_dir_t *ck_opendir(const char *p) {
     char b[512];
-    DIR *d = opendir(real_path(p, b));
-    if (!d) return NULL;
+    struct listing l = { NULL, 0, 0 };
+    if ((l.n = scandir(real_path(p, b), &l.e, NULL, alphasort)) < 0) return NULL;
     ck_dir_t *r = calloc(1, sizeof(*r));
-    r->cam = d;
+    struct listing *own = malloc(sizeof(*own));
+    *own = l;
+    r->cam = (void *)own;
     ++open_files;
     return r;
 }
 ck_dirent_t *ck_readdir(ck_dir_t *d) {
-    struct dirent *e = readdir(d->cam);
-    if (!e) return NULL;
-    snprintf(d->dir.name, sizeof(d->dir.name), "%.99s", e->d_name);
+    struct listing *l = (void *)d->cam;
+    if (l->at >= l->n) return NULL;
+    snprintf(d->dir.name, sizeof(d->dir.name), "%.99s", l->e[l->at++]->d_name);
     return &d->dir;
 }
-int ck_closedir(ck_dir_t *d) { --open_files; closedir(d->cam); free(d); return 0; }
+int ck_closedir(ck_dir_t *d) {
+    struct listing *l = (void *)d->cam;
+    for (int i = 0; i < l->n; ++i) free(l->e[i]);
+    free(l->e);
+    free(l);
+    free(d);
+    --open_files;
+    return 0;
+}
 
 /* ---- The screen, as it comes out: the layer over a made-up LiveView ---- */
 
@@ -578,6 +594,18 @@ static void set_look(int look) {
     FILE *f = fopen(path, "wb");
     CHECK(f && fwrite(&s, sizeof(s), 1, f) == 1, "%s", path);
     if (f) fclose(f);
+}
+
+/* a setting as the card has it: what the camera starts with if it is switched off now */
+static int saved_setting(int which) {
+    int seq = 0, v = -1;
+    for (int i = 0; i < 2; ++i) {
+        size_t n = 0;
+        int32_t *s = (int32_t *)file_text(i ? "MFILM/SET_B.BIN" : "MFILM/SET_A.BIN", &n);
+        if (s && n >= 176 && s[2] > seq) { seq = s[2]; v = s[4 + which]; }
+        free(s);
+    }
+    return v;
 }
 
 /* how often the log says that developing ended */
@@ -1357,6 +1385,8 @@ static int dial_look(void) {
     int stamp = fos_port_get(FS_STAMP);
     press(SET);
     CHECK(fos_port_get(FS_STAMP) == !stamp, "SET does not change it");
+    usleep(1800000);
+    CHECK(shutdown_held && saved_setting(FS_STAMP) == !stamp, "lost if the camera is switched off now");
     press(SET);
     CHECK(fos_port_get(FS_STAMP) == stamp, "SET does not change it back");
     press(UP);
@@ -1874,6 +1904,222 @@ static int list_jpegs(char jpeg[3][200]) {
     return n;
 }
 
+/* ---- A card with a past: rolls of before, pictures and prints that have been taken off it ---- */
+
+static void put_file(const char *rel, const void *data, size_t n) {
+    char p[512];
+    snprintf(p, sizeof(p), "%s/%s", card, rel);
+    for (char *s = p + strlen(card) + 1; (s = strchr(s, '/')) != NULL; *s++ = '/') { *s = 0; mkdir(p, 0755); }
+    FILE *f = fopen(p, "wb");
+    CHECK(f && fwrite(data, 1, n, f) == n, "%s", p);
+    if (f) fclose(f);
+}
+/* a roll of before: its log; the RAW files and the prints of the frames whose bit is set, each print with its JPEG */
+static void old_roll(int no, int first, int shot, unsigned raws, unsigned prints, int sheet) {
+    static const char *const months[] = { "JAN", "FEB", "MAR" };
+    static char *print;
+    static size_t print_n;
+    char log[4000], p[120], day[40], jpegs[60];
+    int n = 0, m = no / 28, d = 1 + no % 28;
+    if (!print) print = file_text("MFILM/SAMPLES/F001.BMP", &print_n);
+    CHECK(print && m < 3, "roll %d", no);
+    snprintf(day, sizeof(day), "2026-%02d-%02d", m + 1, d);
+    snprintf(jpegs, sizeof(jpegs), "MFILM/PRINTS/%s%02d%02d", months[m], m + 1, d);
+    n += snprintf(log + n, sizeof(log) - (size_t)n, "# M-Film CHDK roll log\nroll = %03d\nfilm = portra400\nexposures = 36\n"
+                  "loaded = %s 09:00:00\n# shots after 762___01/IMG_%04d.CR2\n\n", no, day, first - 1);
+    for (int i = 0; i < shot; ++i) {
+        n += snprintf(log + n, sizeof(log) - (size_t)n, "%d  IMG_%04d.CR2  %s 10:%02d:00  f/2.8\n", i + 1, first + i, day, i);
+        if (raws >> i & 1) put_picture(first + i, "CR2");
+        if (!(prints >> i & 1)) continue;
+        snprintf(p, sizeof(p), "MFILM/DARKROOM/R%03d/F%02d.BMP", no, i + 1);
+        put_file(p, print, print_n);
+        snprintf(p, sizeof(p), "%s/IMG_%04d.JPG", jpegs, first + i);
+        put_file(p, "\xFF\xD8\xFF\xD9", 4);
+    }
+    n += snprintf(log + n, sizeof(log) - (size_t)n, "\n# rewound %s 18:00:00 after %d of 36 frames\n", day, shot);
+    snprintf(p, sizeof(p), "MFILM/ROLLS/ROLL_%03d.TXT", no);
+    put_file(p, log, (size_t)n);
+    if (!prints) return;
+    snprintf(p, sizeof(p), "%s/ROLL%03d.TXT", jpegs, no);
+    put_file(p, "roll\n", 5);
+    snprintf(p, sizeof(p), "MFILM/DARKROOM/R%03d/SHEET.BMP", no);
+    if (sheet) put_file(p, print, print_n);
+}
+
+/* a press that would throw prints away, and the answer it asks for if there is a question: neither may do it.
+ * offer: the Dial's amber button, which is pressed only if that is what it does */
+static void try_twice(int first, int second, const char *offer, const char *question) {
+    int before = developed_times();
+    if (offer && !heard(offer)) return;
+    hush();
+    press(first);
+    usleep(700000);
+    if (!heard(question)) return;
+    printf("asked: %s\n", question);
+    press(second);
+    usleep(2500000);
+    if (developed_times() == before && heard("Dim the")) developed(before);
+    usleep(1500000);
+}
+
+/* Roll 1 has its three prints, and the RAW file of the second was deleted since. Roll 2 has one print of two, and
+ * no RAW file any more. Of roll 3 one picture was deleted before it was developed. No look may throw away a print
+ * that cannot be made again, and once developed, roll 3 is developed */
+static int gone_files(int look) {
+    static const char *const first[] = { [LOOK_TOUCHABLE] = HOME, [LOOK_DIAL] = DIAL, [LOOK_CLASSIC] = "Load film", [LOOK_LITE] = HOME };
+    old_roll(1, 101, 3, 5, 7, 1);
+    old_roll(2, 104, 2, 0, 1, 0);
+    old_roll(3, 106, 3, 5, 0, 0);
+    open_look(look, first[look]);
+    usleep(700000);
+    shot("gone-home");
+
+    /* the darkroom: 3 and 2 wait, 1 is developed */
+    if (look == LOOK_DIAL) press(RIGHT);
+    else { press(DOWN); press(SET); }
+    usleep(1500000);
+    shot("gone-darkroom");
+    int down = look == LOOK_DIAL ? 101 : 0;
+    hush();
+    if (down) turn(down); else press(DOWN);
+    usleep(900000);
+    if (look == LOOK_DIAL) try_twice(SET, SET, "Remove roll", "Remove?");
+    shot("gone-roll-2");
+    CHECK(prints_of(2) == 1 && file_has("MFILM/ROLLS/ROLL_002.TXT", "IMG_0104"), "the print of roll 2 was thrown away");
+    hush();
+    if (down) turn(down); else press(DOWN);
+    usleep(900000);
+    if (look == LOOK_DIAL) try_twice(SET, SET, "Develop again", "Press again");
+    else if (look == LOOK_LITE) try_twice(RING, RING, NULL, "Press again");
+    else try_twice(RIGHT, SET, NULL, "again?");
+    shot("gone-roll-1");
+    CHECK(prints_of(1) == 3, "%d prints of roll 1, not 3: the one without a RAW file was thrown away", prints_of(1));
+
+    /* and the question before they are deleted says that they are the only ones */
+    hush();
+    if (look == LOOK_DIAL) press(RING);
+    else if (look == LOOK_LITE) { press(SET); usleep(1200000); press(RING); }
+    else press(LEFT);
+    usleep(700000);
+    shot("gone-delete");
+    CHECK(heard(look == LOOK_DIAL ? "The only prints" : look == LOOK_LITE ? "RAW files are gone" : "can't be made again"),
+          "it does not say that these prints are the only ones");
+    press(MENU);
+    usleep(400000);
+    CHECK(prints_of(1) == 3, "MENU deletes them");
+
+    /* back to the first, and all of them developed */
+    press_ours(WIFI);
+    check_screen_gone("the darkroom");
+    press_ours(WIFI);
+    CHECK(wait_for(first[look], 4000), "Wi-Fi");
+    usleep(700000);
+    if (look == LOOK_DIAL) press(RIGHT);
+    else { press(DOWN); press(SET); }
+    usleep(1500000);
+    int before = developed_times();
+    if (look == LOOK_DIAL) { press(RING); usleep(400000); press(SET); }
+    else if (look == LOOK_LITE) { press(DOWN); usleep(300000); press(SET); usleep(300000); press(RING); }
+    else if (look == LOOK_CLASSIC) { press(RING); usleep(700000); press(SET); }
+    else { press(SET); usleep(700000); press(SET); }
+    CHECK(developed(before), "not developed");
+    usleep(1500000);
+    shot("gone-developed");
+    CHECK(prints_of(3) == 2 && prints_of(2) == 1 && prints_of(1) == 3, "prints: %d %d %d, not 3 1 2", prints_of(1), prints_of(2), prints_of(3));
+
+    /* nothing waits any more, there and after Wi-Fi */
+    press_ours(WIFI);
+    check_screen_gone("developed");
+    hush();
+    press_ours(WIFI);
+    CHECK(wait_for(first[look], 4000), "Wi-Fi");
+    usleep(700000);
+    if (look == LOOK_DIAL) press(RIGHT);
+    if (look == LOOK_CLASSIC) { press(DOWN); press(SET); }
+    usleep(1500000);
+    shot("gone-home-2");
+    CHECK(!heard("to develop") && !heard("ready for the developer") && !heard("TO DEVELOP") && !heard("OF 3 DEVELOPED")
+          && !heard("OF 2 DEVELOPED"), "a roll waits for a picture that is gone");
+    if (look == LOOK_TOUCHABLE || look == LOOK_LITE) CHECK(heard("Prints of 3 rolls"), "no prints");
+    press_ours(WIFI);
+    check_screen_gone("at the end");
+    return done();
+}
+
+/* More rolls than there is room for in the list: the oldest are left out, not the newest, and those that were taken
+ * out before their first frame take no room */
+static int many_rolls(void) {
+    for (int i = 1; i <= 70; ++i) old_roll(i, 100 + i, i % 7 != 0, 1, 0, 0);
+    open_look(LOOK_TOUCHABLE, HOME);
+    usleep(700000);
+    CHECK(heard("48 rolls to develop"), "not 48 rolls");
+    shot("many-home");
+    hush();
+    press(DOWN);
+    press(SET);
+    CHECK(wait_for("Roll 69, 1 frame", 4000), "the newest roll is not in the darkroom");
+    shot("many-darkroom");
+    press_ours(WIFI);
+    check_screen_gone("many");
+    return done();
+}
+
+/* A roll over two days, with Canon's File Numbering on Auto Reset: the second day's folder begins at IMG_0001 again.
+ * Then a card that is full for the last bytes of each file */
+static int two_days(void) {
+    char jpeg[3][200], cmd[600];
+    folder = "801_1223";
+    snprintf(cmd, sizeof(cmd), "mkdir -p '%s/DCIM/%s'", card, folder);
+    CHECK(system(cmd) == 0, "%s", cmd);
+    open_look(LOOK_LITE, HOME);
+    press(SET);
+    usleep(1500000);
+    hush();
+    press(SET);
+    usleep(900000);
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# shots after 801_1223/-"), "roll log");
+    if (shutdown_held) press_ours(WIFI);
+    check_screen_gone("loaded");
+    shoot(1);
+    press_ours(SET);
+    shoot(2);
+    press_ours(SET);
+    folder = "802_1224";
+    shoot(1);
+    usleep(1500000);
+    press_ours(SET);
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# in 802_1224\n3  IMG_0001.CR2"), "the first picture of the second day is not on the roll");
+
+    fos_port_action(FA_REWIND, 0, 0);
+    no_last_bytes = 1;
+    press_ours(WIFI);
+    CHECK(wait_for(HOME, 4000), "home");
+    usleep(500000);
+    press(DOWN);
+    press(SET);
+    usleep(1200000);
+    hush();
+    press(SET);
+    CHECK(developed(0), "not ended");
+    usleep(900000);
+    shot("days-full");
+    CHECK(heard("could not be developed"), "a card that is full says nothing");
+    CHECK(!heard("See the prints"), "prints that are not there");
+    no_last_bytes = 0;
+    press(MENU);
+    usleep(1200000);
+    hush();
+    press(SET);
+    CHECK(developed(1), "not developed");
+    usleep(900000);
+    shot("days-developed");
+    CHECK(prints_of(1) == 3, "%d prints, not 3", prints_of(1));
+    CHECK(list_jpegs(jpeg) == 3 && is_jpeg(jpeg[0]) && is_jpeg(jpeg[1]) && is_jpeg(jpeg[2]), "JPEGs: %s %s %s", jpeg[0], jpeg[1], jpeg[2]);
+    press_ours(WIFI);
+    check_screen_gone("the days");
+    return done();
+}
+
 int main(int argc, char **argv) {
     if (argc < 5) return 2;
     card = realpath(argv[1], NULL);
@@ -1892,6 +2138,12 @@ int main(int argc, char **argv) {
     if (argc > 5 && !strcmp(argv[5], "lite2")) return touch_lite();
     if (argc > 5 && !strcmp(argv[5], "classic")) return classic_look();
     if (argc > 5 && !strcmp(argv[5], "looks")) return all_looks();
+    if (argc > 5 && !strcmp(argv[5], "gone-touchable")) return gone_files(LOOK_TOUCHABLE);
+    if (argc > 5 && !strcmp(argv[5], "gone-classic")) return gone_files(LOOK_CLASSIC);
+    if (argc > 5 && !strcmp(argv[5], "gone-dial")) return gone_files(LOOK_DIAL);
+    if (argc > 5 && !strcmp(argv[5], "gone-lite")) return gone_files(LOOK_LITE);
+    if (argc > 5 && !strcmp(argv[5], "many")) return many_rolls();
+    if (argc > 5 && !strcmp(argv[5], "days")) return two_days();
     if (argc > 5) return !strcmp(argv[5], "sharp") ? sharp_after_shelf() : again();
     libc_parts();
 

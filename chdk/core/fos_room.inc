@@ -21,7 +21,7 @@ void dk_count(int *waiting, int *prints)
 
 const struct fos_lab_roll *dk_roll(int i) { return &rolls[i]; }
 int dk_waiting(int i) { return is_waiting(&rolls[i]); }
-int dk_again(int i)   { return can_again(&rolls[i]) && dk_raws(i); }
+int dk_again(int i)   { return can_again(&rolls[i]) && !again_loses(i); }
 int dk_prints(int i)  { return has_prints(&rolls[i]); }
 int dk_due(int i)     { return rolls[i].shot - rolls[i].developed; }
 const char *dk_name(int i) { return rolls[i].gone[0] ? rolls[i].gone : fos_films[rolls[i].film].name; }
@@ -31,8 +31,8 @@ void dk_time(char *buf, int size, int frames) { format_eta(buf, size, frames, ms
 int dk_raws(int i)
 {
     /* the card is read for it, once for each roll */
-    if (raws_left[i] < 0) raws_left[i] = fos_lab_left(rolls[i].number, dm->frames);
-    return raws_left[i];
+    fos_lab_look(&rolls[i], dm->frames);
+    return rolls[i].left;
 }
 
 int dk_clear(int i, int whole)
@@ -54,6 +54,7 @@ void dk_develop(int i)
     {
         /* developed already: its prints go first, or there would be nothing left to do */
         int number = rolls[i].number;
+        if (again_loses(i)) { ui_toast(T(AGAIN_NOT)); return; }
         if (dk_clear(i, 0)) { ui_toast(T("Its prints could not all be cleared")); return; }
         i = roll_index(number);
         if (i < 0) return;
@@ -978,7 +979,7 @@ static void print_bar()
     if (ui_lite())
     {
         const struct lite_key k[] = { { FK_INFO, pv_sure ? T("Yes, delete") : T("Delete"), pv_sure ? 2 : 0 }, { FK_MENU, pv_sure ? T("Keep") : T("Back"), 0 } };
-        if (pv_sure) snprintf(b, sizeof(b), "%s", T("All prints of this roll?"));
+        if (pv_sure) snprintf(b, sizeof(b), "%s", again_loses(pv_roll) ? T("All prints? RAW files are gone") : T("All prints of this roll?"));
         else snprintf(b, sizeof(b), T("Roll %d, %d of %d"), rolls[pv_roll].number, no, gr_n);
         lite_photo_bar(pv_sure ? b : dk_name(pv_roll), pv_sure ? "" : b, k, 2);
         return;

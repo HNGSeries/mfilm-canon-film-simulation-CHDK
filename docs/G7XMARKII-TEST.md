@@ -94,7 +94,8 @@ Canon menu: image quality **RAW** or **RAW + JPEG**, *File Numbering* **Continuo
 | 10 | Look along the shelf, change the language, shoot and develop | The prints come out, whatever was open before |
 | 11 | A finger: push the shelf, tap a canister beside, tap **Load**; in the darkroom tap a print, swipe to the next, swipe down | What is under the finger moves with it, a tap hits what it points at, also at the edges; after M-Film has closed, Canon's touch focus works as before |
 | 12 | Settings > *Look*: *Classic*, *Dial* and *MLite*, each with steps 3 to 6 and 11 again (in *MLite* **SET** finishes the roll) | Everything loaded, shot and developed before is there; no "Not enough memory"; in *MLite* the right label with each film |
-| 13 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera |
+| 13 | Delete one picture of a roll in Canon's playback, then develop the roll | *1 frame could not be developed*; afterwards the roll is with the prints and does not wait any more |
+| 14 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera |
 
 ## What to send back
 

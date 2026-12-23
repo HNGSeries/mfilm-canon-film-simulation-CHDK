@@ -89,6 +89,7 @@ typedef struct {
     int room;                       /* frames left on the roll, at most MF_SYNC_MAX */
     int known_n;
     char known[MF_SYNC_MAX][16];    /* file names already in the roll log */
+    int known_dir[MF_SYNC_MAX];     /* and their folders' numbers, -1 where the log does not say */
     int n;
     mf_sync_item_t items[MF_SYNC_MAX];  /* new frames, oldest first */
 } mf_roll_sync_t;
@@ -96,8 +97,10 @@ typedef struct {
 /* room = exposures - frames already logged (never below 0, at most MF_SYNC_MAX) */
 void mf_roll_sync_init(mf_roll_sync_t *s, int start_key, int room);
 
-/* A file name already in the roll log (mf_roll_read on_frame). Its picture is never added twice. */
-void mf_roll_sync_known(mf_roll_sync_t *s, const char *file);
+/* A picture already in the roll log (mf_roll_read on_frame), which is never added twice. folder: mf_roll_info_t's
+ * at that moment, "" when the log does not say. With it, IMG_0001 of a new folder is another picture than the
+ * IMG_0001 before it (File Numbering > Auto Reset); without it any picture of that name is the known one. */
+void mf_roll_sync_known(mf_roll_sync_t *s, const char *folder, const char *file);
 
 /* 1 when folder can hold pictures newer than the marker (skip the others without reading them) */
 int mf_roll_sync_folder_ok(const mf_roll_sync_t *s, const char *folder);

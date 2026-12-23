@@ -1,5 +1,5 @@
 diff --git a/filmos/fos.h b/filmos/fos.h
-index 3190273..eea7026 100644
+index 3190273..3a4cbf4 100644
 --- a/filmos/fos.h
 +++ b/filmos/fos.h
 @@ -143,6 +143,9 @@ enum
@@ -8,7 +8,7 @@ index 3190273..eea7026 100644
                             develops, the lens hunts (#295) */
 +    FS_SHARP,           /* the PowerShots: 1 the film OS at the screen's own 720 x 480, 0 at half that each way
 +                           (the size CHDK is known to draw at); -1 everywhere else: not shown */
-+    FS_LOOK,            /* the PowerShots: which of the two looks (fos_touch.h) */
++    FS_LOOK,            /* the PowerShots: which of the looks (fos_touch.h) */
      FS_COUNT
  };
  #define FOS_SCR_STEPS 6
@@ -26,6 +26,20 @@ index 3190273..eea7026 100644
  void *fos_port_keep(int size);              /* memory that stays: the chosen language's file */
  void fos_port_unkeep(void *p);
  /* files on the card, for developing; fos_port_open returns NULL on failure */
+@@ -211,7 +221,13 @@ void *fos_port_open(const char *path, int write);
+ int  fos_port_read(void *f, void *buf, int size);          /* bytes read */
+ int  fos_port_write(void *f, const void *buf, int size);   /* bytes written */
+ int  fos_port_seek(void *f, int offset);                   /* from the start; < 0 on failure */
++#ifdef FOS_POWERSHOT
++int  fos_port_close(void *f);                              /* 0: what was written is not all on the card */
++#define fos_port_closed(f) fos_port_close(f)
++#else
+ void fos_port_close(void *f);
++#define fos_port_closed(f) (fos_port_close(f), 1)
++#endif
+ const char *fos_port_card();                                /* the card's root, ending in '/' */
+ /* every entry of a directory, until fn returns 0; < 0 if it can't be read */
+ int  fos_port_list(const char *dir, int (*fn)(void *ctx, const char *name, int is_dir), void *ctx);
 diff --git a/filmos/fos_cams.h b/filmos/fos_cams.h
 index 8b9da48..628babd 100644
 --- a/filmos/fos_cams.h
@@ -58,10 +72,10 @@ index 8b9da48..628babd 100644
      { "Canon EOS Rebel SL1",           13583, XYZ_EOSM },
      { "Canon EOS Kiss X7",             13583, XYZ_EOSM },
 diff --git a/filmos/fos_dark.c b/filmos/fos_dark.c
-index fb78993..03dff58 100644
+index fb78993..1266d7f 100644
 --- a/filmos/fos_dark.c
 +++ b/filmos/fos_dark.c
-@@ -12,6 +12,9 @@
+@@ -12,14 +12,17 @@
  
  #include "fos_ui.h"
  #include "fos_dev.h"
@@ -70,8 +84,9 @@ index fb78993..03dff58 100644
 +#endif
  #include <string.h>
  
- #define MAX_ROLLS 48
-@@ -19,7 +22,7 @@
+-#define MAX_ROLLS 48
++#define MAX_ROLLS FOS_MAX_ROLLS
+ 
  /* The darkroom's lists live in memory taken while the film OS is up, not
   * in autoexec.bin: on the EOS M every byte of that is taken from Canon's
   * own memory at boot. */
@@ -99,7 +114,7 @@ index fb78993..03dff58 100644
  #define rolls   (dm->rolls)
  #define marked  (dm->marked)
  #define queue   (dm->queue)
-@@ -54,15 +67,33 @@ static int dark_mem()
+@@ -54,6 +67,10 @@ static int dark_mem()
      return dm != 0;
  }
  
@@ -110,30 +125,51 @@ index fb78993..03dff58 100644
  void dark_free()
  {
      fos_port_free(dm);
-     dm = 0;
+@@ -76,18 +93,42 @@ static int roll_index(int number)
+  * waiting: shot, out of the camera, and a print or the sheet missing
+  * (developing again skips the prints already made) */
+ /* developed: every frame printed, and every print in DCIM as a JPEG */
+-static int is_developed(const struct fos_lab_roll *r) { return r->sheet && r->developed >= r->shot && r->jpegs >= r->developed; }
++static int is_developed(const struct fos_lab_roll *r)
++{
++#ifdef FOS_POWERSHOT
++    /* once it was developed as far as it can be, it is: a picture that was deleted before that doesn't keep the
++     * roll waiting for ever, nor do JPEGs that have been moved to a computer since */
++    if (r->settled) return r->developed >= r->settled;
++#endif
++    return r->sheet && r->developed >= r->shot && r->jpegs >= r->developed;
++}
+ /* Basic mode: a finished roll still in the camera waits too; developing it finishes it (fos_port_action) */
+ static int finished_in_camera(const struct fos_lab_roll *r) { return r->in_camera && !ui_realistic() && r->shot >= r->exposures; }
+ static int is_waiting(const struct fos_lab_roll *r)
+ {
+     return !is_developed(r) && (!r->in_camera || finished_in_camera(r)) && r->shot > 0;
  }
++#ifdef FOS_POWERSHOT
++static int has_prints(const struct fos_lab_roll *r) { return r->developed > 0; }        /* a sheet of nothing is none */
++#else
+ static int has_prints(const struct fos_lab_roll *r) { return r->sheet || r->developed > 0; }
++#endif
+ /* a developed roll out of the camera can be developed again, its prints made anew from its RAW files: after
+  * Date stamp was turned on, at another size (M-Film for Sony's MOVIE in its darkroom) */
+ static int can_again(const struct fos_lab_roll *r) { return !r->in_camera && is_developed(r) && r->shot > 0; }
  
-+#ifdef FOS_TOUCHABLE
-+static int16_t raws_left[MAX_ROLLS];    /* dk_raws, fos_room.inc; -1: the card has not been asked */
++#ifdef FOS_POWERSHOT
++/* ... if every print it has can be made again: one whose RAW file has been deleted, or moved to a computer, is the
++ * only one there is. The card is read for it, once for each roll; 0 is said */
++static int again_loses(int i)
++{
++    fos_lab_look(&rolls[i], dm->frames);
++    return rolls[i].fixed || !rolls[i].left;
++}
++#define AGAIN_NOT "Its RAW files are not all on the card"
++#define ONLY_ONES "Its RAW files are not all on the card: these prints can't be made again."
 +#endif
 +
- static void rescan()
- {
-     nrolls = dm ? fos_lab_scan(rolls, MAX_ROLLS) : 0;
-+#ifdef FOS_TOUCHABLE
-+    memset(raws_left, 255, sizeof(raws_left));
-+#endif
-+#ifdef FOS_POWERSHOT
-+    /* a roll that was taken out before its first frame has nothing to develop, show or delete */
-+    int kept = 0;
-+    for (int i = 0; i < nrolls; i++)
-+        if (rolls[i].in_camera || rolls[i].shot || rolls[i].developed) rolls[kept++] = rolls[i];
-+    nrolls = kept;
-+#endif
- }
- 
- static int roll_index(int number)
-@@ -157,11 +188,21 @@ static struct spring dk_sheet;
+ /* about how long a frame takes at each print size: a guess, until one has
+  * been developed at that size. The bigger print is finished pixel by pixel,
+  * as the small one is, and has many more of them: counted in ARM
+@@ -157,11 +198,21 @@ static struct spring dk_sheet;
  static int dk_sheet_drawn;
  static int dark_bake_due;
  
@@ -155,7 +191,7 @@ index fb78993..03dff58 100644
  
  static int count_waiting(int *frames)
  {
-@@ -179,6 +220,12 @@ static int count_marked()
+@@ -179,6 +230,12 @@ static int count_marked()
      return n;
  }
  
@@ -168,7 +204,7 @@ index fb78993..03dff58 100644
  static void dark_bake()
  {
      ui_bg_plain();
-@@ -230,6 +277,7 @@ static void dark_hints()
+@@ -230,6 +287,7 @@ static void dark_hints()
      ui_hints(h, n);
      dk_hints_for = dk_sel * 2 + marked[dk_sel];
  }
@@ -176,7 +212,7 @@ index fb78993..03dff58 100644
  
  void dark_enter(int arg)
  {
-@@ -249,6 +297,9 @@ void dark_enter(int arg)
+@@ -249,6 +307,9 @@ void dark_enter(int arg)
      dk_hl.x = (float) dk_sel; dk_hl.v = 0;
      dk_scroll.x = (float) fos_clamp(dk_sel - DK_ROWS / 2, 0, nrolls > DK_ROWS ? nrolls - DK_ROWS : 0);
      dk_scroll.v = 0;
@@ -186,7 +222,7 @@ index fb78993..03dff58 100644
      dk_hints_for = -1;
      dk_ask = dk_doing = 0;
      dk_sheet.x = dk_sheet.v = 0;
-@@ -316,6 +367,7 @@ void dark_key(int k)
+@@ -316,6 +377,7 @@ void dark_key(int k)
          }
          if (k == FK_SET) { dk_ask = DEL_NONE; dark_develop(); return; }
          if (k == FK_MENU) dk_ask = DEL_NONE;
@@ -194,7 +230,7 @@ index fb78993..03dff58 100644
          else if (k == FK_INFO || k == FK_RIGHT || k == FK_WHEEL_R) fos_port_set(FS_SIZE, (cur_size() + 1) % FOS_SIZES);
          else if (k == FK_LEFT || k == FK_WHEEL_L) fos_port_set(FS_SIZE, (cur_size() + FOS_SIZES - 1) % FOS_SIZES);
          ui_damage_all();
-@@ -342,13 +394,27 @@ void dark_key(int k)
+@@ -342,16 +404,33 @@ void dark_key(int k)
          ui_damage_all();
          return;
      }
@@ -222,7 +258,13 @@ index fb78993..03dff58 100644
              break;
          case FK_SET: case FK_RIGHT: case FK_LEFT:
              if (!r) break;
-@@ -364,6 +430,12 @@ void dark_key(int k)
++#ifdef FOS_POWERSHOT
++            if (k == FK_RIGHT && can_again(r) && again_loses(dk_sel)) { ui_toast(T(AGAIN_NOT)); break; }
++#endif
+             if (k == FK_RIGHT && can_again(r)) { dk_ask = ASK_AGAIN; break; }
+             /* SET on the roll in the camera: rewind it here, sure? (Basic: a finished one waits already,
+              * and SET marks it.) Nothing shot on it yet: nothing to develop, the Roll page unloads it */
+@@ -364,6 +443,12 @@ void dark_key(int k)
              else if (r->in_camera && (k == FK_LEFT || !finished_in_camera(r)))
                  ui_toast(ui_realistic() ? T("Still in the camera " T_MDASH " rewind it first (SET)")
                                          : T("Still in the camera " T_MDASH " finish it first (SET)"));
@@ -230,12 +272,20 @@ index fb78993..03dff58 100644
 +            /* the RAW files are Canon's to delete (removing one from here can stop this camera): the
 +             * prints go, and a roll whose pictures are all gone can be taken off the list */
 +            else if (k == FK_LEFT && (has_prints(r) || r->jpegs)) dk_ask = DEL_PRINTS;
-+            else if (k == FK_LEFT && fos_lab_left(r->number, dm->frames)) ui_toast("Delete its pictures in Canon's playback first");
++            else if (k == FK_LEFT && (fos_lab_look(&rolls[dk_sel], dm->frames), r->left)) ui_toast(T("Delete its pictures in Canon's playback first"));
 +#endif
              else if (k == FK_LEFT) dk_ask = has_prints(r) || r->jpegs ? DEL_WHICH : DEL_WHOLE;   /* no prints: no choice */
              else if (is_waiting(r) && k == FK_SET) marked[dk_sel] ^= 1;
              else if (has_prints(r)) ui_go(SCR_PRINTS, r->number, GO_FADE);
-@@ -413,15 +485,23 @@ int dark_update(int dt)
+@@ -394,6 +479,7 @@ static void dark_delete()
+     if (again && !left)
+     {
+         rescan();
++        dark_bake_due = 0;          /* the page developed on is baked now */
+         dark_queue_clear();
+         dark_queue_add(number);
+         ui_go(SCR_DEVELOP, 0, GO_FADE);
+@@ -413,15 +499,23 @@ int dark_update(int dt)
      int moving = 0;
      float top = (float) fos_clamp(dk_sel - DK_ROWS / 2, 0, nrolls > DK_ROWS ? nrolls - DK_ROWS : 0);
      moving |= spring_step(&dk_hl, (float) dk_sel, dt, 3.4f, 0.82f);
@@ -260,7 +310,7 @@ index fb78993..03dff58 100644
  /* a round mark: empty, or filled with a tick */
  static void mark_dot(int cx, int cy, int on)
  {
-@@ -439,6 +519,9 @@ static void dark_row(int i, int y)
+@@ -439,6 +533,9 @@ static void dark_row(int i, int y)
      const struct fos_lab_roll *r = &rolls[i];
      int sel = i == dk_sel;
      int x = DK_X + 20;
@@ -270,7 +320,7 @@ index fb78993..03dff58 100644
      if (is_waiting(r)) mark_dot(x + 12, y + DK_ROW / 2, marked[i]);
      else ui_icon(r->in_camera ? ICON_FILM : ICON_PRINTS, x + 12, y + DK_ROW / 2, sel ? C_TEXT2 : C_TEXT3, OPAQUE);
      char b[240];
-@@ -455,6 +538,7 @@ static void dark_row(int i, int y)
+@@ -455,6 +552,7 @@ static void dark_row(int i, int y)
      else { snprintf(b, sizeof(b), "%s", T("TO DEVELOP")); c = C_ACCENT; }
      fos_text_r(cv, &fos_font_xs, DK_X + DK_W - 24, y + 36, b, c, OPAQUE, 48);
  }
@@ -278,19 +328,19 @@ index fb78993..03dff58 100644
  
  /* Before developing (the Develop and Develop again sheets), a battery at or below this many percent is
   * said in the title: a roll takes minutes, and one the battery runs out on has frames to do again (#266).
-@@ -466,6 +550,11 @@ static void dark_row(int i, int y)
+@@ -466,6 +564,11 @@ static void dark_row(int i, int y)
  static const char *const caf_hint = N_("Continuous AF is on: the lens may hunt. Turn it off or set the lens to MF.");
  
  /* the Delete roll sheet */
 +#ifdef FOS_POWERSHOT
-+#define PRINTS_GO T("Prints only keeps the RAW files and the log.")     /* no JPEGs of ours in DCIM there */
++#define PRINTS_GO (again_loses(dk_sel) ? T(ONLY_ONES) : T("Prints only keeps the RAW files and the log."))     /* no JPEGs of ours in DCIM there */
 +#else
 +#define PRINTS_GO T("Its JPEGs in DCIM go too.")
 +#endif
  static void dark_sheet()
  {
      if (dk_ask) dk_said = dk_ask;
-@@ -483,14 +572,20 @@ static void dark_sheet()
+@@ -483,14 +586,20 @@ static void dark_sheet()
          if (fos_port_battery(&exact) <= DEV_LOW_BATTERY) snprintf(t, sizeof(t), "%s", T("The battery is low. Develop?"));
          else snprintf(t, sizeof(t), T("Develop roll %03d again?"), r->number);
          if (fos_port_get(FS_CAF) == 1) snprintf(b, sizeof(b), "%s", T(caf_hint));
@@ -313,7 +363,7 @@ index fb78993..03dff58 100644
          return;
      }
      if (dk_said == ASK_REWIND)
-@@ -524,22 +619,39 @@ static void dark_sheet()
+@@ -524,22 +633,40 @@ static void dark_sheet()
          if (fos_port_battery(&exact) <= DEV_LOW_BATTERY) snprintf(t, sizeof(t), "%s", T("The battery is low. Develop?"));
          else snprintf(t, sizeof(t), TN(n, N_("Develop %d roll?"), N_("Develop %d rolls?")), n);
          if (fos_port_get(FS_CAF) == 1) snprintf(b, sizeof(b), "%s", T(caf_hint));
@@ -336,7 +386,8 @@ index fb78993..03dff58 100644
 +    {
 +        int all = dk_said == DEL_WHOLE;
 +        snprintf(t, sizeof(t), all ? T("Remove roll %03d?") : T("Delete the prints of roll %03d?"), r->number);
-+        ui_ask(dk_sheet.x, t, all ? T("Its pictures are gone already. This takes it off the list.") : T("Its RAW files stay on the card, so it can be developed again."),
++        ui_ask(dk_sheet.x, t, all ? T("Its pictures are gone already. This takes it off the list.") :
++               again_loses(dk_sel) ? T(ONLY_ONES) : T("Its RAW files stay on the card, so it can be developed again."),
 +               all ? T("Remove") : T("Delete"), 0, T("Keep"), BTN_RED);
 +        return;
 +    }
@@ -356,7 +407,7 @@ index fb78993..03dff58 100644
  void dark_draw()
  {
      int sheet = dk_sheet.x > 0.002f;
-@@ -581,6 +693,7 @@ void dark_draw()
+@@ -581,6 +708,7 @@ void dark_draw()
      ui_damage(y0, y1 + 8);
      if (dk_sheet_drawn) dark_sheet();
  }
@@ -364,7 +415,7 @@ index fb78993..03dff58 100644
  
  /* ================================================================ developing */
  
-@@ -605,6 +718,16 @@ void dark_draw()
+@@ -605,6 +733,16 @@ void dark_draw()
  #define BATH_Y   (TRAY_Y + 12)
  #define BATH_W   (TRAY_W - 24)
  #define BATH_H   (TRAY_H - 24)
@@ -381,7 +432,7 @@ index fb78993..03dff58 100644
  #define PAPER_W  348
  #define PAPER_H  240
  #define PAPER_X  (TRAY_X + (TRAY_W - PAPER_W) / 2)
-@@ -613,6 +736,7 @@ void dark_draw()
+@@ -613,6 +751,7 @@ void dark_draw()
  #define IMG_H    216
  #define IMG_X    (PAPER_X + (PAPER_W - IMG_W) / 2)
  #define IMG_Y    (PAPER_Y + (PAPER_H - IMG_H) / 2)
@@ -389,7 +440,7 @@ index fb78993..03dff58 100644
  #define GHOST_W  (IMG_W / 2)
  #define GHOST_H  (IMG_H / 2)
  #define PAPER_LV 124                    /* white paper under the safelight */
-@@ -620,11 +744,17 @@ void dark_draw()
+@@ -620,11 +759,17 @@ void dark_draw()
  
  /* the prints made, newest on the left */
  #define DRY_Y    368
@@ -407,7 +458,7 @@ index fb78993..03dff58 100644
  
  /* the panel */
  #define PANEL_X  444
-@@ -682,6 +812,7 @@ static int file_exists(const char *path)
+@@ -682,6 +827,7 @@ static int file_exists(const char *path)
  static void load_tray_image(const char *path)
  {
      struct fos_print p;
@@ -415,7 +466,7 @@ index fb78993..03dff58 100644
      memset(img, 255, IMG_W * IMG_H);
      if (!fos_print_load(path, &p)) return;
      uint8_t lum[FOS_PRINT_COLOURS + 1];
-@@ -690,10 +821,10 @@ static void load_tray_image(const char *path)
+@@ -690,10 +836,10 @@ static void load_tray_image(const char *path)
          lum[i + 1] = (uint8_t) ((p.pal[i][0] * 77 + p.pal[i][1] * 150 + p.pal[i][2] * 29) >> 8);
      for (int y = 0; y < IMG_H; y++)
      {
@@ -428,7 +479,20 @@ index fb78993..03dff58 100644
              /* the borders of a portrait frame stay white paper */
              if (sx < p.x0 || sx >= p.x0 + p.w) continue;
              const uint8_t *s = p.px + sy * FOS_PRINT_W + sx;
-@@ -868,7 +999,7 @@ static void next_job()
+@@ -778,9 +924,9 @@ static void next_job()
+             char jpeg[160] = "";
+             if (dcim_dir[0])
+             {
+-                const char *base = strrchr(f->cr2, '/');
+-                char name[9];
+-                snprintf(jpeg, sizeof(jpeg), "%s/%s.JPG", dcim_dir, cut_copy(name, sizeof(name), base ? base + 1 : f->cr2, 8));
++                char name[16];
++                fos_lab_jpeg_name(name, sizeof(name), dm->frames, fi - 1);
++                snprintf(jpeg, sizeof(jpeg), "%s/%s", dcim_dir, name);
+             }
+             /* developed before (and, by this version, written to DCIM too). A
+              * file the battery ran out on (#266) is there but not whole: the
+@@ -868,7 +1014,7 @@ static void next_job()
              ghost_t = 100000;
              ghost_final = 0;
              dv_made = -1;
@@ -437,7 +501,30 @@ index fb78993..03dff58 100644
              dv_dirty |= DV_PANEL;
              if (dev) return;
              snprintf(last_error, sizeof(last_error), "%s", /* i18n: xs */ T("Not enough memory"));
-@@ -894,6 +1025,11 @@ static void next_job()
+@@ -882,8 +1028,21 @@ static void next_job()
+             fos_lab_print_path(dm->paths[i], sizeof(dm->paths[i]), cur_roll, i + 1);
+             pp[i] = dm->paths[i];
+         }
++        /* the sheet says how many prints there are, if no RAW file is left that could be developed: see is_developed */
++        int settled = 0;
++#ifdef FOS_POWERSHOT
++        for (int i = 0; i < nframes && settled >= 0; i++)
++        {
++            char jpeg[160], name[16];
++            fos_lab_jpeg_name(name, sizeof(name), dm->frames, i);
++            snprintf(jpeg, sizeof(jpeg), "%s/%s", dcim_dir, name);
++            if (fos_port_size(pp[i]) == FOS_BMP_SIZE && (dm->frames[i].missing || fos_port_size(jpeg) > 0)) settled++;
++            else if (!dm->frames[i].missing) settled = -1;
++        }
++        if (settled < 0) settled = 0;
++#endif
+         fos_lab_print_path(path, sizeof(path), cur_roll, 0);
+-        if (!fos_dev_sheet(path, cur_film, pp, nframes)) fos_port_log("darkroom: can't write the contact sheet");
++        if (!fos_dev_sheet(path, cur_film, pp, nframes, settled)) fos_port_log("darkroom: can't write the contact sheet");
+         rolls_done++;
+         qi++;
+         roll_ready = 0;
+@@ -894,6 +1053,11 @@ static void next_job()
      fos_dev_release();
      fos_port_action(FA_BUSY, 0, 0);
      if (dv_dimmed) { dv_dimmed = 0; fos_port_action(FA_DIM, 0, 0); }
@@ -449,7 +536,7 @@ index fb78993..03dff58 100644
  }
  
  static void frame_finished(int ok)
-@@ -932,6 +1068,7 @@ static void frame_finished(int ok)
+@@ -932,6 +1096,7 @@ static void frame_finished(int ok)
      dv_dirty |= DV_PANEL | DV_BAR;
  }
  
@@ -457,7 +544,7 @@ index fb78993..03dff58 100644
  /* the battery in the room's own light: the cell, and the percentage where
   * the camera knows it. A roll takes a good while to develop: looked at
   * again every half minute. */
-@@ -970,10 +1107,21 @@ static void develop_bake()
+@@ -970,10 +1135,21 @@ static void develop_bake()
          fos_rrect_line(cv, DRY_X0 + i * DRY_STEP - 3, DRY_Y - 3, DRY_W + 6, DRY_H + 6, 2, 1, SL(30), OPAQUE);
      ui_to_bg(0);
  }
@@ -479,7 +566,7 @@ index fb78993..03dff58 100644
      rescan();
      total_frames = done_frames = failed_frames = rolls_done = 0;
      jpeg_frames = 0;
-@@ -988,14 +1136,24 @@ void develop_enter(int arg)
+@@ -988,14 +1164,24 @@ void develop_enter(int arg)
      asking_stop = 0;
      stop_sheet.x = stop_sheet.v = 0;
      cur_frame = 0;
@@ -507,7 +594,7 @@ index fb78993..03dff58 100644
      if (ghost) memset(ghost, 255, GHOST_W * GHOST_H);
      dv_dirty = ~0;
      bar_drawn = -1;
-@@ -1005,17 +1163,25 @@ void develop_enter(int arg)
+@@ -1005,17 +1191,25 @@ void develop_enter(int arg)
      char dir[64];
      fos_lab_cache_dir(dir, sizeof(dir));
      fos_dev_cache(dir);
@@ -533,7 +620,7 @@ index fb78993..03dff58 100644
      fos_port_free(ghost); ghost = 0;
      fos_port_free(img); img = 0;
      fos_port_free(dry); dry = 0;
-@@ -1055,6 +1221,10 @@ void develop_key(int k)
+@@ -1055,6 +1249,10 @@ void develop_key(int k)
              if (finished) ui_go(SCR_PRINTS, nqueue ? queue[0] : 0, GO_FADE);
              break;
          case FK_HOME:
@@ -544,7 +631,7 @@ index fb78993..03dff58 100644
              ui_leave();
              break;
      }
-@@ -1062,13 +1232,28 @@ void develop_key(int k)
+@@ -1062,13 +1260,28 @@ void develop_key(int k)
  
  int develop_update(int dt)
  {
@@ -574,7 +661,7 @@ index fb78993..03dff58 100644
      if (moving) ui_clobbered = 1;
      tray_t += dt;
      ghost_t += dt;
-@@ -1078,6 +1263,9 @@ int develop_update(int dt)
+@@ -1078,6 +1291,9 @@ int develop_update(int dt)
      /* the work: only once the screen has settled, and not while asking */
      if (!finished && !asking_stop && ui_settled() && stop_sheet.x < 0.002f)
      {
@@ -584,7 +671,7 @@ index fb78993..03dff58 100644
          if (!dev) next_job();
          if (dev)
          {
-@@ -1096,8 +1284,8 @@ int develop_update(int dt)
+@@ -1096,8 +1312,8 @@ int develop_update(int dt)
                  dv_dirty |= DV_PANEL;
              }
              /* the latent image on the paper, once the print before it has been seen */
@@ -595,7 +682,7 @@ index fb78993..03dff58 100644
              {
                  /* the whole of it, while it can still be read */
                  ghost_final = 1;
-@@ -1146,6 +1334,14 @@ static void room_image(const uint8_t *src, int sw, int half, int x, int y, int w
+@@ -1146,6 +1362,14 @@ static void room_image(const uint8_t *src, int sw, int half, int x, int y, int w
      }
  }
  
@@ -610,7 +697,7 @@ index fb78993..03dff58 100644
  /* the paper in the bath, and what is on it: the latent image, faint, or the print */
  static void draw_tray()
  {
-@@ -1173,6 +1369,7 @@ static void draw_row()
+@@ -1173,6 +1397,7 @@ static void draw_row()
      }
      ui_damage(DRY_Y - 4, DRY_Y + DRY_H + 4);
  }
@@ -618,7 +705,7 @@ index fb78993..03dff58 100644
  
  /* i18n-fn: md */
  static const char *stage_name()
-@@ -1188,6 +1385,7 @@ static const char *stage_name()
+@@ -1188,6 +1413,7 @@ static const char *stage_name()
      return "";
  }
  
@@ -626,7 +713,7 @@ index fb78993..03dff58 100644
  /* s centred at cx, on two lines if it is wider than w: split at its dash
   * (" - "), or else at the last space that fits */
  static void text_lines_c(const struct fos_font *f, int cx, int y, int dy, int w, const char *s, fcol c)
-@@ -1230,6 +1428,8 @@ static void text_lines_c(const struct fos_font *f, int cx, int y, int dy, int w,
+@@ -1230,6 +1456,8 @@ static void text_lines_c(const struct fos_font *f, int cx, int y, int dy, int w,
      fos_text_cfit(cv, f, cx, y + dy, b, c, OPAQUE, 0, w);
  }
  
@@ -635,7 +722,7 @@ index fb78993..03dff58 100644
  /* how long is left, as the panel says it */
  static void develop_eta(char *buf, int size)
  {
-@@ -1251,6 +1451,7 @@ static int bar_now()
+@@ -1251,6 +1479,7 @@ static int bar_now()
      return total_frames > 0 ? (int) (((int64_t) done_frames * 1000 + p) * w / ((int64_t) total_frames * 1000)) : 0;
  }
  
@@ -643,7 +730,7 @@ index fb78993..03dff58 100644
  static void draw_bar()
  {
      const int x = PANEL_X + 12, w = PANEL_W - 24;
-@@ -1304,18 +1505,23 @@ static void draw_panel()
+@@ -1304,18 +1533,23 @@ static void draw_panel()
  static void develop_hints()
  {
      ui_bg_restore(0, HINTS_Y - 8, FOS_W, FOS_H - HINTS_Y + 8);
@@ -669,7 +756,7 @@ index fb78993..03dff58 100644
          x += ui_keycap(x, base, FOS_KEY_INFO) + 8;
          const char *dim = dv_dimmed ? T("Any button: screen back") : T("Dim the screen"), *keep = T("Keep the camera on");
          const struct fos_font *f = &fos_font_sm;
-@@ -1330,6 +1536,8 @@ static void develop_hints()
+@@ -1330,6 +1564,8 @@ static void develop_hints()
      ui_damage(HINTS_Y - 8, FOS_H);
  }
  
@@ -678,7 +765,7 @@ index fb78993..03dff58 100644
  void develop_draw()
  {
      if (ui_clobbered)
-@@ -1352,6 +1560,9 @@ void develop_draw()
+@@ -1352,6 +1588,9 @@ void develop_draw()
      if (bar_now() != bar_drawn) dv_dirty |= DV_BAR;
      int what = dv_dirty;
      dv_dirty = 0;
@@ -688,7 +775,7 @@ index fb78993..03dff58 100644
      if (what & DV_TRAY) draw_tray();
      if (what & DV_ROW) draw_row();
      if (what & DV_PANEL) draw_panel();
-@@ -1364,6 +1575,9 @@ void develop_draw()
+@@ -1364,6 +1603,9 @@ void develop_draw()
  
  /* ================================================================ the prints */
  
@@ -698,7 +785,7 @@ index fb78993..03dff58 100644
  /* While a print is up the palette is the print's own: entries 1..240 its
   * colours, the overlay drawn with the fixed ones (PX_*). Changing what is
   * shown goes through black, so the screen never shows one picture in
-@@ -1569,6 +1783,9 @@ void prints_key(int k)
+@@ -1569,6 +1811,9 @@ void prints_key(int k)
      if (pv_state == PV_NONE)
      {
          if (k == FK_SET) ui_go(SCR_DARK, 0, GO_FADE);
@@ -708,7 +795,7 @@ index fb78993..03dff58 100644
          else if (k == FK_MENU || k == FK_PLAY) { if (pv_alone) ui_leave(); else ui_go(SCR_HOME, HOME_DARK, GO_FADE); }
          return;
      }
-@@ -1654,6 +1871,9 @@ void prints_key(int k)
+@@ -1654,6 +1899,9 @@ void prints_key(int k)
              pv_go(NEXT_BACK);
              break;
          case FK_HOME:
@@ -718,13 +805,13 @@ index fb78993..03dff58 100644
              pv_go(NEXT_BACK);
              break;
      }
-@@ -1850,3 +2070,4 @@ void prints_draw()
+@@ -1850,3 +2098,4 @@ void prints_draw()
      }
      ui_damage_all();
  }
 +#endif
 diff --git a/filmos/fos_dev.c b/filmos/fos_dev.c
-index 6b7319d..f7b9600 100644
+index 6b7319d..9881f76 100644
 --- a/filmos/fos_dev.c
 +++ b/filmos/fos_dev.c
 @@ -156,8 +156,25 @@ void fos_dev_cache(const char *dir)
@@ -974,7 +1061,35 @@ index 6b7319d..f7b9600 100644
  }
  
  /* small, fast noise: the draw at one point (i, j) of the grain's lattice (#104), for
-@@ -2006,7 +2110,11 @@ static int quant_alloc(struct fos_dev *d)
+@@ -1960,7 +2064,8 @@ static __attribute__((noinline)) int nearest(struct fos_dev *d, int cell)
+ 
+ 
+ static int write_print(const char *path, int film, int frame, const char *when, const char *fstop,
+-                       const uint8_t pal[][3], int npal, const uint8_t *px, const uint8_t *thumb, int x0, int w)
++                       const uint8_t pal[][3], int npal, const uint8_t *px, const uint8_t *thumb, int x0, int w,
++                       int settled)
+ {
+     uint8_t *h = fos_bmp_head;
+     memset(h, 0, FOS_BMP_PIXELS);
+@@ -1985,6 +2090,7 @@ static int write_print(const char *path, int film, int frame, const char *when,
+     m[6] = (uint8_t) frame; m[7] = (uint8_t) (frame >> 8);
+     if (when) memcpy(m + 8, when, strlen(when) < 19 ? strlen(when) : 19);
+     if (fstop) memcpy(m + 28, fstop, strlen(fstop) < 7 ? strlen(fstop) : 7);
++    m[5] = (uint8_t) settled;
+     m[36] = (uint8_t) x0; m[37] = (uint8_t) (x0 >> 8);         /* the picture's columns */
+     m[38] = (uint8_t) w; m[39] = (uint8_t) (w >> 8);
+ 
+@@ -1993,8 +2099,7 @@ static int write_print(const char *path, int film, int frame, const char *when,
+     int ok = fos_port_write(f, h, FOS_BMP_PIXELS) == FOS_BMP_PIXELS
+           && fos_port_write(f, px, FOS_PRINT_W * FOS_PRINT_H) == FOS_PRINT_W * FOS_PRINT_H
+           && fos_port_write(f, thumb, FOS_THUMB_SIZE) == FOS_THUMB_SIZE;
+-    fos_port_close(f);
+-    return ok;
++    return fos_port_closed(f) && ok;
+ }
+ 
+ /* ---------------------------------------------------------------- quantize an RGB print */
+@@ -2006,7 +2111,11 @@ static int quant_alloc(struct fos_dev *d)
      d->hist = fos_port_alloc(32768 * 4);
      d->inv = fos_port_alloc(32768);
      d->err_rows = fos_port_alloc((FOS_PRINT_W + 2) * 3 * 2 * 2);
@@ -986,7 +1101,7 @@ index 6b7319d..f7b9600 100644
      if (!d->hist || !d->inv || !d->err_rows || !d->idx) return 0;
      memset(d->hist, 0, 32768 * 4);
      memset(d->inv, 0, 32768);
-@@ -2087,6 +2195,9 @@ void fos_dev_jpeg(struct fos_dev *d, const char *path)
+@@ -2087,6 +2196,9 @@ void fos_dev_jpeg(struct fos_dev *d, const char *path)
  void fos_dev_big(struct fos_dev *d, int size, const char *zoom)
  {
      if (!d) return;
@@ -996,7 +1111,7 @@ index 6b7319d..f7b9600 100644
      d->want_big = size < FOS_SIZE_S ? FOS_SIZE_S : size > FOS_SIZE_L ? FOS_SIZE_L : size;
      snprintf(d->zoom, sizeof(d->zoom), "%s", zoom ? zoom : "");
  }
-@@ -2115,7 +2226,13 @@ void fos_dev_free(struct fos_dev *d)
+@@ -2115,7 +2227,13 @@ void fos_dev_free(struct fos_dev *d)
      fos_port_free(d->buf); fos_port_free(d->rowoff); fos_port_free(d->seg_of);
      fos_port_free(d->seg_x0); fos_port_free(d->seg_off); fos_port_free(d->seg_desc); fos_port_free(d->desc_off); fos_port_free(d->seg_piece);
      fos_port_free(d->rowob); fos_port_free(d->colob); fos_port_free(d->ne_r); fos_port_free(d->ne_c);
@@ -1011,7 +1126,7 @@ index 6b7319d..f7b9600 100644
      fos_port_free(d->hist); fos_port_free(d->inv); fos_port_free(d->err_rows); fos_port_free(d->idx);
      /* stopped in the middle of the big print (MENU, or the darkroom left as the battery ran out): its
       * files aren't whole, and go, so the frame is developed again (#270) */
-@@ -2249,7 +2366,11 @@ static void stage_key(struct fos_dev *d)
+@@ -2249,7 +2367,11 @@ static void stage_key(struct fos_dev *d)
      if (!d->look->slide)
      {
          /* counted in a histogram so the logs are few */
@@ -1023,7 +1138,7 @@ index 6b7319d..f7b9600 100644
          memset(hist, 0, 4097 * 4);
          int n = 0;
          for (int y = 0; y < H; y += 4)                /* as the lab: every fourth pixel */
-@@ -2301,6 +2422,20 @@ static void stage_key(struct fos_dev *d)
+@@ -2301,6 +2423,20 @@ static void stage_key(struct fos_dev *d)
  /* n pixels' sums to camera colour (4096 = white): the means (of counts
   * fixed a, b times along x ra[], rb[]: the even and odd raw rows and
   * columns), less black, balanced */
@@ -1044,7 +1159,7 @@ index 6b7319d..f7b9600 100644
  static __attribute__((noinline)) void expose_cam(const struct fos_dev *d, const uint32_t *sm, uint16_t *cam, int n,
                                                   int a, int b, const uint16_t *ra, const uint16_t *rb)
  {
-@@ -2366,6 +2501,10 @@ static __attribute__((noinline)) void stage_expose(struct fos_dev *d, int y0, in
+@@ -2366,6 +2502,10 @@ static __attribute__((noinline)) void stage_expose(struct fos_dev *d, int y0, in
      {
          int32_t *g = d->glow ? d->glow + (y >> 2) * GW : 0;
          int xa = 0, xb = W;
@@ -1055,7 +1170,7 @@ index 6b7319d..f7b9600 100644
          /* the counts of the samples summed: rows fixed and columns along the
           * row (landscape), or the other way round (portrait) */
          int a, b;
-@@ -2377,6 +2516,7 @@ static __attribute__((noinline)) void stage_expose(struct fos_dev *d, int y0, in
+@@ -2377,6 +2517,7 @@ static __attribute__((noinline)) void stage_expose(struct fos_dev *d, int y0, in
          }
          else { a = d->ne_r[y]; b = d->no_r[y]; ra = d->ne_c; rb = d->no_c; }
          expose_cam(d, d->sums + 3 * (y * W + xa), d->pos, xb - xa, a, b, ra, rb);
@@ -1063,7 +1178,7 @@ index 6b7319d..f7b9600 100644
          memset(lin + 3 * y * W, 0, 6 * xa);
          memset(lin + 3 * (y * W + xb), 0, 6 * (W - xb));
          expose_lin(d, d->pos, lin + 3 * (y * W + xa), xb - xa, g, xa);
-@@ -2901,6 +3041,9 @@ static int plate_make(int which, unsigned seed, int nf, int w, int h, int q3, in
+@@ -2901,6 +3042,9 @@ static int plate_make(int which, unsigned seed, int nf, int w, int h, int q3, in
  static void plate_build(unsigned seed, int nf, int pw, int q3, int q2, int q1, int q0)
  {
      plate_tried = seed;                 /* one attempt to a frame, not one to a row: the pool runs short */
@@ -1073,7 +1188,7 @@ index 6b7319d..f7b9600 100644
      int w, h;
      plate_size_for(pw, nf, &w, &h);
      if (!plate_make(0, seed, nf, w, h, q3, q2, q1, q0))
-@@ -3259,10 +3402,11 @@ static __attribute__((noinline)) void stage_finish(struct fos_dev *d, int y)
+@@ -3259,10 +3403,11 @@ static __attribute__((noinline)) void stage_finish(struct fos_dev *d, int y)
          for (int j = 0; j < GW; j++) grow[j] = g0[j] * (8 - fy) + g1[j] * fy;
      }
      uint8_t *o = d->rgb + 3 * y * W;
@@ -1087,7 +1202,7 @@ index 6b7319d..f7b9600 100644
      finish_lut(d->pos, o + 3 * px0, pw);
      int c = grain_clump(L, pw, grain_ref(d)), q3, q2, q1, q0;
      grain_taps(c, &q3, &q2, &q1, &q0);
-@@ -3562,7 +3706,7 @@ int fos_dev_step(struct fos_dev *d, int budget_ms)
+@@ -3562,7 +3707,7 @@ int fos_dev_step(struct fos_dev *d, int budget_ms)
  static int dev_step(struct fos_dev *d, int budget_ms)
  {
      int t0 = fos_port_ms(), cap = fos_port_dev_cap(), slices = 0;
@@ -1096,7 +1211,7 @@ index 6b7319d..f7b9600 100644
      for (;;)
      {
          int now = fos_port_ms();
-@@ -3573,6 +3717,7 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+@@ -3573,6 +3718,7 @@ static int dev_step(struct fos_dev *d, int budget_ms)
          switch (d->stage)
          {
              case ST_OPEN:
@@ -1104,7 +1219,7 @@ index 6b7319d..f7b9600 100644
                  if (!tables_ready()) return fail_mem(d, (int) sizeof(*tab));
                  d->f = fos_port_open(d->cr2, 0);
                  if (!d->f) return fail(d, /* i18n: xs */ N_("can't open the RAW file"));
-@@ -3614,8 +3759,14 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+@@ -3614,8 +3760,14 @@ static int dev_step(struct fos_dev *d, int budget_ms)
                      fos_port_close(d->f);
                      d->f = 0;
                      fos_port_free(d->buf); d->buf = 0;
@@ -1121,7 +1236,7 @@ index 6b7319d..f7b9600 100644
  #ifdef FOS_DEV_TEST
                      /* FOS_BARE: the film stock's table and nothing else of its
                       * look: no glow round the highlights and no grain. For the
-@@ -3643,7 +3794,14 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+@@ -3643,7 +3795,14 @@ static int dev_step(struct fos_dev *d, int budget_ms)
                  }
                  break;
              case ST_KEY:
@@ -1136,7 +1251,7 @@ index 6b7319d..f7b9600 100644
                  d->stage = ST_EXPOSE;
                  d->row = 0;
                  break;
-@@ -3670,7 +3828,11 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+@@ -3670,7 +3829,11 @@ static int dev_step(struct fos_dev *d, int budget_ms)
                              stamp_row(d->smask[0], d->sm_w[0], d->sm_h[0], d->rgb + 3 * (y * W + px0), pw, H, y, d->look->mono);
                      }
                      make_thumb(d);
@@ -1149,7 +1264,22 @@ index 6b7319d..f7b9600 100644
                      /* the bigger print comes after the palette, which its zoom file is in; it is the JPEG then */
                      if (!d->big) { fos_port_free(d->glow); d->glow = 0; }
                      d->stage = d->big ? ST_QUANT : d->jpeg[0] ? ST_JPEG : ST_QUANT;
-@@ -3733,7 +3895,12 @@ int fos_dev_sheet(const char *sheet, int film, const char *const *prints, int fr
+@@ -3713,7 +3876,7 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+                 break;
+             case ST_WRITE:
+                 if (!write_print(d->print, d->film, d->frame, d->when, d->fstop, d->pal, d->npal, d->idx, d->thumb,
+-                                 d->rows_axis_x ? d->ox0 : 0, d->rows_axis_x ? d->ow : W))
++                                 d->rows_axis_x ? d->ox0 : 0, d->rows_axis_x ? d->ow : W, 0))
+                     return fail(d, /* i18n: xs */ N_("can't write the print"));
+                 d->stage = ST_DONE;
+                 return 1000;
+@@ -3728,12 +3891,17 @@ static int dev_step(struct fos_dev *d, int budget_ms)
+ 
+ /* ---------------------------------------------------------------- the contact sheet */
+ 
+-int fos_dev_sheet(const char *sheet, int film, const char *const *prints, int frames)
++int fos_dev_sheet(const char *sheet, int film, const char *const *prints, int frames, int settled)
+ {
      struct fos_dev *d = fos_dev_start("", sheet, film, 0, "", "");
      if (!d) return 0;
      const int W = FOS_PRINT_W, H = FOS_PRINT_H;
@@ -1162,7 +1292,16 @@ index 6b7319d..f7b9600 100644
      uint8_t *thumb = fos_port_alloc(FOS_THUMB_W * FOS_THUMB_H * 3);
      if (!d->rgb || !thumb) { fos_port_free(thumb); fos_dev_free(d); return 0; }
      /* strips of six frames on black, each frame inset by its rebate */
-@@ -3795,12 +3962,19 @@ int fos_dev_preview(const struct fos_dev *d, uint8_t *lum, int w, int h)
+@@ -3759,7 +3927,7 @@ int fos_dev_sheet(const char *sheet, int film, const char *const *prints, int fr
+     if (ok)
+     {
+         dither_rows(d, 0, H);
+-        ok = write_print(sheet, film, 0, "", "", d->pal, d->npal, d->idx, d->thumb, 0, W);
++        ok = write_print(sheet, film, 0, "", "", d->pal, d->npal, d->idx, d->thumb, 0, W, settled);
+     }
+     fos_dev_free(d);
+     return ok;
+@@ -3795,12 +3963,19 @@ int fos_dev_preview(const struct fos_dev *d, uint8_t *lum, int w, int h)
              int rx, ry;
              raw_of(d, px, py, &rx, &ry);
              int reached = d->done >= d->total || rx < d->sx0 || (rx < d->sx0 + d->sw && ry < d->sy);
@@ -1183,10 +1322,18 @@ index 6b7319d..f7b9600 100644
              *o = (uint8_t) (fos_isqrt((unsigned) v * 16) * 255 / 256);
          }
 diff --git a/filmos/fos_dev.h b/filmos/fos_dev.h
-index 020d33a..d302296 100644
+index 020d33a..73479fd 100644
 --- a/filmos/fos_dev.h
 +++ b/filmos/fos_dev.h
-@@ -152,6 +152,9 @@ int  fos_dev_made(const struct fos_dev *d, int *w, int *h);     /* FOS_SIZE_*, a
+@@ -125,6 +125,7 @@ void fos_print_free(struct fos_print *p);
+ int  fos_print_thumb(const char *path, uint8_t *thumb);         /* FOS_THUMB_W x FOS_THUMB_H RGB */
+ /* the darkroom's files, whole (1) or cut short by a power cut, or not there (0) */
+ int  fos_print_whole(const char *path);     /* a print: its headers, and its full size */
++int  fos_print_settled();                   /* the contact sheet fos_print_whole has just looked at: see fos_lab_roll */
+ int  fos_zoom_whole(const char *path);      /* a zoom file: its header, and every row */
+ int  fos_jpeg_whole(const char *path);      /* a JPEG: FF D8 first, FF D9 last */
+ 
+@@ -152,6 +153,9 @@ int  fos_dev_made(const struct fos_dev *d, int *w, int *h);     /* FOS_SIZE_*, a
  void fos_dev_stamp(struct fos_dev *d, int on);
  /* forget the film table (leaving the darkroom) */
  void fos_dev_release();
@@ -1196,12 +1343,42 @@ index 020d33a..d302296 100644
  
  /* develop one frame: cr2 in, a print file out */
  struct fos_dev *fos_dev_start(const char *cr2, const char *print, int film, int frame,
-@@ -230,6 +233,8 @@ int  fos_lab_dcim_dir(char *buf, int size, int roll, int film, const char *when)
+@@ -183,11 +187,13 @@ int fos_dev_preview(const struct fos_dev *d, uint8_t *lum, int w, int h);
+ #define FOS_SHEET_FW 108
+ #define FOS_SHEET_FH 72
+ #define FOS_SHEET_MAX 36            /* six strips of six: frames past these aren't on it */
+-int fos_dev_sheet(const char *sheet, int film, const char *const *prints, int frames);
++/* settled: what fos_print_settled says of it */
++int fos_dev_sheet(const char *sheet, int film, const char *const *prints, int frames, int settled);
+ 
+ /* ---------------------------------------------------------------- the rolls on the card (fos_lab.c) */
+ 
+ #define FOS_MAX_FRAMES 40
++#define FOS_MAX_ROLLS 48
+ 
+ struct fos_lab_roll
+ {
+@@ -201,6 +207,11 @@ struct fos_lab_roll
+     int sheet;                  /* its contact sheet is there */
+     int jpegs;                  /* JPEGs in its folder in DCIM */
+     int in_camera;              /* still loaded: rewind it before developing */
++#ifdef FOS_POWERSHOT
++    int settled;                /* its sheet says so: with this many prints, all that could be developed was */
++    int looked, left, fixed;    /* fos_lab_look: how many of its pictures are on the card still, and of its
++                                 * prints how many have no RAW file any more, to be made from again */
++#endif
+     char loaded[17];            /* "2026-10-22 17:45" */
+     char last[17];              /* its last frame */
+ };
+@@ -230,6 +241,11 @@ int  fos_lab_dcim_dir(char *buf, int size, int roll, int film, const char *when)
   * the logs. frames: room for FOS_MAX_FRAMES to work in. Returns how many
   * files or folders couldn't be removed; -1 for the roll in the camera */
  int  fos_lab_delete(int roll, int whole, struct fos_lab_frame *frames);
-+/* how many of the roll's pictures are still on the card */
-+int  fos_lab_left(int roll, struct fos_lab_frame *frames);
++/* look at the roll's pictures on the card, once for each scan (left and fixed) */
++void fos_lab_look(struct fos_lab_roll *r, struct fos_lab_frame *frames);
++/* the name of a frame's JPEG, IMG_0102.JPG for IMG_0102.CR2. Two frames of a roll have the same one when Canon
++ * began to number again at 1 in between: the second is FRAME_12.JPG */
++void fos_lab_jpeg_name(char *buf, int size, const struct fos_lab_frame *frames, int i);
  
  
  /* Canon's own lossless JPEG decoder, for a port that has one (M-Film Core on the EOS M, a test):
@@ -1223,8 +1400,22 @@ index 7ce73fc..ba3b6e7 100644
  #define FOS_KEY_INFO  "DISP"
  #define FOS_KEY_TRASH "AV"
  #else
+diff --git a/filmos/fos_jpeg.c b/filmos/fos_jpeg.c
+index 1edca90..6ffef4a 100644
+--- a/filmos/fos_jpeg.c
++++ b/filmos/fos_jpeg.c
+@@ -422,8 +422,7 @@ int fos_jpeg_end(struct fos_jpeg *j)
+         put16(w, 0xFFD9);
+         flush(w);
+     }
+-    fos_port_close(w->f);
+-    int ok = w->ok && j->y >= j->height;
++    int ok = fos_port_closed(w->f) && w->ok && j->y >= j->height;
+     if (!ok) fos_port_remove(j->path);
+     fos_port_free(j);
+     return ok;
 diff --git a/filmos/fos_lab.c b/filmos/fos_lab.c
-index a92ce15..2e47f1c 100644
+index a92ce15..97c7980 100644
 --- a/filmos/fos_lab.c
 +++ b/filmos/fos_lab.c
 @@ -13,6 +13,17 @@
@@ -1348,7 +1539,7 @@ index a92ce15..2e47f1c 100644
      snprintf(dir, sizeof(dir), "%sDCIM", primary);
      struct each_log e = { fn, ctx, primary, 0 };
      fos_port_list(dir, folder_entry, &e);
-@@ -330,6 +377,7 @@ static void each_log(void (*fn)(void *, const char *, const char *, const char *
+@@ -330,11 +377,12 @@ static void each_log(void (*fn)(void *, const char *, const char *, const char *
          struct each_log e_alt = { fn, ctx, alt, 0 };
          fos_port_list(dir, folder_entry, &e_alt);
      }
@@ -1356,7 +1547,44 @@ index a92ce15..2e47f1c 100644
  }
  
  /* ---------------------------------------------------------------- the catalogue */
-@@ -377,9 +425,9 @@ static void scan_log(void *ctx, const char *card, const char *folder, const char
+ 
+-struct scan { struct fos_lab_roll *rolls; int n, max; struct fos_lab_roll *cur; };
++struct scan { struct fos_lab_roll *rolls; int n, max; struct fos_lab_roll *cur; int cam, left_out; };
+ 
+ static void scan_header(void *ctx, const char *k, const char *v)
+ {
+@@ -365,6 +413,30 @@ static void scan_log(void *ctx, const char *card, const char *folder, const char
+ {
+     set_roll_card(number, card);
+     struct scan *s = ctx;
++#ifdef FOS_POWERSHOT
++    /* One log for each roll. One that was taken out before its first frame has nothing to develop, show or
++     * delete; and in a full list the oldest roll makes room, or the one just shot would not be in it */
++    struct fos_lab_roll one;
++    char at[64];
++    memset(&one, 0, sizeof(one));
++    one.number = number;
++    one.exposures = 36;
++    log_path(at, sizeof(at), card, folder, name);
++    s->cur = &one;
++    struct log_reader all = { scan_header, scan_frame, s, 0 };
++    read_log(at, &all);
++    if (!one.shot && number != s->cam) return;
++    int to = 0;
++    if (s->n < s->max) to = s->n++;
++    else
++    {
++        s->left_out++;
++        for (int i = 1; i < s->n; i++)
++            if (s->rolls[to].number == s->cam || (s->rolls[i].number != s->cam && s->rolls[i].number < s->rolls[to].number)) to = i;
++        if (number != s->cam && number < s->rolls[to].number) return;
++    }
++    s->rolls[to] = one;
++#else
+     struct fos_lab_roll *r = 0;
+     for (int i = 0; i < s->n; i++)
+         if (s->rolls[i].number == number) r = &s->rolls[i];
+@@ -377,10 +449,11 @@ static void scan_log(void *ctx, const char *card, const char *folder, const char
          r->exposures = 36;
      }
      char path[64];
@@ -1366,9 +1594,21 @@ index a92ce15..2e47f1c 100644
 -    struct log_reader rd = { scan_header, scan_frame, s };
 +    struct log_reader rd = { scan_header, scan_frame, s, 0 };
      read_log(path, &rd);
++#endif
  }
  
-@@ -432,7 +480,7 @@ static int jpeg_folder(void *ctx, const char *name, int is_dir)
+ /* a roll's prints: only whole ones count. One the battery ran out on (#266)
+@@ -399,6 +472,9 @@ static int print_entry(void *ctx, const char *name, int is_dir)
+         char path[96];
+         snprintf(path, sizeof(path), "%s/%s", p->dir, name);
+         r->sheet = whole && fos_print_whole(path);
++#ifdef FOS_POWERSHOT
++        r->settled = r->sheet ? fos_print_settled() : 0;
++#endif
+     }
+     else if (whole && name[0] == 'F' && strlen(name) == 7 && !strcmp(name + 3, ".BMP"))
+     {
+@@ -432,7 +508,7 @@ static int jpeg_folder(void *ctx, const char *name, int is_dir)
      struct jpeg_scan *s = ctx;
      if (!is_dir || (strlen(name) == 8 && name[0] >= '1' && name[0] <= '9')) return 1;
      char dir[128];
@@ -1377,7 +1617,26 @@ index a92ce15..2e47f1c 100644
      s->roll = -1;
      s->count = 0;
      fos_port_list(dir, jpeg_file, s);
-@@ -472,7 +520,7 @@ int fos_lab_scan(struct fos_lab_roll *rolls, int max)
+@@ -445,10 +521,16 @@ static int jpeg_folder(void *ctx, const char *name, int is_dir)
+ 
+ int fos_lab_scan(struct fos_lab_roll *rolls, int max)
+ {
+-    struct scan s = { rolls, 0, max, 0 };
+-    each_log(scan_log, &s);
+     struct fos_roll cam;
+     fos_port_roll(&cam);
++    struct scan s = { rolls, 0, max, 0, cam.loaded ? cam.number : -1, 0 };
++    each_log(scan_log, &s);
++    if (s.left_out)
++    {
++        char msg[80];
++        snprintf(msg, sizeof(msg), "lab: %d rolls, the %d oldest are not listed", s.n + s.left_out, s.left_out);
++        fos_port_log(msg);
++    }
+     for (int i = 0; i < s.n; i++)
+     {
+         struct fos_lab_roll *r = &rolls[i];
+@@ -472,7 +554,7 @@ int fos_lab_scan(struct fos_lab_roll *rolls, int max)
      }
      const char *primary = fos_port_card();
      char dcim[64];
@@ -1386,7 +1645,7 @@ index a92ce15..2e47f1c 100644
      struct jpeg_scan js = { rolls, s.n, -1, 0, 0, primary };
      fos_port_list(dcim, jpeg_folder, &js);
  
-@@ -480,7 +528,7 @@ int fos_lab_scan(struct fos_lab_roll *rolls, int max)
+@@ -480,7 +562,7 @@ int fos_lab_scan(struct fos_lab_roll *rolls, int max)
      js.card = other_card(primary);
      if (js.card)
      {
@@ -1395,7 +1654,7 @@ index a92ce15..2e47f1c 100644
          fos_port_list(dcim, jpeg_folder, &js);
      }
  
-@@ -498,7 +546,18 @@ int fos_lab_scan(struct fos_lab_roll *rolls, int max)
+@@ -498,7 +580,18 @@ int fos_lab_scan(struct fos_lab_roll *rolls, int max)
  
  /* ---------------------------------------------------------------- one roll's frames */
  
@@ -1415,7 +1674,7 @@ index a92ce15..2e47f1c 100644
  
  static void frames_frame(void *ctx, int no, const char *file, const char *when, const char *fstop)
  {
-@@ -517,10 +576,10 @@ static void frames_log(void *ctx, const char *card, const char *folder, const ch
+@@ -517,13 +610,18 @@ static void frames_log(void *ctx, const char *card, const char *folder, const ch
      if (number != s->roll) return;
      set_roll_card(number, card);
      char path[64];
@@ -1428,7 +1687,20 @@ index a92ce15..2e47f1c 100644
      read_log(path, &rd);
  }
  
-@@ -630,7 +689,7 @@ static void *open_frame_file(char *path)
++#ifdef FOS_POWERSHOT
++/* the log has the names as Canon wrote them: a picture that is not there by its own is gone. (All the names below
++ * tried for a roll whose pictures are on a computer by now would hold the page up for a second) */
++static void *open_frame_file(char *path) { return fos_port_open(path, 0); }
++#else
+ /* open a frame's file (path: ...DCIM/100CANON/IMG_0012.CR2), by Canon's
+  * name for it if that isn't the log's. The log's name is Magic Lantern's file
+  * prefix and the file number, and Canon's name can differ:
+@@ -626,11 +724,12 @@ static void *open_frame_file(char *path)
+     }
+     return 0;
+ }
++#endif
+ 
  int fos_lab_frames(int roll, struct fos_lab_frame *frames, int max)
  {
      memset(frames, 0, sizeof(*frames) * max);
@@ -1437,7 +1709,7 @@ index a92ce15..2e47f1c 100644
      each_log(frames_log, &s);
      int n = 0;
      for (int i = 0; i < max; i++)
-@@ -735,7 +794,14 @@ static int sweep(const char *dir, int roll, int *dirs)
+@@ -735,7 +834,45 @@ static int sweep(const char *dir, int roll, int *dirs)
  static void logs_log(void *ctx, const char *card, const char *folder, const char *name, int number)
  {
      struct found *f = ctx;
@@ -1445,15 +1717,46 @@ index a92ce15..2e47f1c 100644
 +    if (number == f->roll && f->n < 8) log_path(f->paths[f->n++], sizeof(f->paths[0]), card, folder, name);
 +}
 +
-+int fos_lab_left(int roll, struct fos_lab_frame *frames)
++#ifdef FOS_POWERSHOT
++void fos_lab_look(struct fos_lab_roll *r, struct fos_lab_frame *frames)
 +{
-+    int n = fos_lab_frames(roll, frames, FOS_MAX_FRAMES), left = 0;
-+    for (int i = 0; i < n; i++) left += !frames[i].missing || frames[i].jpeg;
-+    return left;
++    if (r->looked) return;
++    int n = fos_lab_frames(r->number, frames, FOS_MAX_FRAMES);
++    r->looked = 1;
++    r->left = r->fixed = 0;
++    for (int i = 0; i < n; i++)
++    {
++        char path[64];
++        r->left += !frames[i].missing || frames[i].jpeg;
++        if (!frames[i].missing) continue;
++        fos_lab_print_path(path, sizeof(path), r->number, i + 1);
++        r->fixed += fos_port_size(path) == FOS_BMP_SIZE;
++    }
++}
++#endif
++
++static const char *base_of(const char *path)
++{
++    const char *base = strrchr(path, '/');
++    return base ? base + 1 : path;
++}
++
++void fos_lab_jpeg_name(char *buf, int size, const struct fos_lab_frame *frames, int i)
++{
++    const char *base = base_of(frames[i].cr2);
++    for (int k = 0; k < i; k++)
++        if (*base && !strncmp(base_of(frames[k].cr2), base, 8))
++        {
++            snprintf(buf, size, "FRAME_%02d.JPG", frames[i].no);
++            return;
++        }
++    int n = 0;
++    while (n < 8 && n < size - 5 && base[n]) { buf[n] = base[n]; n++; }
++    snprintf(buf + n, size - n, ".JPG");
  }
  
  int fos_lab_delete(int roll, int whole, struct fos_lab_frame *frames)
-@@ -755,7 +821,7 @@ int fos_lab_delete(int roll, int whole, struct fos_lab_frame *frames)
+@@ -755,7 +892,7 @@ int fos_lab_delete(int roll, int whole, struct fos_lab_frame *frames)
      for (int c = 0; c < 2 && cards[c]; c++)
      {
          js.card = cards[c];
@@ -1462,7 +1765,7 @@ index a92ce15..2e47f1c 100644
          fos_port_list(dcim, jpeg_folder, &js);
      }
      int failed = 0, dirs = 0;
-@@ -770,7 +836,14 @@ int fos_lab_delete(int roll, int whole, struct fos_lab_frame *frames)
+@@ -770,7 +907,14 @@ int fos_lab_delete(int roll, int whole, struct fos_lab_frame *frames)
           * there to delete again */
          int n = fos_lab_frames(roll, frames, FOS_MAX_FRAMES);
          for (int i = 0; i < n; i++)
@@ -2143,6 +2446,29 @@ index 7e0f330..b2ef3da 100644
 +#else
 +#include "fos_home.inc"
 +#endif
+diff --git a/filmos/fos_print.c b/filmos/fos_print.c
+index ae13f3c..e5910bc 100644
+--- a/filmos/fos_print.c
++++ b/filmos/fos_print.c
+@@ -37,6 +37,8 @@ int fos_print_whole(const char *path)
+     return ok;
+ }
+ 
++int fos_print_settled() { return fos_bmp_head[FOS_BMP_META + 5]; }
++
+ int fos_zoom_whole(const char *path)
+ {
+     struct fos_zoom z;
+@@ -91,7 +93,8 @@ int fos_print_load(const char *path, struct fos_print *p)
+             const uint8_t *q = h + FOS_BMP_PAL + 4 * (i + 1);
+             p->pal[i][0] = q[2]; p->pal[i][1] = q[1]; p->pal[i][2] = q[0];
+         }
+-        p->px = fos_port_alloc(FOS_PRINT_W * FOS_PRINT_H);
++        /* (spare: every page lets its print go when it is left, before the darkroom wants that memory) */
++        p->px = fos_port_spare(FOS_PRINT_W * FOS_PRINT_H);
+         ok = p->px && fos_port_read(f, p->px, FOS_PRINT_W * FOS_PRINT_H) == FOS_PRINT_W * FOS_PRINT_H;
+     }
+     fos_port_close(f);
 diff --git a/filmos/fos_shelf.c b/filmos/fos_shelf.c
 index ed6f9d3..7b2c4c4 100644
 --- a/filmos/fos_shelf.c
@@ -3454,7 +3780,7 @@ index 4bb102b..67d6fbb 100644
      ui_free();
  }
 diff --git a/filmos/fos_ui.h b/filmos/fos_ui.h
-index ba7bdf2..0e02a8b 100644
+index ba7bdf2..732b373 100644
 --- a/filmos/fos_ui.h
 +++ b/filmos/fos_ui.h
 @@ -53,7 +53,14 @@ float clampf(float v, float lo, float hi);
@@ -3464,7 +3790,7 @@ index ba7bdf2..0e02a8b 100644
 -enum { SCR_NONE, SCR_BOOT, SCR_SHELF, SCR_HOME, SCR_PAGE, SCR_ROLL, SCR_DARK, SCR_DEVELOP, SCR_PRINTS };
 +#if defined(FOS_POWERSHOT) && !defined(FOS_EOS_PAGES)
 +/* The pages of fos_pages.c and fos_dark.c in this build are those for a finger (fos_home.inc, fos_room.inc). The
-+ * EOS cameras' own are there as well: chdk/core/fos_eos.c compiles both files once more, with FOS_EOS_PAGES. */
++ * EOS cameras' own are there as well: chdk/core/fos_eos_pages.c and fos_eos_dark.c compile both files once more, with FOS_EOS_PAGES. */
 +#define FOS_TOUCHABLE
 +#endif
 +

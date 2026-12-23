@@ -286,8 +286,9 @@ void mf_roll_sync_init(mf_roll_sync_t *s, int start_key, int room) {
     s->room = room < 0 ? 0 : (room > MF_SYNC_MAX ? MF_SYNC_MAX : room);
 }
 
-void mf_roll_sync_known(mf_roll_sync_t *s, const char *file) {
+void mf_roll_sync_known(mf_roll_sync_t *s, const char *folder, const char *file) {
     if (!s || !file || s->known_n >= MF_SYNC_MAX) return;
+    s->known_dir[s->known_n] = mf_dcim_folder_num(folder);
     mf_snprintf(s->known[s->known_n++], sizeof(s->known[0]), "%s", file);
 }
 
@@ -301,7 +302,7 @@ int mf_roll_sync_offer(mf_roll_sync_t *s, const char *folder, const char *file) 
     int key = mf_dcim_key(folder, file);
     if (key < 0 || key <= s->start_key || !ci_eq(file + 8, ".CR2")) return 0;
     for (int i = 0; i < s->known_n; ++i)
-        if (ci_eq(file, s->known[i])) return 0;
+        if (ci_eq(file, s->known[i]) && (s->known_dir[i] < 0 || s->known_dir[i] == key / 10000)) return 0;
     int at = s->n;                      /* insertion point, oldest first */
     for (int i = 0; i < s->n; ++i) {
         if (s->items[i].key == key) return 0;

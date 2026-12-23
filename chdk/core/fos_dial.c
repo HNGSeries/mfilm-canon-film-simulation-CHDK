@@ -430,14 +430,15 @@ static void left_dark(void)
     canisters();
     int frames = i < waiting ? (all ? all_frames : dk_due(k)) : r->developed;
     big_number(frames, i < waiting ? T(frames == 1 ? "frame" : "frames") : T(frames == 1 ? "print" : "prints"), 166);
-    const char *note = i < waiting ? T("Exposed, ready for the developer") : dk_again(k) ? T("Developed. Its RAW files are here still") : T("Developed. Its RAW files are gone");
+    const char *note = i < waiting ? T("Exposed, ready for the developer") : dk_again(k) ? T("Developed. Its RAW files are here still") :
+                       dk_raws(k) ? T("Developed. Some RAW files are gone") : T("Developed. Its RAW files are gone");
     fcol nc = C_TEXT;
     if (i < waiting && dk_worry()) { note = dk_worry(); nc = C_ACCENT; }
     if (i >= waiting)
     {
         int two = armed == FK_INFO;
         ui_button(COL_X, 222, COL_W, 92, 6, two ? BTN_RED : BTN_PANEL, two ? T("Delete?") : T("Delete"), 0, FK_INFO);
-        if (two) note = T("The prints go, the RAW files stay");
+        if (two) note = dk_again(k) ? T("The prints go, the RAW files stay") : T("The only prints: RAW files are gone");
     }
     else if (waiting > 1)
     {
@@ -519,7 +520,7 @@ static int action(char *t, int ts, char *s, int ss, int *kind)
     if (tab == TAB_DARK && count)
     {
         int k = roll_of(i), n = all ? all_frames : dk_due(k);
-        if (i < waiting && !all && !dk_raws(k))
+        if (i < waiting && !all && !dk_prints(k) && !dk_raws(k))
         {
             snprintf(t, ts, "%s", two ? T("Remove?") : T("Remove roll"));
             snprintf(s, ss, "%s", T("Its RAW files are gone"));
@@ -535,10 +536,11 @@ static int action(char *t, int ts, char *s, int ss, int *kind)
         }
         if (dk_again(k))
         {
-            dk_time(e, sizeof(e), dk_roll(k)->shot);
+            int of = dk_raws(k);
+            dk_time(e, sizeof(e), of);
             snprintf(t, ts, "%s", two ? T("Press again") : T("Develop again"));
             if (two) snprintf(s, ss, "%s", T("New prints replace these"));
-            else snprintf(s, ss, T(dk_roll(k)->shot == 1 ? "%d frame, %s" : "%d frames, %s"), dk_roll(k)->shot, e);
+            else snprintf(s, ss, T(of == 1 ? "%d frame, %s" : "%d frames, %s"), of, e);
             return DO_AGAIN;
         }
         snprintf(t, ts, "%s", T("See prints"));

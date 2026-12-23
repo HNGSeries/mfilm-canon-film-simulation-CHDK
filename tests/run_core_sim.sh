@@ -24,6 +24,9 @@ san-classic  san  SIM_HEAP=pc      classic
 san-lite     san  SIM_HEAP=pc      lite
 san-lite2    san  SIM_HEAP=pc      lite2
 san-looks    san  SIM_HEAP=pc      looks
+san-gone     san  SIM_HEAP=pc      gone-touchable
+san-many     san  SIM_HEAP=pc      many
+san-days     san  SIM_HEAP=pc      days
 main         fast SIM_EXMEM=5120   main
 dial         fast SIM_EXMEM=5120   dial
 touch        fast SIM_EXMEM=5120   touch
@@ -36,7 +39,13 @@ looks-low    low  SIM_EXMEM=5120   looks
 looks-4mb    fast SIM_EXMEM=4096   looks
 sharp        fast SIM_EXMEM=5120   sharp
 sharp-4mb    fast SIM_EXMEM=4096   sharp
-other        fast SIM_EXMEM=5120   other"
+other        fast SIM_EXMEM=5120   other
+gone-touch   fast SIM_EXMEM=5120   gone-touchable
+gone-classic fast SIM_EXMEM=5120   gone-classic
+gone-dial    fast SIM_EXMEM=5120   gone-dial
+gone-lite    fast SIM_EXMEM=5120   gone-lite
+many         fast SIM_EXMEM=5120   many
+days         fast SIM_EXMEM=5120   days"
 
 SIM_SAN= bash "$HERE/build_core_sim.sh" "$OUT/fast" "$CORE"
 SIM_KIND=CAMERA_LOW_RAM SIM_SAN= bash "$HERE/build_core_sim.sh" "$OUT/low" "$CORE"

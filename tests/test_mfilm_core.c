@@ -2699,7 +2699,7 @@ static void test_roll_log_writer_and_o_excl_protection(void) {
 
 static void sync_known_cb(void *ctx, int frame_no, const char *filename) {
     (void)frame_no;
-    mf_roll_sync_known(ctx, filename);
+    mf_roll_sync_known(ctx, "", filename);
 }
 
 /* N5: frames shot since the film was loaded are found from Canon's picture numbers alone */
@@ -2728,7 +2728,7 @@ static void test_roll_sync_counts_new_frames(void) {
     /* Selection: newer than the marker, CR2 only, not yet logged, oldest first, at most room */
     mf_roll_sync_t s;
     mf_roll_sync_init(&s, 1000123, 3);
-    mf_roll_sync_known(&s, "IMG_0124.CR2");
+    mf_roll_sync_known(&s, "", "IMG_0124.CR2");
     CHECK(mf_roll_sync_folder_ok(&s, "100CANON") && mf_roll_sync_folder_ok(&s, "101CANON"));
     CHECK(!mf_roll_sync_folder_ok(&s, "099CANON") && !mf_roll_sync_folder_ok(&s, "CANONMSC"));
     CHECK(mf_roll_sync_offer(&s, "100CANON", "IMG_0123.CR2") == 0);     /* the marker itself */
@@ -2753,6 +2753,12 @@ static void test_roll_sync_counts_new_frames(void) {
     mf_roll_sync_init(&s, 1010005, 36);
     CHECK(!mf_roll_sync_folder_ok(&s, "100CANON") && mf_roll_sync_folder_ok(&s, "101_1210"));
     CHECK(mf_roll_sync_offer(&s, "101_1210", "IMG_0005.CR2") == 0 && mf_roll_sync_offer(&s, "101_1210", "IMG_0006.CR2") == 1);
+    /* The same name in a new folder (File Numbering > Auto Reset): another picture, if the log says the folder */
+    mf_roll_sync_init(&s, 1000000, 36);
+    mf_roll_sync_known(&s, "100CANON", "IMG_0001.CR2");
+    mf_roll_sync_known(&s, "", "IMG_0002.CR2");
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "IMG_0001.CR2") == 0 && mf_roll_sync_offer(&s, "101CANON", "IMG_0001.CR2") == 1);
+    CHECK(mf_roll_sync_offer(&s, "100CANON", "IMG_0002.CR2") == 0 && mf_roll_sync_offer(&s, "101CANON", "IMG_0002.CR2") == 0);
     /* "none": a card without pictures when the film was loaded, every CR2 is a frame */
     mf_roll_sync_init(&s, -1, 36);
     CHECK(mf_roll_sync_folder_ok(&s, "100CANON") && mf_roll_sync_offer(&s, "100CANON", "IMG_0001.CR2") == 1);
