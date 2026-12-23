@@ -68,6 +68,19 @@ static int file_is(const char *path, const char *text) {
     return n == strlen(text) && memcmp(buf, text, n) == 0;
 }
 
+static int file_equal(const char *a, const char *b) {
+    FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
+    int same = (fa && fb);
+    while (same) {
+        int ca = fgetc(fa), cb = fgetc(fb);
+        if (ca != cb) same = 0;
+        if (ca == EOF || cb == EOF) break;
+    }
+    if (fa) fclose(fa);
+    if (fb) fclose(fb);
+    return same;
+}
+
 static int is_jpeg(const char *path) {
     unsigned char m[2] = { 0, 0 };
     FILE *f = fopen(path, "rb");
@@ -81,7 +94,7 @@ static int is_jpeg(const char *path) {
  * Synthetic Bayer source (integer only)
  * ------------------------------------------------------------------------- */
 
-enum { SCENE_GRADIENT = 0, SCENE_RED = 1, SCENE_FLAT = 2 };
+enum { SCENE_GRADIENT = 0, SCENE_RED = 1, SCENE_FLAT = 2, SCENE_NOISE = 3 };
 
 typedef struct {
     int width;
@@ -110,6 +123,11 @@ static int synth_read_row(void *ctx, int y, uint16_t *row_buf) {
             permille = (ch == 0) ? 600 : 20;
         } else if (s->scene == SCENE_FLAT) {
             permille = 300;
+        } else if (s->scene == SCENE_NOISE) {
+            /* every print pixel (2 x 2 samples at 1440 x 960) its own random colour: the worst JPEG */
+            uint32_t h = (uint32_t)(x / 2) * 2654435761u ^ (uint32_t)(y / 2) * 2246822519u ^ (uint32_t)ch * 3266489917u;
+            h = (h ^ h >> 15) * 2654435769u;
+            permille = (int)((h ^ h >> 13) % 1000u);
         } else if (ch == 0) {
             permille = 150 + (650 * x) / s->width;
         } else if (ch == 2) {
@@ -1735,6 +1753,90 @@ static void test_atomic_overwrite_existing_jpg(void) {
     remove(cr2);
 }
 
+static int forbidden_rename(const char *from, const char *to) {
+    fprintf(stderr, "rename(%s, %s) in a jpg_ram develop\n", from, to);
+    CHECK(0);
+    return -1;
+}
+
+/* jpg_ram (the G7 X Mark II): the print is written once, whole, with no .TMP, .OLD or rename() */
+static void test_direct_save_from_ram(void) {
+    MKDIR("tests/out");
+    const char *cr2 = "tests/out/direct.CR2";
+    const char *ref = "tests/out/MF_DREF.JPG";
+    const char *out = "tests/out/MF_DIR.JPG";
+    const char *tmp = "tests/out/MF_DIR.TMP";
+    const char *old = "tests/out/MF_DIR.OLD";
+    static uint8_t ram[MF_JPG_RAM_BYTES + 16];
+    write_fake_cr2(cr2);
+    remove(out);
+    remove(tmp);
+    remove(old);
+
+    synth_raw_t s = { 1440, 960, 511, 4095, -1, SCENE_GRADIENT, MF_CFA_RGGB };
+    mf_raw_source_t src = synth_source(&s, 12, MF_CFA_RGGB);
+    mf_mem_tracker_t tr;
+    mf_mem_init(&tr, 534u * 1024u);
+    mf_dev_request_t req;
+    request_defaults(&req, cr2, ref, &src);
+    CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_NONE);
+
+    /* Byte for byte the print of the .TMP path, over an older print, and nothing past the buffer */
+    mf_dev_set_rename_hook(forbidden_rename);
+    write_text(out, "OLD_JPEG_SENTINEL");
+    memset(ram, 0xA5, sizeof(ram));
+    req.out_jpg_path = out;
+    req.jpg_ram = ram;
+    req.jpg_ram_cap = MF_JPG_RAM_BYTES;
+    mf_dev_result_t r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_NONE && r.jpg_bytes > 0);
+    CHECK(file_equal(out, ref));
+    CHECK(!file_exists(tmp) && !file_exists(old));
+    for (int i = 0; i < 16; ++i) CHECK(ram[MF_JPG_RAM_BYTES + i] == 0xA5);
+    CHECK(LEAK_FREE(tr));
+
+    /* Exactly enough room works; one byte less is E-MEM and leaves the print that was there */
+    req.jpg_ram_cap = r.jpg_bytes;
+    CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_NONE);
+    req.jpg_ram_cap = r.jpg_bytes - 1;
+    CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_MEM);
+    CHECK(file_equal(out, ref));
+    req.jpg_ram_cap = 100;                  /* not even the headers */
+    CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_MEM);
+    CHECK(file_equal(out, ref) && LEAK_FREE(tr));
+    req.jpg_ram_cap = MF_JPG_RAM_BYTES;
+
+    /* Stopped, or a damaged RAW: the card is not touched */
+    remove(out);
+    prog_ctx_t pc = { NULL, 0, 0, 0, 45 };
+    req.cb_ctx = &pc;
+    req.on_progress = cb_progress;
+    req.should_cancel = cb_cancel;
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.canceled == 1 && !file_exists(out) && !file_exists(tmp));
+    req.should_cancel = NULL;
+    req.on_progress = NULL;
+    s.fail_at_row = 958;
+    CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_RAW);
+    CHECK(!file_exists(out) && !file_exists(tmp));
+
+    /* A folder that is not there: E-SAVE, as with .TMP */
+    s.fail_at_row = -1;
+    req.out_jpg_path = "tests/out/NODIR/MF_DIR.JPG";
+    CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_SAVE);
+    req.out_jpg_path = out;
+
+    /* The worst picture there is still fits in MF_JPG_RAM_BYTES */
+    s.scene = SCENE_NOISE;
+    r = mf_dev_s_run(&req, &tr);
+    printf("  random colour print: %lu of %lu bytes\n", (unsigned long)r.jpg_bytes, (unsigned long)MF_JPG_RAM_BYTES);
+    CHECK(r.err == MF_ERR_NONE && is_jpeg(out) && LEAK_FREE(tr));
+    mf_dev_set_rename_hook(NULL);
+    remove(cr2);
+    remove(out);
+    remove(ref);
+}
+
 static int g_fail_tmp = 0, g_fail_old = 0;
 
 static int ends_with(const char *s, const char *suffix) {
@@ -1831,19 +1933,6 @@ static void test_mode_c_low_ram_fallback_540x360(void) {
 
 /* Borrowed EXMEM (S95: 378 KB system heap, under the 400 KB floor): the develop takes every
  * buffer from one block and writes the same print as with malloc. */
-static int file_equal(const char *a, const char *b) {
-    FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
-    int same = (fa && fb);
-    while (same) {
-        int ca = fgetc(fa), cb = fgetc(fb);
-        if (ca != cb) same = 0;
-        if (ca == EOF || cb == EOF) break;
-    }
-    if (fa) fclose(fa);
-    if (fb) fclose(fb);
-    return same;
-}
-
 static void test_borrowed_exmem_arena(void) {
     /* Mode choice: the arena size picks B or C; the 400 KB floor gives way to 128 KB */
     CHECK(mf_dev_pick_mode(378u * 1024u, 334u * 1024u, 378u * 1024u) == MF_DEV_MODE_NONE);   /* S95 probe */
@@ -2705,6 +2794,7 @@ int main(void) {
     RUN_TEST(test_cancel_mid_develop_and_before_step4_returns_s5);
     RUN_TEST(test_raw_read_failure_mid_develop_cleans_tmp);
     RUN_TEST(test_atomic_overwrite_existing_jpg);
+    RUN_TEST(test_direct_save_from_ram);
     RUN_TEST(test_rename_failure_restores_old_and_stale_old_recovery);
     RUN_TEST(test_mode_c_low_ram_fallback_540x360);
     RUN_TEST(test_borrowed_exmem_arena);

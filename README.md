@@ -27,7 +27,7 @@ Pick a film stock, log your roll as you shoot `.CR2` RAW, develop small JPEG pri
 </div>
 
 > [!WARNING]
-> **Pre-release test build — never run on a real PowerShot camera yet.**
+> **Pre-release test build — no PowerShot has finished a develop with it yet.**
 > Everything in `v0.1.0-alpha.1` was built and checked on a PC only (using real `.CR2` files from all ten target PowerShot models).
 > - **Use a spare SD card** and back up your photos first. M-Film opens `.CR2` files read-only and writes only its own files, but real-camera file behavior is still unchecked.
 > - **Set Canon File Numbering to `Continuous`** so frame numbers do not collide across folders.
@@ -82,9 +82,17 @@ Ten Canon PowerShot models across three `MFILM.FLT` processor builds. Check your
 | **G15**, **S110** | DIGIC 5 | `d45` | 🧪 Needs tester · **Medium** (may run short of RAM) | 12-bit `.CR2`, sliced · centred 3:2 of 4:3 |
 | **G1 X**, **SX50 HS** | DIGIC 5 | `d45` | 🧪 Needs tester · **Medium** (may run short of RAM) | 14/12-bit `.CR2`, unsliced · centred 3:2 of 4:3 |
 | **G12**, **S95** | DIGIC 4 | `d45` | 🧪 Needs tester · **Higher risk** (tight RAM, slowest) | 12-bit `.CR2`, sliced · centred 3:2 of 4:3 |
-| **G7 X Mark II** | DIGIC 7 | `d7` | ⚠️ **Experimental** (CHDK port itself is unstable; use an empty spare card; roll logs go to `MFILM/ROLLS`, see [test plan](docs/G7XMARKII-TEST.md)) | 14-bit `.CR2`, unsliced · full 3:2 |
+| **G7 X Mark II** | DIGIC 7 | [core](#g7-x-mark-ii-m-film-without-chdks-menus) (or `d7`) | 🧪 **First camera runs, 2026-12-23**: loading a film, counting frames and developing worked, saving crashed (Canon's rename). Fixed by the core, which has not run on the camera yet. Do not use the `d7` module of `v0.1.0-alpha.1` on it | 14-bit `.CR2`, unsliced · full 3:2 |
 
 <sub>Prints are always 3:2 in v0; on 4:3 sensors M-Film crops the centred 3:2 area and ignores camera aspect settings (1:1 / 16:9 / 4:3).</sub>
+
+### G7 X Mark II: M-Film without CHDK's menus
+
+<p align="center">
+  <img src="docs/images/core-g7x2.png" width="100%" alt="The M-Film core on the G7 X Mark II: Home, New film, contact sheet, developing and a print">
+</p>
+
+The [M-Film core](chdk/core/README.md) turns a card into M-Film alone: turn the camera on, press **Wi-Fi**, and it is there. No CHDK menu, scripts or modules, JetBrains Mono with Nerd Font icons, thumbnails of your RAW files, and the print on the screen. Built from source with `chdk/build_core.sh` for firmware 1.01a / 1.01b; not in a release yet. Install and test steps: [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md).
 
 ---
 
@@ -120,7 +128,7 @@ Included in the optional `mfilm-chdk-0.1.0-alpha.1-films.zip` (unchanged copies 
 | Module build, card layout, screens, release zips | [docs/chdk-module.md](docs/chdk-module.md) |
 | Size S pipeline, RAM formula, PC results on all ten models | [docs/architecture-s-prototype.md](docs/architecture-s-prototype.md) |
 | Step-by-step tester guide and firmware table | [docs/TESTING.md](docs/TESTING.md) |
-| G7 X Mark II camera test plan (CHDK port facts, step list) | [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md) |
+| G7 X Mark II: install the M-Film core and test it | [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md) |
 | Pre-release changes and known limits | [docs/release-notes/v0.1.0-alpha.1.md](docs/release-notes/v0.1.0-alpha.1.md) |
 | Release install instructions | [scripts/release/INSTALL.txt](scripts/release/INSTALL.txt) |
 
@@ -148,10 +156,14 @@ Anything below Mode C is refused with `E-MEM`. Measured on a PC with real `.CR2`
 ```text
 .
 ├── chdk/
-│   ├── mfilm_mod.c                   # CHDK 1.7.0 module glue: GUI mode, keys, card scans, develop task, module info
+│   ├── mf_cam.h / .c                 # Camera side of M-Film: roll logs, card scans, develop task (module and core)
+│   ├── mfilm_mod.c                   # CHDK 1.7.0 module glue: GUI mode, keys, module info
+│   ├── core/                         # The M-Film core (G7 X Mark II): mf_core.c, chdk.patch, how it works
+│   ├── build_core.sh                 # Builds the core: DISKBOOT.BIN, card folder and zip
 │   └── build_flt.sh                  # Builds the three MFILM.FLT builds (d45, d6, d7) against a CHDK source tree (CHDK_SRC) and checks its symbols
 ├── docs/
 │   ├── architecture-s-prototype.md   # S development pipeline, the single RAM budget formula, target cameras, PC results on all ten
+│   ├── G7XMARKII-TEST.md             # G7 X Mark II: install the core, camera test
 │   ├── chdk-module.md                # MFILM.FLT: build, size, symbols, card layout, screens, release zips, camera checks still open
 │   ├── TESTING.md                    # Step-by-step guide for outside testers
 │   ├── images/                       # README logo, menu simulation GIFs (EN/TH), and static UI preview strips (EN/TH)
@@ -169,17 +181,28 @@ Anything below Mode C is refused with `E-MEM`. Measured on a PC with real `.CR2`
 │   ├── mfilm_fmt.h / .c              # Bounded formatter (CHDK gives modules sprintf only, no snprintf)
 │   ├── mfilm_div.h                   # 64-bit / 32-bit division without libgcc (CHDK exports no __aeabi_ldivmod)
 │   ├── mfilm_cr2.h / .c              # Canon CR2 header probe + streaming lossless JPEG decoder (C99, no LibRaw/libjpeg)
-│   ├── mfilm_dev_s.h / .c            # Size S develop: integer pipeline, film table, integer-DCT JPEG, atomic 8.3 save (.TMP/.OLD)
+│   ├── mfilm_dev_s.h / .c            # Size S develop: integer pipeline, film table, integer-DCT JPEG, 8.3 save (.TMP/.OLD, or once from RAM)
+│   ├── mfilm_ui.h / .c, mfilm_font.h  # The core's screens on a 720 x 480 canvas, JetBrains Mono + Nerd Font icons
+│   ├── mfilm_art.h / .c              # Canister pictures from MFILM/ART.BIN
+│   ├── mfilm_jpgdec.h / .c           # Baseline JPEG decoder: RAW thumbnails and prints on the screen
+│   ├── mfilm_io.h                    # Writing a file on the camera and on a PC
 │   ├── mfilm_mem.h / .c              # Tracked allocator (RAM budget, zero-leak proof)
 │   ├── mfilm_raw.h                   # Bayer row source interface (CR2 reader or test source)
 │   ├── mfilm_tables.h                # Generated integer tables (Cineon place, log2/exp2, neutral print, camera colour)
 │   └── mfilm_roll.h / .c             # ROLL_nnn.TXT writer (stat() check; O_EXCL where available) and reader
 ├── tests/
 │   ├── test_mfilm_core.c             # C tests: screens vs wireframes, RAM, leaks, CR2 decoder (predictors 1..7), CFA colour, LUT, .OLD recovery, O_EXCL
+│   ├── test_mfilm_ui.c               # C tests of the core's screens, keys, JPEG decoder (damaged files too), canister file
+│   ├── core_sim.c, build_core_sim.sh  # The whole core against a pretend camera
+│   ├── mf_ui_shots.c                 # Draws every screen of the core as a picture
 │   ├── mf_dev_cli.c                  # PC command line: develop a real CR2 with a LOOKnn.LUT in Mode B or C and print the numbers
 │   ├── test_pc_integration.py        # JPEG check, real CR2 check, optional Darkrooms roll log read-back, CHDK Lua check (no math.floor)
 │   └── run_pc_tests.py               # Table check, WSL GCC without -lm, ASan/UBSan, no-float + ARM checks, optional .flt build, optional real CR2
+├── art/canisters/                    # Film canister pictures (8 films)
+├── licenses/                         # Fonts and notices that go with the core
 ├── tools/
+│   ├── gen_font.py                   # Writes src/mfilm_font.h
+│   ├── gen_art.py                    # Writes MFILM/ART.BIN from art/canisters
 │   └── gen_tables.py                 # Writes src/mfilm_tables.h (stdlib only); --check is part of the tests
 ├── .github/
 │   └── ISSUE_TEMPLATE/camera-test-report.yml  # GitHub issue form for camera test reports
@@ -203,7 +226,7 @@ python tests/run_pc_tests.py
 - **Cleanup:** the script deletes `build/` and `tests/out/` when it finishes. Pass `--keep-artifacts` to keep them for inspection.
 - **Real CR2 files (optional):** set `MF_CR2_DIR` to a folder holding `G7X.CR2`, `G5X.CR2`, `G7X2.CR2`, `G16.CR2`, `G15.CR2`, `S110.CR2`, `G1X.CR2`, `SX50.CR2`, `G12.CR2` and `S95.CR2` (for example the CC0 samples from raw.pixls.us) and `MF_LUT_PATH` to a `LOOKnn.LUT`. Each file is developed in Mode B and Mode C, checked with Pillow, and compared with a Darkrooms develop when `MFILM_DARKROOMS_DIR` is set and a `TABLES.txt` lies next to the LUT. Without these variables the step prints `SKIP`. Do not commit RAW files.
 - **No floating point:** the tests link without `-lm`, compile `src/` with `-mgeneral-regs-only`, and, when `arm-none-eabi-gcc` is installed, build soft-float objects for the three camera families (DIGIC 4/5, 6 and 7) and fail on any soft-float or `libm` symbol.
-- **CHDK module (optional):** set `CHDK_SRC` to a CHDK 1.7.0 source tree (a WSL path on Windows) to build `build/chdk/d45/MFILM.FLT`, `build/chdk/d6/MFILM.FLT` and `build/chdk/d7/MFILM.FLT` with `chdk/build_flt.sh`. The step fails on any symbol CHDK does not export to modules, any 64-bit division helper, soft-float or `libm`. Without `CHDK_SRC` it prints `SKIP`. Keep the CHDK source outside this repository; it is never committed.
+- **CHDK module (optional):** set `CHDK_SRC` to a CHDK 1.7.0 source tree (a WSL path on Windows) to build `build/chdk/d45/MFILM.FLT`, `build/chdk/d6/MFILM.FLT` and `build/chdk/d7/MFILM.FLT` with `chdk/build_flt.sh`. The step fails on any symbol CHDK does not export to modules, any 64-bit division helper, soft-float or `libm`. `chdk/build_core.sh` then builds the G7 X Mark II core, and with `MF_SIM_CR2` set to a `.CR2` file `tests/core_sim.c` runs it against a pretend camera. Without `CHDK_SRC` it prints `SKIP`. Keep the CHDK source outside this repository; it is never committed.
 
 These tests run only on a PC.
 

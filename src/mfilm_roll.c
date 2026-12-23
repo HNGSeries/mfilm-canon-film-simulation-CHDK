@@ -1,42 +1,10 @@
 #include "mfilm_roll.h"
 
 #include "mfilm_fmt.h"
+#include "mfilm_io.h"
 
 #include <stdio.h>
 #include <string.h>
-
-#if defined(MF_TARGET_CHDK)
-/* CHDK include/std/stdlib.h declares open/write/close/stat, the O_* values and struct stat. */
-#include <stdlib.h>
-#define MF_OPEN(p, f, m) open((p), (f), (m))
-#define MF_WRITE(fd, b, n) write((fd), (b), (long)(n))
-#define MF_CLOSE(fd) close(fd)
-#define MF_CREAT_MODE 0777
-#define MF_STAT_T struct stat
-#define MF_STAT(p, st) stat((p), (st))
-/* CHDK has no O_EXCL: the header writer relies on its stat() check alone on the camera. */
-#define O_EXCL 0
-#elif defined(_WIN32)
-#include <fcntl.h>
-#include <io.h>
-#include <sys/stat.h>
-#define MF_OPEN(p, f, m) _open((p), (f) | _O_BINARY, (m))
-#define MF_WRITE(fd, b, n) _write((fd), (b), (unsigned int)(n))
-#define MF_CLOSE(fd) _close(fd)
-#define MF_CREAT_MODE (_S_IREAD | _S_IWRITE)
-#define MF_STAT_T struct _stat
-#define MF_STAT(p, st) _stat((p), (st))
-#else
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#define MF_OPEN(p, f, m) open((p), (f), (m))
-#define MF_WRITE(fd, b, n) write((fd), (b), (n))
-#define MF_CLOSE(fd) close(fd)
-#define MF_CREAT_MODE 0644
-#define MF_STAT_T struct stat
-#define MF_STAT(p, st) stat((p), (st))
-#endif
 
 /* DryOS file systems may ignore O_EXCL; the header writer then relies on its stat() check alone. */
 static int g_excl_supported = 1;

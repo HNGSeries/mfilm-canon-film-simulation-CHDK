@@ -1,77 +1,54 @@
-# G7 X Mark II camera test plan
+# G7 X Mark II: M-Film core, install and camera test
 
-The first run of M-Film CHDK on a **Canon PowerShot G7 X Mark II** (DIGIC 7). Nothing here has run on this camera yet. Do the steps in order, stop at the first failure, and keep `MFILM/MFILM.LOG`, `MFILM/PROBE.LOG` and a phone photo of the screen.
+The **M-Film core** ([chdk/core](../chdk/core/README.md)) for the **Canon PowerShot G7 X Mark II**: turn the camera on, press **Wi-Fi**, and M-Film is there. It replaces the CHDK package and `MFILM.FLT` on this camera. Nothing is written into the camera itself; everything is on the SD card.
 
-## What we know before the camera arrives
-
-Checked against the CHDK trunk source (1.7.0, `platform/g7x2`, Feb 2026):
+## What we know about the camera
 
 | Item | G7 X Mark II | What it means for M-Film |
 |---|---|---|
-| CHDK firmware builds | 101a, 101b (runs the 101a build), 110b: **BETA**. 120a: **ALPHA** | Canon calls them 1.0.1, 1.1.0 and 1.2.0. **Do not update Canon's firmware**: 1.2.0 is the least tested CHDK build and nobody on the CHDK forum has managed to roll this camera back. |
-| Processor / OS | DIGIC 7, DryOS r58, Thumb-2 armv7-a | `d7` build, folder `DIGIC7_G7XMARKII` in the zip |
-| RAM | CHDK uses ARAM (136 KB) and a 4 MB EXMEM heap on this camera | Expect Mode B (`720 x 480`) with plenty to spare. The S95 EXMEM borrow should never be needed. |
-| RAW | Canon `.CR2`, 14-bit lossless, unsliced, active area `132,40 5472 x 3648`, black about 2048 | Already developed on a PC from a real G7 X Mark II CR2 (`architecture-s-prototype.md`, section 8). |
-| Screen | CHDK bitmap 360 x 240 RGBA on the LCD, 480 x 270 on HDMI | Same grid M-Film draws. Test on the LCD, not HDMI. |
-| Keys | Up, Down, Left, Right, SET, MENU, rear dial; no Erase button. ALT = **Wi-Fi** button by default (Playback or Video can be chosen in the CHDK menu) | M-Film uses only the arrows, SET, MENU and the dial. |
-| Known CHDK problem | `platform/g7x2/notes.txt`: creating or deleting non-Canon files in the `A/DCIM` image folders may crash the camera (`fopen`/`fwrite`/`remove`; `open`/`write`/`close` appear safe) | The `d7` build writes **nothing** in `A/DCIM`: roll logs go to `A/MFILM/ROLLS/`. The probe never writes its test roll on this camera, even with `t=1`. M-Film only reads `.CR2` files in `DCIM`. |
+| Firmware | The core is built for 1.01a and 1.01b (CHDK's `101a` build). CHDK also has 110b (BETA) and 120a (ALPHA) | Other firmware needs its own build; the core refuses to start on it. **Do not update Canon's firmware**: 1.2.0 is the least tested CHDK build and nobody on the CHDK forum has managed to roll this camera back. |
+| Processor / OS | DIGIC 7, DryOS r58, Thumb-2 armv7-a | |
+| RAM (measured 2026-12-23) | ARAM 136 KB, a 4 MB EXMEM heap, Canon's heap about 1,300 KB free | Mode B (`720 x 480`) with plenty to spare |
+| RAW | Canon `.CR2`, 14-bit lossless, active area `132,40 5472 x 3648`, black about 2048 | Decode, colour and JPEG worked on the camera (2026-12-23, build `baf697f`) |
+| Canon's rename | `RenameFile_Fut` crashes with a data abort (`ROMLOG`, 2026-12-23): the module's develop turned the camera off at *Saving* | Prints are written once, straight to `.JPG`. Nothing is renamed or deleted. |
+| Files in `A/DCIM` | CHDK's `platform/g7x2/notes.txt`: creating or deleting non-Canon files there may crash the camera | M-Film only reads `.CR2` files in `DCIM`. Roll logs are in `A/MFILM/ROLLS/`. |
 
-## 0. Before you start
+Firmware version: take one **JPEG**, copy it to a computer unedited and read the Canon EXIF tag *Firmware Revision* (`exiftool -FirmwareRevision IMG_0001.JPG`). `1.01 rev 1.00` is 101a, `1.01 rev 2.00` is 101b.
 
-- An empty SD card of **32 GB or less**, formatted **in the camera**. No pictures you need on it.
-- Battery fully charged. Camera clock set.
-- Canon menu: image quality **RAW** or **RAW + JPEG**; *File Numbering* **Continuous**.
-- Find the firmware version: take one **JPEG**, copy it to a computer unedited, and read the Canon EXIF tag *Firmware Revision* (`exiftool -FirmwareRevision IMG_0001.JPG`). `1.01 rev 1.00` is 101a, `1.01 rev 2.00` is 101b, `1.10 rev 2.00` is 110b, `1.20 rev 1.00` is 120a. Any other value: stop. The Canon menu may not show the version.
+## 1. Make the card start by itself (once per card)
 
-## 1. Install CHDK
+Needed again only after the card is formatted. Use a card of **32 GB or less**, formatted in the camera; starting from larger (exFAT) cards is not checked.
 
-1. On a computer, download the CHDK 1.7.0 **full** package for `g7x2` and your firmware from <https://mighty-hoernsche.de/trunk/> (101a and 101b → `101a`, 110b → `110b`, 120a → `120a`). Note the build number.
-2. Unzip it to the root of the card. `PS.FI2` and the `CHDK` folder must be at the top level. Leave the card's lock switch **unlocked**.
-3. With the camera off, turn it on with the **Playback** button (not ON/OFF), press **MENU**, go to the last item, *Firm Update...*, and confirm. If the item is missing, set the mode dial to **P** and try again. This only loads CHDK into RAM: Canon's firmware is not changed, and it must be repeated every time the camera is turned on. Making the card start CHDK by itself is for later.
+1. Unzip the CHDK 1.7.0 **full** package `g7x2` `101a` (<https://mighty-hoernsche.de/trunk/>) to the card root, lock switch **unlocked**.
+2. Turn the camera on with the **Playback** button, **MENU**, last item, *Firm Update...*, confirm. CHDK starts.
+3. **Wi-Fi** (`<ALT>`), **MENU**, *Miscellaneous Stuff* → *SD Card* → *Make Card Bootable...* → "Finished". Turn the camera off.
 
-**Pass:** the CHDK splash shows, and pressing **Wi-Fi** shows `<ALT>`. Press Wi-Fi again to leave ALT.
+## 2. Put M-Film on the card
 
-## 2. Copy M-Film
+1. Copy everything in `MFilm-G7X2-core-<hash>.zip` to the card root and replace `DISKBOOT.BIN`.
+2. The `CHDK` folder and CHDK's text files can be deleted. `PS.FI2` may stay: it is what section 1 needs after a format.
+3. Slide the card's lock switch to **LOCK**. That is what makes the camera start from the card. M-Film and Canon can still save to it; a computer cannot until it is unlocked.
 
-Copy everything inside `DIGIC7_G7XMARKII/` of the M-Film zip to the card root (`CHDK/MODULES/MFILM.FLT`, `CHDK/SCRIPTS/MFILMPRB.LUA`). Optional: the `MFILM/LUT/` folder of the films zip.
+**Back to a plain Canon camera:** unlock the card, or use another one. (Canon's own Wi-Fi button works then, too.)
 
-## 3. Probe (`MFILMPRB.LUA`, leave `t=0`)
+## 3. Test
 
-Run it once in Playback and once in shooting mode (ALT → SET → *Load script from file* → `MFILMPRB.LUA`, then the shutter button).
+Canon menu: image quality **RAW** or **RAW + JPEG**, *File Numbering* **Continuous**. Do the steps in order and stop at the first failure. If the camera hangs, take the battery out.
 
-**Pass:** no error, `MFILM/PROBE.LOG` has two blocks with `platform = g7x2`, your firmware, `s_verdict = MODE_B_STREAMING_720x480`, and nothing new in `DCIM`.
-
-## 4. Open M-Film
-
-ALT → MENU → *Miscellaneous Stuff* → *Tools* → *M-Film*.
-
-**Pass:** the Home screen is readable (right colours, nothing cut off), the bottom line reads `M-Film 0.1.0-alpha.1 d7 <hash>`, MENU closes it, and `MFILM.LOG` starts with `START ... g7x2 <fw> CHDK 1.7.0-<build> rolls A/MFILM/ROLLS`.
-
-## 5. Load a film
-
-*Load film* → any film → 24 or 36.
-
-**Pass:** `MFILM/ROLLS/ROLL_001.TXT` exists, **nothing new in `DCIM`**, and the camera keeps working when you leave ALT and take a picture.
-
-## 6. Shoot, then open M-Film again
-
-Take 3 RAW pictures outside ALT mode, then open M-Film.
-
-**Pass:** the frame count on screen is 3, `ROLL_001.TXT` lists the three `IMG_nnnn.CR2` names, `MFILM.LOG` has a `SYNC` line.
-
-## 7. Develop one frame (Size S)
-
-*Darkroom* → the roll → one frame → S.
-
-**Pass:** progress reaches 100 %, `MFILM/PRINTS/R001/MF_0101S.JPG` opens on a computer (720 x 480, colours sensible), `MFILM.LOG` has a `MEM` line and a result line. Note how many seconds it took.
-
-## 8. Stress (only if 1 to 7 passed)
-
-- Develop the same frame again (the old print is swapped out, no `.TMP` or `.OLD` left).
-- Start a develop, press MENU (*Stop*), then SET: nothing saved, no `.TMP` left.
-- Load a second film (SET *End and load*): roll 1 gets its `# rewound` footer, `ROLL_002.TXT` appears in `MFILM/ROLLS/`.
-- Turn the camera off, load CHDK again (section 1, step 3), open M-Film: the roll in the camera is still roll 2.
+| # | Do | Pass |
+|---|---|---|
+| 1 | Turn the camera on | "M-Film: press Wi-Fi" shows in the top left corner for 3 seconds; the camera works as usual |
+| 2 | Press **Wi-Fi** | Home at once, right colours, nothing cut off; the build id at the bottom |
+| 3 | *New film*, arrows, **SET** | `MFILM/ROLLS/ROLL_nnn.TXT`; nothing new in `DCIM` |
+| 4 | Half press the shutter, take 3 pictures | M-Film closes by itself and the camera focuses and shoots |
+| 5 | **Wi-Fi**, *Darkroom*, the roll | Three frames with pictures |
+| 6 | A frame, **SET** | The print appears while it develops, then *Saved*; the camera stays on; `MF_rrffS.JPG` (720 x 480) opens on a computer |
+| 7 | The same frame again, **SET** | The print, full screen |
+| 8 | Develop, **MENU** (*Stop*), **SET** | Back to the contact sheet, no file for that frame |
+| 9 | Develop five frames in a row | No hang; `MFILM.LOG` has five `OK` lines |
+| 10 | Off, on, **Wi-Fi** | The same roll and frame count |
+| 11 | Shoot a video, play pictures, zoom, menu | All as on a plain Canon camera |
 
 ## What to send back
 
-`MFILM/MFILM.LOG`, `MFILM/PROBE.LOG`, `MFILM/ROLLS/*.TXT`, one print, the CHDK build number, the firmware version, and a photo of any screen that looks wrong. If the camera hangs: take the battery out, then copy the card before trying again.
+`MFILM/MFILM.LOG`, one print, and a photo of any screen that looks wrong. In the log: `READY ms` is how long after power-on M-Film was ready, `TIME develop-ms` how long a develop took, `SCREEN` lines describe Canon's screen layer for a sharper M-Film screen later.

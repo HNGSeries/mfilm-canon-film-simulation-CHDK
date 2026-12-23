@@ -1,0 +1,21 @@
+M-Film core for the Canon PowerShot G7 X Mark II
+================================================
+
+DISKBOOT.BIN is free software under the GNU General Public License, version 2
+(LICENSE.txt). It comes with ABSOLUTELY NO WARRANTY.
+
+It is made of
+  - CHDK 1.7.0, https://chdk.fandom.com, (c) the CHDK developers, GPL-2.0,
+    source revision 3d8aa10 of https://github.com/eoschdk/trunk, changed by
+    chdk/core/chdk.patch of the M-Film repository
+  - M-Film, https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK
+  - bitmaps of JetBrains Mono and Material Design Icons (FONTS.txt)
+
+Complete source: the M-Film repository at the commit shown at the bottom of
+M-Film's Home screen and in MFILM/MFILM.LOG. chdk/build_core.sh builds this
+file from it.
+
+MFILM/ART.BIN: film canister pictures drawn for M-Film (art/canisters).
+MFILM/LUT: film tables, see LUT-NOTICE.txt.
+
+M-Film is not made or approved by Canon. Film names belong to their owners.

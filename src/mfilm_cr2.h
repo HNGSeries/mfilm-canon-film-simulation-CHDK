@@ -55,6 +55,10 @@ typedef struct {
  * layout the reader cannot stream (e.g. a sliced file with a predictor other than 1). */
 mf_err_t mf_cr2_probe(const char *path, mf_cr2_info_t *info);
 
+/* The 160 x 120 JPEG thumbnail Canon puts in every CR2 (IFD1), read whole into buf. Returns its
+ * size, or 0 (no thumbnail, not a CR2, or larger than cap: Canon's are 5 .. 20 KB). */
+size_t mf_cr2_thumb(const char *path, uint8_t *buf, size_t cap);
+
 typedef struct mf_cr2_reader mf_cr2_reader_t;
 
 /* Allocate the stream decoder through the tracker (the 32 KB file buffer, the Huffman tables and

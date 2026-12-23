@@ -285,7 +285,19 @@ mf_action_t mf_menu_key(mf_menu_state_t *st, mf_key_t key) {
 
         case MF_SCR_FRAMES:
             if (is_up || is_dn || key == MF_KEY_LEFT || key == MF_KEY_RIGHT) {
-                int sel = list_move(st->selected_frame, st->frame_count, 8, is_up, is_dn, key);
+                int sel;
+                if (st->frame_cols > 0) {
+                    int by = (key == MF_KEY_UP || key == MF_KEY_DOWN) ? st->frame_cols : 1;
+                    int fwd = (is_dn || key == MF_KEY_RIGHT);
+                    sel = st->selected_frame + (fwd ? by : -by);
+                    /* Down into a short last row stops on its last frame; no wrap anywhere */
+                    if (sel >= st->frame_count &&
+                        st->selected_frame / st->frame_cols < (st->frame_count - 1) / st->frame_cols)
+                        sel = st->frame_count - 1;
+                    if (sel < 0 || sel >= st->frame_count) sel = st->selected_frame;
+                } else {
+                    sel = list_move(st->selected_frame, st->frame_count, 8, is_up, is_dn, key);
+                }
                 if (sel != st->selected_frame) { st->selected_frame = sel; st->dirty = 1; }
             } else if (key == MF_KEY_MENU) {
                 go_screen(st, MF_SCR_ROLLS, 0);
@@ -598,6 +610,19 @@ static const err_text_t ERR_TEXTS[] = {
       { 0, 0 },
       { "Charge the battery before developing.", 0, 0 } },
 };
+
+const char *mf_menu_error_text(const mf_menu_state_t *st, char lines[MF_ERR_LINES][48]) {
+    const err_text_t *t = &ERR_TEXTS[0];
+    for (size_t i = 0; i < sizeof(ERR_TEXTS) / sizeof(ERR_TEXTS[0]); ++i)
+        if (ERR_TEXTS[i].err == st->last_err) t = &ERR_TEXTS[i];
+    const char *file = (st->frame_count > 0) ? st->frames[st->selected_frame].file : "";
+    for (int i = 0; i < MF_ERR_LINES; ++i) lines[i][0] = '\0';
+    for (int i = 0; i < 2; ++i)
+        if (t->cause[i]) mf_snprintf(lines[i], 48, t->cause[i], file);
+    for (int i = 0; i < 3; ++i)
+        if (t->action[i]) mf_snprintf(lines[2 + i], 48, "%s", t->action[i]);
+    return t->title;
+}
 
 static void render_error(mf_frame_t *fr, const mf_menu_state_t *st) {
     row_bg(fr, 0, MF_COL_ERROR);

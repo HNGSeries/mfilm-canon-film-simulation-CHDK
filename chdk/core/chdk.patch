@@ -1,0 +1,175 @@
+diff --git a/arm_rules.inc b/arm_rules.inc
+index 08f16b0..a88139b 100644
+--- a/arm_rules.inc
++++ b/arm_rules.inc
+@@ -61,6 +61,10 @@ else
+     endif
+ endif
+ 
++# M-Film core: unused functions are dropped by the linker (boot.c, kbd.c and the
++# loader are built as CHDK builds them)
++CFLAGS+=$(if $(or $(findstring /loader/,$(CURDIR)),$(filter boot.o kbd.o,$@)),,-ffunction-sections -fdata-sections)
++
+ CFLAGS+=-I$(include) -I$(include)/std -I$(core) -I$(modules) -I$(cam)
+ CFLAGS+=-DVER_$(VER) -DHDK_VERSION=\"$(VER)\" -DBUILD_NUMBER=\"$(BUILD_NUMBER)\" -DBUILD_SVNREV=\"$(BUILD_SVNREV)\"
+ CFLAGS+=-Wall -Wno-unused -Wno-format
+diff --git a/platform/g7x2/lib.c b/platform/g7x2/lib.c
+index d88dd1b..d6caa09 100644
+--- a/platform/g7x2/lib.c
++++ b/platform/g7x2/lib.c
+@@ -277,6 +277,9 @@ void vid_bitmap_erase()
+ 
+ int last_displaytype;
+ 
++unsigned int mf_canon_layer[sizeof(ximr_layer) / 4];
++volatile int mf_canon_layer_ok;
++
+ /*
+  * Called when Canon is updating UI, via dry_memcpy patch.
+  * Sets flag for CHDK to update it's UI.
+@@ -352,6 +355,13 @@ void update_ui(ximr_context* ximr)
+ 
+         if (chdk_rgba != 0)
+         {
++            // M-Film core: keep one copy of Canon's layer record for MFILM.LOG
++            if (!mf_canon_layer_ok)
++            {
++                memcpy(mf_canon_layer, &ximr->layers[1], sizeof(mf_canon_layer));
++                mf_canon_layer_ok = 1;
++            }
++
+             // Copy canon layer
+             memcpy(&ximr->layers[3], &ximr->layers[1], sizeof(ximr_layer));
+ 
+diff --git a/platform/g7x2/sub/101a/Makefile b/platform/g7x2/sub/101a/Makefile
+index 4cc528c..1e21f53 100644
+--- a/platform/g7x2/sub/101a/Makefile
++++ b/platform/g7x2/sub/101a/Makefile
+@@ -1,4 +1,4 @@
+-OBJS=boot.o stubs_min.o stubs_auto.o stubs_entry.o stubs_entry_2.o capt_seq.o movie_rec.o filewrite.o
+-STUBS_AUTO_DEPS=boot.c capt_seq.c movie_rec.c filewrite.c
++OBJS=boot.o stubs_min.o stubs_auto.o stubs_entry.o stubs_entry_2.o
++STUBS_AUTO_DEPS=boot.c
+ 
+ include ../../../makefile_sub.inc
+diff --git a/platform/g7x2/sub/101a/boot.c b/platform/g7x2/sub/101a/boot.c
+index 7557b51..9998f00 100644
+--- a/platform/g7x2/sub/101a/boot.c
++++ b/platform/g7x2/sub/101a/boot.c
+@@ -85,7 +85,7 @@ extern void task_FsIoNotifyTask();
+ void CreateTask_spytask()
+ {
+ //    _CreateTask("BlinkTask", 0x19, 0x800, blinktask, 0);
+-    _CreateTask("SpyTask", 0x19, 0x2000, core_spytask, 0);
++    _CreateTask("SpyTask", 0x19, 0x4000, core_spytask, 0);
+ }
+ 
+ /*************************************************************/
+@@ -140,17 +140,7 @@ void __attribute__((naked,noinline)) CreateTask_my() {
+             "    push   {r0}\n"
+             //R3 = Pointer to task function to create
+ 
+-            "    ldr     r0, =task_CaptSeq\n"       // DryOS original code function ptr.
+-            "    cmp     r0, r3\n"                  // is the given taskptr equal to our searched function?
+-            "    itt     eq\n"                      // EQ block
+-            "    ldreq   r3, =capt_seq_task\n"      // if so replace with our task function base ptr.
+-            "    beq     exitHook\n"                // below compares not necessary if this check has found something.
+-
+-            "    ldr     r0, =task_ExpDrv\n"
+-            "    cmp     r0, R3\n"
+-            "    itt     eq\n"
+-            "    ldreq   r3, =exp_drv_task\n"
+-            "    beq     exitHook\n"
++            // M-Film core: Canon's own CaptSeq, ExpDrv and FileWrite tasks run unchanged
+ 
+             //"    ldr     r0, =task_DvlpSeq\n"
+             //"    cmp     r0, R3\n"
+@@ -158,12 +148,6 @@ void __attribute__((naked,noinline)) CreateTask_my() {
+             //"    ldreq   r3, =developseq_task\n"
+             //"    beq     exitHook\n"
+ 
+-            "    ldr     r0, =task_FileWrite\n"
+-            "    cmp     r0, R3\n"
+-            "    itt     eq\n"
+-            "    ldreq   r3, =filewritetask\n"
+-            "    beq     exitHook\n"
+-
+             //"    ldr     r0, =task_MovieRecord\n"
+             //"    cmp     r0, R3\n"
+             //"    itt     eq\n"
+diff --git a/platform/makefile_sub.inc b/platform/makefile_sub.inc
+index 82b0315..7aaa159 100644
+--- a/platform/makefile_sub.inc
++++ b/platform/makefile_sub.inc
+@@ -16,10 +16,21 @@ FWVERADDR=$(shell grep "Firmware Ver" stubs_entry.S | \
+ 
+ #OBJS= should be defined in */sub/*/Makefile for camera files
+ #add platform dependent 'core' files (build as THUMB)
+-OBJS+=main.thm.o gui_draw.thm.o memmgmt.thm.o \
+-     gui.thm.o kbd_process.thm.o kbd_common.thm.o conf.thm.o gui_osd.thm.o raw.thm.o usb_sync.thm.o\
+-     shooting.thm.o camera_info.thm.o remotecap.thm.o lib_thumb.thm.o lang_str.thm.o ptp.thm.o\
+-     firmware_crc_data.thm.o
++# M-Film core: memory, keyboard hook and camera data only; the rest of CHDK is replaced by M-Film
++OBJS+=memmgmt.thm.o suba.thm.o levent.thm.o kbd_common.thm.o camera_info.thm.o lib_thumb.thm.o shooting.thm.o
++
++# M-Film: chdk/core/mf_core.c, chdk/mf_cam.c and src/*.c of the M-Film repository (MFILM_REPO)
++MF_OBJS=mf_core.mf.o mf_cam.mf.o mfilm_ui.mf.o mfilm_art.mf.o mfilm_jpgdec.mf.o mfilm_menu.mf.o mfilm_fmt.mf.o \
++     mfilm_roll.mf.o mfilm_mem.mf.o mfilm_cr2.mf.o mfilm_dev_s.mf.o
++OBJS+=$(MF_OBJS)
++vpath %.c $(MFILM_REPO)/chdk/core $(MFILM_REPO)/chdk $(MFILM_REPO)/src
++MF_CFLAGS=$(filter-out -Os -fno-inline -Wno-unused -Wno-format,$(CFLAGS)) -O2 -std=gnu11 -Wextra -Wno-unused-parameter \
++     -Wno-sign-compare -Werror=implicit-function-declaration -Wno-builtin-declaration-mismatch -mfloat-abi=soft -mgeneral-regs-only \
++     -DMF_TARGET_CHDK -DMF_ROLLS_IN_MFILM $(MF_DEFS) -I$(MFILM_REPO)/src -I$(MFILM_REPO)/chdk
++%.mf.o: %.c
++	@echo $< '->' $@
++	$(CC) $(MF_CFLAGS) -nostdinc -c -o $@ $<
++
+ 
+ gui_draw.thm.o: $(core)/gui_draw.c $(core)/gui_draw_shapes.c $(core)/gui_draw_text.c  $(core)/gui_draw_8bit.c $(core)/gui_draw_rgba.c $(core)/gui_draw_yuv.c $(lfont)/font_8x16_uni_packed.h
+ 	@echo $< '->' $@
+@@ -60,10 +71,10 @@ entry.o: $(core)/entry.S .FORCE
+ 
+ main.bin: main.elf
+ 
+-LDOPTS=-nostdlib -Wl,--allow-shlib-undefined -Wl,-T,$(tools)/link-boot.ld -Wl,-N,-Ttext,$(MEMISOSTART)
++LDOPTS=-nostdlib -Wl,--gc-sections -Wl,-Map,main.map -Wl,--allow-shlib-undefined -Wl,-T,$(tools)/link-boot.ld -Wl,-N,-Ttext,$(MEMISOSTART)
+ 
+ main.elf: entry.o $(cam)/libplatform.a $(camfw)/libplatformsub.a \
+-          $(lfont)/$Olibfont.a $(llang)/$Oliblang.a $(larmutil)/$Olibarmutil.a $(lcore)/$Olibcore.a
++          $(larmutil)/$Olibarmutil.a
+ 	@echo '->' $@
+ 	$(CC) $(CFLAGS) -o $@ -Wl,--start-group $^ -lgcc -Wl,--end-group $(LDOPTS)
+ 	( $(NM) $@ | grep ' U ' > $@.syms ) && echo "error: unresolved symbols in $@ (see $@.syms)" && exit 1 || exit 0
+diff --git a/tools/link-boot.ld b/tools/link-boot.ld
+index 767c0f8..9773aad 100644
+--- a/tools/link-boot.ld
++++ b/tools/link-boot.ld
+@@ -7,8 +7,8 @@ SECTIONS
+     .text : {
+ 	link_text_start = .;
+ 	_start = .;
+-	*(.entry)
+-	*(.text) *(.glue_7t) *(.glue_7)
++	KEEP(*(.entry))
++	*(.text) *(.text.*) *(.glue_7t) *(.glue_7)
+ 	. = ALIGN(4);
+     }
+     . = ALIGN(4);
+@@ -21,7 +21,7 @@ SECTIONS
+     *(.rdata)
+     . = ALIGN(4);
+     *(.blob*)
+-	*(.data)
++	*(.data) *(.data.*)
+ 	. = ALIGN(4);
+     }
+     . = ALIGN(4);
+@@ -30,7 +30,7 @@ SECTIONS
+ 
+     .bss : {
+ 	link_bss_start = .;
+-	*(.bss) *(COMMON)
++	*(.bss) *(.bss.*) *(COMMON)
+ 	. = ALIGN(16);
+ 	_end = .;
+     }

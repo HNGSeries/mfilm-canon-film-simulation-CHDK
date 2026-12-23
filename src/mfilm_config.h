@@ -92,6 +92,10 @@ typedef enum {
 #define MF_RAM_BORROW_BYTES     (MF_RAM_MODE_B_WORK + 8u * 1024u)  /* Mode B budget + alignment */
 #define MF_RAM_SYS_FLOOR_BORROW (128u * 1024u)
 
+/* RAM for a whole size S JPEG (mf_dev_request_t.jpg_ram). A real print is 60-150 KB; pure colour noise
+ * at 720 x 480, the worst case in the tests, stays below this too. */
+#define MF_JPG_RAM_BYTES        (384u * 1024u)
+
 /* Pre-flight storage & battery safety thresholds */
 #define MF_CARD_MIN_FREE_KB     2048u               /* >= 2 MB free on SD before developing S */
 #define MF_BATT_MIN_PCT         10                  /* < 10% refuses develop with E-BATT */
