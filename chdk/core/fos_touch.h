@@ -1,20 +1,38 @@
-/* fos_touch.h: what the two looks of M-Film on a PowerShot share. Both are made for a finger: buttons
- * about 8 mm high (a screen of 720 x 480 on 3 inches has 11 pixels to the millimetre), 14 pixels between
- * them, nothing to read under 20 pixels. Whatever a finger does a key does too, and its name is on the
- * button: with gloves on, or with Canon's Touch Operation off, nothing is out of reach.
+/* fos_touch.h: the looks of M-Film on a PowerShot, and what they share.
  *
- *   Dial      a new layout: one big dial under the right thumb turns through the films, the rolls, the
- *             prints and the settings (fos_dial.c)
- *   Classic   the screens of M-Film for Canon's EOS cameras with big buttons in place of the line of key
- *             names (fos_home.inc, fos_room.inc, and FOS_POWERSHOT in fos_shelf.c and fos_pages.c) */
+ *   Touchable  big buttons and rows for a finger (fos_home.inc, fos_room.inc, and the film shelf where it
+ *              isn't ui_eos())
+ *   Classic    M-Film as it is on Canon's EOS cameras: fos_pages.c and fos_dark.c as they are, compiled a
+ *              second time (fos_eos_pages.c, fos_eos_dark.c), and the film shelf where it is ui_eos()
+ *   Dial       a new layout: one big dial under the right thumb turns through the films, the rolls, the
+ *              prints and the settings (fos_dial.c)
+ *   MLite      the lightest, for cameras with very little memory: plain black, one film's label at a time
+ *              in the middle of it, and next to nothing that moves (fos_lite.c)
+ *
+ * Touchable and Dial are made for a finger: buttons about 8 mm high (a screen of 720 x 480 on 3 inches has
+ * 11 pixels to the millimetre), 14 pixels between them, nothing to read under 20 pixels. Whatever a finger
+ * does a key does too, and its name is on the button: with gloves on, or with Canon's Touch Operation off,
+ * nothing is out of reach. */
 
 #ifndef _fos_touch_h_
 #define _fos_touch_h_
 
 #include "fos_ui.h"
 
-enum { LOOK_DIAL, LOOK_CLASSIC };
-#define ui_dial_look()  (fos_port_get(FS_LOOK) == LOOK_DIAL)
+/* FS_LOOK, as the card keeps it: 0 is the camera's own first one, and the numbers never change */
+enum { LOOK_FIRST, LOOK_TOUCHABLE, LOOK_DIAL, LOOK_CLASSIC, LOOK_LITE, LOOKS };
+/* mf_port.c: the kind of camera says which looks there are, in the order they are offered; the first is the
+ * one it starts with */
+enum { CAMERA_TOUCH, CAMERA_LOW_RAM };
+int  fos_port_kind(void);
+int  ui_look_at(int k);                                 /* the k-th look, 0 after the last */
+int  ui_look(void);                                     /* the one set */
+const char *ui_look_name(int look);
+const char *ui_look_note(int look);
+extern int ui_look_now;                                 /* the one on the screen: it changes with the next page */
+#define ui_dial_look()  (ui_look_now == LOOK_DIAL)
+#define ui_eos()        (ui_look_now == LOOK_CLASSIC)
+#define ui_lite()       (ui_look_now == LOOK_LITE)
 
 /* fos_tfont.c: Barlow Condensed 42, 35, 28 and 118 (digits), Barlow Bold 32 and SemiBold 23 */
 extern const struct fos_font fos_font_c42, fos_font_c35, fos_font_c28, fos_font_n118, fos_font_b32, fos_font_s23;
@@ -69,6 +87,21 @@ void page_spot(int id);
 void dark_spot(int id);
 void prints_spot(int id);
 void dial_spot(int id);
+/* what one screen of a look is made of: fos_ui.c has Touchable's and the dial. released: a key was let go.
+ * leave, spot, finger and released may be 0 */
+struct fos_page
+{
+    void (*enter)(int arg);
+    void (*leave)();
+    void (*key)(int key);
+    int  (*update)(int dt);
+    void (*draw)();
+    void (*spot)(int id);
+    int  (*finger)(int what, const struct finger *f);
+    void (*released)(int key);
+};
+extern const struct fos_page fos_eos_pages[SCR_DIAL];   /* fos_eos_dark.c, by SCR_*; without enter: Touchable's does */
+extern const struct fos_page fos_lite_pages[SCR_DIAL];  /* fos_lite.c */
 /* FG_DROP: a swipe. -1 to the left or up, 1 to the right or down, 0 none */
 int  ui_swipe(int moved, float speed);
 
@@ -95,6 +128,7 @@ fcol ui_button_ink(int kind);
 void ui_button_face(int x, int y, int w, int h, int r, int kind, int key);
 int  ui_key(int x, int cy, int key, fcol c);            /* a key's name in its outline, x its left; its width */
 int  ui_key_w(int key);
+const char *ui_key_name(int key);
 /* fos_ui.c: a key went down (0: another screen). ui_pressed: this key or spot has to be drawn lit */
 void ui_press(int key);
 int  ui_pressed(int id);
@@ -109,7 +143,7 @@ void ui_brand(void);                                    /* the name, top left */
 void ui_camera(int cx, int cy, fcol c);
 /* text over a photograph in one of its fixed colours (PX_*, fos_dev.h), centred at cx */
 void ui_photo_ink(const struct fos_font *f, int cx, int y, const char *s, int px);
-void ui_top(const char *title);                         /* Classic's top line: back, the page's name, the clock */
+void ui_top(const char *title);                         /* Touchable's top line: back, the page's name, the clock */
 /* s in the first of the fonts it fits w in, cut short in the last */
 int  ui_text_in(const struct fos_font *const *fonts, int x, int y, const char *s, fcol c, int alpha, int w);
 /* the same for a name on its own, centred at cx */
@@ -159,10 +193,11 @@ const char *dk_name(int i);
 const char *dk_date(int i);
 void dk_time(char *buf, int size, int frames);          /* "about 7 min" */
 void dk_develop(int i);                                 /* roll i, or with -1 all that wait: leaves for the darkroom */
+void dk_develop_these(const uint8_t *these);            /* those of them that wait and have these[i] */
 int  dk_clear(int i, int whole);                        /* its prints, or the roll; what could not be deleted */
 const char *dk_worry(void);                             /* what could go wrong before developing: battery, focus; or 0 */
 
-/* a roll's prints as a grid, at the left of the dial or on the whole width of the Classic look's page */
+/* a roll's prints as a grid, at the left of the dial or on the whole width of Touchable's page */
 void gr_open(int i);                                    /* roll i; the same one again keeps the print chosen */
 void gr_close(void);
 int  gr_move(int d);                                    /* the print chosen; 1 when it moved */
@@ -207,5 +242,16 @@ void dial_draw(void);
  * left edge on the screen, down to row y1. baked: only what moves, over what dial_face put in ui_bg */
 void dial_face(int safelight, int cy, int y1);
 void dial_numbers(int safelight, float at, int n, int cy, int y1);
+
+/* ---- MLite (fos_lite.c) ---- */
+
+/* what the keys do, along the bottom: LITE_FOOT high, on plain black */
+#define LITE_FOOT 80
+struct lite_key { int key; const char *label; fcol c; };
+void lite_keys(const struct lite_key *k, int n);
+/* a bar over the foot of a photograph, in its fixed colours: whose it is, more about it, and keys at the
+ * right (c: 0 white, 1 amber, 2 red) */
+#define LITE_BAR 56
+void lite_photo_bar(const char *name, const char *info, const struct lite_key *k, int n);
 
 #endif

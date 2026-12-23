@@ -13,7 +13,7 @@
 #   2. build CHDK's boot code, stubs and wrappers with chdk/core/*.c and the film OS (makefile_sub.inc)
 #   3. check: no unresolved symbol, no soft-float, libm or 64-bit helper in this repository's code
 #   4. out_dir/card: DISKBOOT.BIN (encoded as the camera's boot ROM wants it), MFILM/DATA (fonts, films,
-#      canisters, languages, made here from the film OS's sources), licences
+#      canisters, labels, languages, made here from the film OS's sources), licences
 #   5. with MF_CARD_DIR (an unpacked release zip of M-Film for the EOS M, which has the film tables in
 #      ML/DARKROOM and the sample photographs in ML/SAMPLES): those too, and
 #      out_dir/MFilm-G7X2-core-<git hash>.zip to unpack onto a card
@@ -103,7 +103,7 @@ D="$OUT/card/MFILM/DATA"
 gcc -O2 -I"$FOS" -o "$E/fontblob" "$FOS/tools/fontblob.c"
 "$E/fontblob" "$D/FOSFONT.BIN"
 "$PY" "$FOS/tools/genfilms.py" "$D/FOSFILMS.BIN"
-cp "$FOS/cans/FOSCANS.BIN" "$D/"
+cp "$FOS/cans/FOSCANS.BIN" "$REPO/chdk/core/covers/FOSCOVER.BIN" "$D/"
 mkdir -p "$D/LANG"
 cp "$FOS"/lang/pack/*.BIN "$D/LANG/"
 LIC="$OUT/card/MFILM/LICENSES"

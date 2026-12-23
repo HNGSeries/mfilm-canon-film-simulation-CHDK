@@ -675,7 +675,7 @@ static void finish_roll(void)
 static void pick(int i, int option)
 {
     st_pick(i, option);
-    if (!ui_dial_look()) return;
+    if (ui_look() != LOOK_DIAL) return;                 /* another look comes up with the next page */
     count = st_count();
     if (!sm_roller.runs) sm_show(0);
     d_dial = d_left = d_band = 1;

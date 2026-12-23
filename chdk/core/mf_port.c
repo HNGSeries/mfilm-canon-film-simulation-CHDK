@@ -319,6 +319,11 @@ void mf_card_init(void) {
 
 /* ---- settings ---- */
 
+#ifndef MF_CAMERA_KIND
+#define MF_CAMERA_KIND CAMERA_TOUCH     /* the G7 X Mark II */
+#endif
+int fos_port_kind(void) { return MF_CAMERA_KIND; }
+
 int mf_last_roll;
 
 static int set[FS_COUNT] = {

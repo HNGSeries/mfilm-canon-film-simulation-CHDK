@@ -23,6 +23,7 @@ CFLAGS="-nostdinc -std=gnu11 -fno-builtin $SAN $TIMES -Wall -Wextra -Werror -Wno
  -I$REPO/chdk/core/inc -I$REPO/src -I$REPO/chdk/core $FOS -DMF_TARGET_CHDK -DMF_ROLLS_IN_MFILM -DCAM_DRAW_RGBA -DTHUMB_FW -DLOW_LEVEL
  -DUNCACHED=sim_uncached -DMF_GIT_HASH=\"${MF_GIT_HASH:-sim}\"
  -DPLATFORM=\"g7x2\" -DPLATFORMSUB=\"101a\" -DPLATFORMID=12988 -DCAM_DRYOS_REL=58 -DBUILD_NUMBER=\"sim\" -DBUILD_SVNREV=\"0\""
+[ -z "${SIM_KIND:-}" ] || CFLAGS="$CFLAGS -DMF_CAMERA_KIND=$SIM_KIND"     # CAMERA_LOW_RAM: the looks of such a camera
 TOUCH="-include $REPO/tests/core_sim_touch.h"           # Canon's touch driver, for mf_touch.c
 OBJS=""
 cc1() { gcc "${@:3}" -c "$1" -o "$OUT/o/$2.o" & OBJS="$OBJS $OUT/o/$2.o"; }
@@ -36,7 +37,10 @@ CK="$OBJS"
 for s in gfx film ui shelf spr pages hud print dark dev lab looks jpeg lang; do
     cc1 "$FOS_SRC/fos_$s.c" "fos_$s" $FOS $SAN -Dsnprintf=mf_snprintf -w
 done
-for s in touch tfont dial; do
+for s in eos_pages eos_dark; do
+    cc1 "$REPO/chdk/core/fos_$s.c" "fos_$s" $FOS $SAN -Dsnprintf=mf_snprintf -w
+done
+for s in touch tfont dial lite; do
     cc1 "$REPO/chdk/core/fos_$s.c" "fos_$s" $FOS $SAN -Dsnprintf=mf_snprintf -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
 done
 for j in $(jobs -p); do wait "$j"; done

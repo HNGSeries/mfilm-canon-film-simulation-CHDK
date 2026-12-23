@@ -25,7 +25,7 @@ Needed again only after the card is formatted. Use a card of **32 GB or less**, 
 
 ## 2. Put M-Film on the card
 
-1. Copy everything in `MFilm-G7X2-core-<hash>.zip` (about 40 MB unpacked) to the card root. Replace `DISKBOOT.BIN` and let the `MFILM` folder merge with the one that is there: rolls and prints in it stay.
+1. Copy everything in `MFilm-G7X2-core-<hash>.zip` (about 40 MB unpacked) to the card root. Replace `DISKBOOT.BIN` and let the `MFILM` folder merge with the one that is there: rolls and prints in it stay. From a core before the four looks it is enough to copy `DISKBOOT.BIN` and `MFILM/DATA/FOSCOVER.BIN`, the films' labels (without that file *MLite* writes the names on plain labels).
 2. From an older core, `MFILM/ART.BIN` and `MFILM/LUT` can be deleted; so can a `CHDK` folder and CHDK's text files. `PS.FI2` may stay: it is what section 1 needs after a format.
 3. Slide the card's lock switch to **LOCK**. That is what makes the camera start from the card. M-Film and Canon can still save to it; a computer cannot until it is unlocked.
 
@@ -39,16 +39,15 @@ Needed again only after the card is formatted. Use a card of **32 GB or less**, 
 
 Touch what you see: buttons, names, canisters, rows, prints. Whatever moves follows the finger, and goes on a little when you let go. Canon's menu > **Touch Operation** has to be on (*Standard* or *Sensitive*); with it off, M-Film has its keys only.
 
-| Finger | *Dial* | *Classic* |
-|---|---|---|
-| Tap | A name on the dial brings it to the middle; the pages at the bottom, the kinds of film at the top, the choice of a setting, a print | A row, a canister (the middle one: its sample photograph), a kind of film, a setting (a switch turns, the others open their choices), a print |
-| Drag, fling | The dial; the canister up or down: one film; the prints and choices: scroll | The shelf sideways, up or down: another kind of film; lists and prints: scroll |
-| Sideways on the left part | The next page | On the sheet of prints: another roll |
-| On a print or a sample, both looks | Sideways: the next one. Down: back. Tap: the bar at the bottom | The same |
-| On a question, both looks | Beside it: no | The same |
+| Finger | *Touchable* | *Dial* | *Classic* | *MLite* |
+|---|---|---|---|---|
+| Tap | A row, a canister (the middle one: its sample), a kind of film, a setting, a print | A name on the dial brings it to the middle; pages, kinds of film, the choice of a setting, a print | A row, a canister, a setting, the keys' names at the bottom | A row, a kind of film, beside the label: the next film; the keys' names at the bottom; a roll's box |
+| Drag, fling | The shelf sideways, up or down: another kind of film; lists and prints: scroll | The dial; the canister up or down: one film; prints and choices: scroll | The shelf as in *Touchable*; lists: row by row | Sideways: the next film; lists: scroll |
+| Sideways elsewhere | On the sheet of prints: another roll | On the left part: the next page | | |
+
+In every look, on a print or a sample: sideways is the next one, down is back, a tap is the bar at the bottom (*Classic*: the print or the sheet). Beside a question is no.
 
 While M-Film is open Canon's own screens do not feel the finger; while you shoot, the screen is Canon's, with its touch focus and shutter.
-
 
 Every button on the screen names its key. The amber one is always **SET**; **RING** is the button beside the lens ring.
 
@@ -58,18 +57,24 @@ Every button on the screen names its key. The amber one is always **SET**; **RIN
 | **Half press**, **video** | Leaves for the camera at once | Canon |
 | **SET** | The amber button: load, shoot, develop, view, yes | Winds the film on after a frame; opens the page of a finished roll. Otherwise Canon |
 | **MENU** | Back; from the first page it closes M-Film | Canon |
-| **RING** button | The second button: frames on a roll, finish the roll, all rolls, delete (press twice). In *Classic* from Home: Settings | Canon |
+| **RING** button | The second button: frames on a roll, finish the roll, all rolls, develop the marked rolls, delete (press twice). On Home (not *Dial*): Settings | Canon |
 | **PLAYBACK** | Prints; a sample of a film | M-Film's prints (Settings > Advanced > *PLAY shows prints only*, off: Canon's playback) |
-| Rear dial, lens ring | *Dial*: turn the dial. *Classic*: move, zoom | Canon |
-| Left, right | *Dial*: Film, Darkroom, Prints, Settings. *Classic*: move; left on Home: the roll in the camera | Canon |
-| Up, down | *Dial*: the kind of film, the next print, the choice of a setting. *Classic*: move. Hold **down** on a film: star it | Canon |
+| Rear dial, lens ring | *Dial*: turn the dial. Else: move, zoom; on the films the lens ring is the kind of film | Canon |
+| Left, right | *Dial*: Film, Darkroom, Prints, Settings. Else: move, change a setting. On a roll in *Classic*'s darkroom: left deletes, right develops again (both ask) | Canon |
+| Up, down | *Dial*: the kind of film, the next print, the choice of a setting. Else: move; on the films: the kind of film. Hold **down** on a film: star it | Canon |
 
 Canon's playback with *PLAY shows prints only* on: turn the camera on with the Playback button.
 
-Two looks: Settings > **Look**, *Dial* or *Classic*.
+Four looks: Settings > **Look**, the first setting. In this order:
 
-- To *Classic*: **right** three times (Settings; *Look* is the first), **SET**.
-- Back to *Dial*: on Home **RING** (Settings), **SET** on *Look*.
+| Look | What it is | To the next look |
+|---|---|---|
+| **Touchable** (at first) | Big buttons, made for a finger | Home, **RING**, **right** |
+| **Classic** | M-Film as on Canon EOS | Home, **RING**, **right** |
+| **Dial** | One big dial for everything | **right** three times (*Settings*), **down** |
+| **MLite** | The lightest: one film's label at a time on black, next to no animation | Home, **RING**, **SET**: a list of all four |
+
+A look changes the pages only: films, rolls, prints and the other settings stay.
 
 ## 4. Test
 
@@ -78,17 +83,17 @@ Canon menu: image quality **RAW** or **RAW + JPEG**, *File Numbering* **Continuo
 | # | Do | Pass |
 |---|---|---|
 | 1 | Turn the camera on | "M·FILM  WI-FI" shows in the top left corner for 3 seconds; the camera works as usual |
-| 2 | Press **Wi-Fi** | The aperture opens on the name, then the films beside the dial: right colours, nothing cut off, moves smoothly |
-| 3 | Turn the rear dial or the lens ring to a film, **SET** | The canister changes with the name, the film winds in; `MFILM/ROLLS/ROLL_nnn.TXT`; nothing new in `DCIM` |
+| 2 | Press **Wi-Fi** | The aperture opens on the name, then Home with its large buttons: right colours, nothing cut off, moves smoothly |
+| 3 | **SET** (*Load film*), turn the rear dial to a film, **SET** | The shelf moves smoothly, the film winds in; `MFILM/ROLLS/ROLL_nnn.TXT`; nothing new in `DCIM` |
 | 4 | Take a picture, **SET** to wind on, take another | The viewfinder's strip under LiveView; the frame count goes up; the camera focuses and shoots as usual |
-| 5 | **Wi-Fi**, **RING** twice (*Finish roll*), **right** (*Darkroom*), **SET** (*Develop*) | The red light, as sharp as the other screens; each print appears while it develops; the camera stays on; `MFILM/PRINTS/<day>/` holds 720 x 480 JPEGs that open on a computer |
+| 5 | **Wi-Fi**, **SET** (the roll), **RING** (*Finish roll*), **SET** (*Develop now*) | The red light, as sharp as the other screens; each print appears while it develops; the camera stays on; `MFILM/PRINTS/<day>/` holds 720 x 480 JPEGs that open on a computer |
 | 6 | **PLAYBACK** | The prints; **SET** the sheet, lens ring zooms |
 | 7 | Develop another roll, **MENU** during it | It asks, then stops; the rest can be developed later |
 | 8 | Off, on, **Wi-Fi** | The same roll, frame count and settings |
 | 9 | Look at the left edge of the screen in M-Film | Nothing of the right edge there. *Sharp screen* is on by itself; Settings > Advanced > *Screen colour* turns it off |
 | 10 | Look along the shelf, change the language, shoot and develop | The prints come out, whatever was open before |
-| 11 | A finger: turn the dial, tap a name, tap **Load**; in the darkroom tap a print, swipe to the next, swipe down | What is under the finger moves with it, a tap hits what it points at, also at the edges; after **Shoot**, Canon's touch focus works as before |
-| 12 | Settings > *Look*: *Classic*. Steps 3 to 6 and 11 again | Home, the shelf and the darkroom with large buttons; everything loaded, shot and developed before is there |
+| 11 | A finger: push the shelf, tap a canister beside, tap **Load**; in the darkroom tap a print, swipe to the next, swipe down | What is under the finger moves with it, a tap hits what it points at, also at the edges; after M-Film has closed, Canon's touch focus works as before |
+| 12 | Settings > *Look*: *Classic*, *Dial* and *MLite*, each with steps 3 to 6 and 11 again (in *MLite* **SET** finishes the roll) | Everything loaded, shot and developed before is there; no "Not enough memory"; in *MLite* the right label with each film |
 | 13 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera |
 
 ## What to send back

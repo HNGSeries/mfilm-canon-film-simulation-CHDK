@@ -90,7 +90,15 @@ static inline uint32_t from565(uint32_t c) {
     return 0xFF000000u | c | (c >> 5 & 0x070007u) | (c >> 6 & 0x0300u);
 }
 
-/* row y's pixels of them onto d, the layer's row: each pixel of the screen (step 1) or every second one */
+/* the mean of four of them: red and blue in the low half, green in the high one, each with room for the sum */
+static inline uint32_t mean565(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    const uint32_t m = 0x07E0F81Fu;
+    uint32_t s = ((a | a << 16) & m) + ((b | b << 16) & m) + ((c | c << 16) & m) + ((d | d << 16) & m);
+    s = s >> 2 & m;
+    return (s | s >> 16) & 0xFFFFu;
+}
+
+/* row y's pixels of them onto d, the layer's row: each pixel of the screen (step 1), or one for two by two */
 static void tile_row(int y, uint32_t *d, int step) {
     const uint8_t *s = mf_shadow + y * FOS_W;
     for (int i = 0; i < ntiles; ++i) {
@@ -98,8 +106,16 @@ static void tile_row(int y, uint32_t *d, int step) {
         if (y < t->y || y >= t->y + t->h) continue;
         const uint16_t *p = t->px + (y - t->y) * t->w - t->x;
         int x = t->x < 0 ? 0 : (t->x + step - 1) / step * step, x1 = t->x + t->w > FOS_W ? FOS_W : t->x + t->w;
-        for (; x < x1; x += step)
-            if (s[x] == IX_TILE) d[x / step] = from565(p[x]);
+        if (step == 1) {
+            for (; x < x1; ++x)
+                if (s[x] == IX_TILE) d[x] = from565(p[x]);
+            continue;
+        }
+        const uint16_t *q = y + 1 < t->y + t->h ? p + t->w : p;
+        for (; x < x1; x += 2) {
+            int r = x + 1 < x1 ? x + 1 : x;
+            if (s[x] == IX_TILE) d[x / 2] = from565(mean565(p[x], p[r], q[x], q[r]));
+        }
     }
 }
 

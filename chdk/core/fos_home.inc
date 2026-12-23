@@ -1,4 +1,4 @@
-/* fos_home.inc: Home, the roll and the settings of the Classic look on a PowerShot, at the end of
+/* fos_home.inc: Home, the roll and the settings of the Touchable look on a PowerShot, at the end of
  * fos_pages.c, whose keys, springs and settings they are drawn for (fos_touch.h). Then the settings as the
  * dial has them. */
 
@@ -539,7 +539,12 @@ int st_count(void)
     {
         if (p == PAGE_LENS) continue;
         for (int i = 0; i < pages[p].n && st_n < ST_MAX; i++)
-            if (pages[p].items[i].kind != IT_PAGE) st_items[st_n++] = &pages[p].items[i];
+        {
+            const struct item *it = &pages[p].items[i];
+            if (it->kind == IT_PAGE) continue;
+            if (ui_lite() && it->kind == IT_TOGGLE && (it->setting == FS_FADE || it->setting == FS_BOOTANIM)) continue;    /* it has neither */
+            st_items[st_n++] = it;
+        }
     }
     return st_n;
 }
@@ -575,14 +580,13 @@ static const char *opt_note(const struct item *it, int k)
 {
     static const char *const finder[] = { N_("LEDs and a needle, like an SLR"), N_("A small readout in the corner"),
                                           N_("Bright frame lines"), N_("Only the picture and the frame"), N_("Canon's own screen") };
-    static const char *const look[] = { N_("One big dial for everything"), N_("M-Film's own pages, big buttons") };
     static const char *const mode[] = { N_("A finished roll can be developed"), N_("A finished roll is rewound first") };
     static const char *const iso[] = { N_("Turn it as you like"), N_("It stays at the film's") };
     if (it->kind != IT_CHOICE) return 0;
     switch (it->setting)
     {
         case VS_FINDER:   return T(finder[k]);
-        case FS_LOOK:     return T(look[k]);
+        case FS_LOOK:     return T(ui_look_note(ui_look_at(k)));
         case FS_MODE:     return T(mode[k]);
         case FS_ISO_LOCK: return T(iso[k]);
     }

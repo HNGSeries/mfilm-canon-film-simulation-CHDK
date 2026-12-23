@@ -1,9 +1,46 @@
-/* fos_touch: the buttons, marks and pictures both looks of M-Film on a PowerShot are made of (fos_touch.h) */
+/* fos_touch: the buttons, marks and pictures the looks of M-Film on a PowerShot are made of (fos_touch.h) */
 
 #include "fos_touch.h"
 #include "fos_dev.h"
 #include "fos_spr.h"
 #include <string.h>
+
+/* ---------------------------------------------------------------- the looks */
+
+int ui_look_at(int k)
+{
+    static const uint8_t order[][LOOKS] =
+    {
+        [CAMERA_TOUCH]   = { LOOK_TOUCHABLE, LOOK_CLASSIC, LOOK_DIAL, LOOK_LITE },
+        [CAMERA_LOW_RAM] = { LOOK_LITE, LOOK_CLASSIC, LOOK_DIAL },
+    };
+    return k >= 0 && k < LOOKS ? order[fos_port_kind()][k] : 0;
+}
+
+int ui_look(void)
+{
+    int set = fos_port_get(FS_LOOK);
+    for (int k = 0; ui_look_at(k); k++)
+        if (ui_look_at(k) == set) return set;
+    return ui_look_at(0);
+}
+
+/* i18n: mdb */
+static const char *const look_names[LOOKS] =
+{
+    [LOOK_TOUCHABLE] = N_("Touchable"), [LOOK_CLASSIC] = N_("Classic"), [LOOK_DIAL] = N_("Dial"),
+    [LOOK_LITE] = N_("MLite"),
+};
+/* i18n: md */
+static const char *const look_notes[LOOKS] =
+{
+    [LOOK_TOUCHABLE] = N_("Big buttons, made for a finger"),
+    [LOOK_CLASSIC]   = N_("M-Film as on Canon EOS"),
+    [LOOK_DIAL]      = N_("One big dial for everything"),
+    [LOOK_LITE]      = N_("The lightest, one film at a time"),
+};
+const char *ui_look_name(int look) { return look_names[look]; }
+const char *ui_look_note(int look) { return look_notes[look]; }
 
 /* ---------------------------------------------------------------- buttons */
 
@@ -269,7 +306,7 @@ int ui_roll_step(struct roller *r, struct spring *s, float rest, int dt, float h
 
 int ui_roll_slow(const struct roller *r) { return r->pace < 1.5f; }
 
-static const char *key_word(int key)
+const char *ui_key_name(int key)
 {
     switch (key)
     {
@@ -290,7 +327,7 @@ int ui_key_w(int key)
 {
     if (!key) return 0;
     if (is_arrow(key)) return KEY_H + 4;
-    return fos_text_w(&fos_font_md, key_word(key), 0) + 16 + (key == KEY_STAR ? 18 : 0);
+    return fos_text_w(&fos_font_md, ui_key_name(key), 0) + 16 + (key == KEY_STAR ? 18 : 0);
 }
 
 int ui_key(int x, int cy, int key, fcol c)
@@ -300,7 +337,7 @@ int ui_key(int x, int cy, int key, fcol c)
     fos_rrect_line(cv, x, cy - KEY_H / 2, w, KEY_H, 7, 2, c, 150);
     static const uint8_t dirs[] = { [FK_LEFT] = 2, [FK_RIGHT] = 0, [FK_UP] = 3, [FK_DOWN] = 1 };
     if (is_arrow(key)) fos_tri(cv, x + w / 2, cy, 9, dirs[key], c, OPAQUE);
-    else fos_text(cv, &fos_font_md, x + 8, cy + 7, key_word(key), c, OPAQUE, 0);
+    else fos_text(cv, &fos_font_md, x + 8, cy + 7, ui_key_name(key), c, OPAQUE, 0);
     if (key == KEY_STAR) fos_tri(cv, x + w - 17, cy, 8, 1, c, OPAQUE);
     return w;
 }

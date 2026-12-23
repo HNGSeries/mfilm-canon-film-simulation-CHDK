@@ -1,5 +1,5 @@
 /* fos_room.inc: the darkroom, the prints and the developing on a PowerShot, at the end of fos_dark.c,
- * whose lists, keys and work they are drawn for: the Classic look's pages, and what the dial asks of the
+ * whose lists, keys and work they are drawn for: the Touchable look's pages, and what the dial asks of the
  * rolls (fos_touch.h). */
 
 /* ---------------------------------------------------------------- the rolls, for the dial and for Home */
@@ -35,23 +35,41 @@ int dk_raws(int i)
     return raws_left[i];
 }
 
-void dk_develop(int i)
-{
-    dark_queue_clear();
-    for (int k = nrolls - 1; k >= 0; k--)
-    {
-        if (i >= 0 ? k != i : !is_waiting(&rolls[k])) continue;
-        if (finished_in_camera(&rolls[k])) fos_port_action(FA_REWIND, 0, 0);
-        dark_queue_add(rolls[k].number);
-    }
-    ui_go(SCR_DEVELOP, 0, GO_FADE);
-}
-
 int dk_clear(int i, int whole)
 {
     int left = fos_lab_delete(rolls[i].number, whole, dm->frames);
     rescan();
     return left;
+}
+
+static void queue_roll(int k)
+{
+    if (finished_in_camera(&rolls[k])) fos_port_action(FA_REWIND, 0, 0);
+    dark_queue_add(rolls[k].number);
+}
+
+void dk_develop(int i)
+{
+    if (i >= 0 && can_again(&rolls[i]))
+    {
+        /* developed already: its prints go first, or there would be nothing left to do */
+        int number = rolls[i].number;
+        if (dk_clear(i, 0)) { ui_toast(T("Its prints could not all be cleared")); return; }
+        i = roll_index(number);
+        if (i < 0) return;
+    }
+    dark_queue_clear();
+    for (int k = nrolls - 1; k >= 0; k--)
+        if (i >= 0 ? k == i : is_waiting(&rolls[k])) queue_roll(k);
+    ui_go(SCR_DEVELOP, 0, GO_FADE);
+}
+
+void dk_develop_these(const uint8_t *these)
+{
+    dark_queue_clear();
+    for (int k = nrolls - 1; k >= 0; k--)
+        if (these[k] && is_waiting(&rolls[k])) queue_roll(k);
+    ui_go(SCR_DEVELOP, 0, GO_FADE);
 }
 
 const char *dk_worry(void)
@@ -242,11 +260,11 @@ void dark_draw()
 
 /* ---------------------------------------------------------------- developing */
 
-/* The Classic look has the tray as it was, larger; with the dial the paper fills the left of the screen and
+/* The Touchable look has the tray as it was, larger; with the dial the paper fills the left of the screen and
  * the dial counts the frames under the red light. */
-#define LOOK_X(classic, dial) (dv_look == LOOK_DIAL ? (dial) : (classic))
+#define LOOK_X(touchable, dial) (dv_look == LOOK_DIAL ? (dial) : (touchable))
 #define PANE_X  424                     /* the dial's */
-#define PNL_X   476                     /* the Classic look's panel */
+#define PNL_X   476                     /* the Touchable look's panel */
 #define PNL_W   228
 #define PNL_CX  (PNL_X + PNL_W / 2)
 #define BARR_Y  262
@@ -257,6 +275,7 @@ static uint16_t *lit;                   /* the last print in its colours, once t
 
 static void develop_bake()
 {
+    if (dv_look == LOOK_LITE) return;
     ui_to_bg(1);
     if (dv_look == LOOK_DIAL)
     {
@@ -379,6 +398,75 @@ static void develop_hints()
     else if (done_frames > failed_frames) ui_button(x, y, w, h, r, lamp, dv_look == LOOK_DIAL ? T("See the prints") : T("Prints"), 0, FK_SET);
     else ui_button(x, y, w, h, r, BTN_ROOM, T("Back"), 0, FK_MENU);
     ui_damage(y - 56, y + h);
+}
+
+/* MLite's darkroom: the film, the frame it is at as large as it goes, and how far along it all is. */
+#define LAMP SL(192)
+static void lite_room(int what)
+{
+    static const struct fos_font *const f[] = { &fos_font_b32, &fos_font_lg, &fos_font_s23, 0 };
+    char b[200];
+    struct lite_key k[2];
+    int n = 0, made = done_frames - failed_frames;
+    if (what & (DV_PANEL | DV_HINTS))
+    {
+        ui_bg_restore(0, 0, FOS_W, 284);
+        fos_text(cv, &fos_font_mdb, 24, 37, T("Darkroom"), LAMP, OPAQUE, 32);
+        ui_clock(37, LAMP);
+        ui_text_in(f, 24, 112, finished && rolls_done > 1 ? T("All rolls are done") : fos_films[cur_film].name, LAMP, OPAQUE, FOS_W - 48);
+        snprintf(b, sizeof(b), "%d", finished ? made : fos_clamp(done_frames + (dev != 0), 1, total_frames));
+        int x = 20 + fos_text(cv, &fos_font_n118, 20, 244, b, LAMP, OPAQUE, 0);
+        if (finished) snprintf(b, sizeof(b), "%s", T(made == 1 ? "print" : "prints"));
+        else snprintf(b, sizeof(b), T("of %d"), total_frames);
+        fos_text(cv, &fos_font_c42, x + 16, 244, b, LAMP, OPAQUE, 0);
+        ui_bg_restore(0, 304, FOS_W, 96);
+        if (asking_stop)
+        {
+            fos_text_fit(cv, &fos_font_lg, 24, 344, T("Stop developing?"), SL_ACCENT, OPAQUE, 0, FOS_W - 48);
+            fos_text_fit(cv, &fos_font_md, 24, 374, T("The prints made so far are kept."), LAMP, OPAQUE, 0, FOS_W - 48);
+        }
+        else if (finished && failed_frames)
+        {
+            snprintf(b, sizeof(b), T(failed_frames == 1 ? "%d frame could not be developed" : "%d frames could not be developed"), failed_frames);
+            fos_text_fit(cv, &fos_font_s23, 24, 338, b, SL_ACCENT, OPAQUE, 0, FOS_W - 48);
+            ui_text_wrap(&fos_font_md, 24, 366, 26, FOS_W - 48, 2, last_error, LAMP);
+        }
+        else if (!finished)
+        {
+            develop_eta(eta_drawn, sizeof(eta_drawn));
+            int w = fos_text_r(cv, &fos_font_md, FOS_W - 24, 338, eta_drawn, LAMP, OPAQUE, 0);
+            fos_text_fit(cv, &fos_font_md, 24, 338, dev ? stage_name() : "", LAMP, OPAQUE, 0, FOS_W - 72 - w);
+        }
+        ui_damage(0, FOS_H - LITE_FOOT);
+    }
+    if (what & (DV_PANEL | DV_BAR))
+    {
+        const int w = FOS_W - 48;
+        bar_drawn = bar_now();
+        fos_fill(cv, 24, 288, w, 10, SL(56));
+        fos_fill(cv, 24, 288, fos_clamp(bar_drawn * w / (PANEL_W - 24), 0, w), 10, LAMP);
+        ui_damage(288, 298);
+    }
+    if (what & DV_HINTS)
+    {
+        if (asking_stop)
+        {
+            k[n++] = (struct lite_key) { FK_SET, T("Stop"), SL_ACCENT };
+            k[n++] = (struct lite_key) { FK_MENU, T("Keep going"), LAMP };
+        }
+        else if (!finished)
+        {
+            k[n++] = (struct lite_key) { FK_MENU, T("Stop"), LAMP };
+            k[n++] = (struct lite_key) { FK_INFO, dv_dimmed ? T("Light the screen") : T("Dim the screen"), LAMP };
+        }
+        else
+        {
+            if (made > 0) k[n++] = (struct lite_key) { FK_SET, T("See the prints"), SL_ACCENT };
+            k[n++] = (struct lite_key) { FK_MENU, T("Darkroom"), LAMP };
+        }
+        lite_keys(k, n);
+        ui_damage(FOS_H - LITE_FOOT, FOS_H);
+    }
 }
 
 /* a dimmed screen lights up wherever it is touched */
@@ -589,7 +677,7 @@ void gr_draw(void)
     fos_port_tiles(gr_tiles, nt);
 }
 
-/* the page: the grid (the Classic look's; with the dial it is on the dial's page), or one print, which has
+/* the page: the grid (the Touchable look's; with the dial it is on the dial's page), or one print, which has
  * the screen's 240 colours to itself and comes up out of black */
 enum { PV_GRID, PV_IN, PV_SHOW, PV_OUT, PV_NONE };
 static int pv_state, pv_t, pv_to;       /* PV_OUT: 0 to the grid, or the frame that comes next */
@@ -598,6 +686,10 @@ static int pv_bar, pv_bar_t, pv_have, pv_dirty;
 static struct spring pv_x;              /* the print goes sideways with the finger */
 #define BAR_H (ui_dial_look() ? 88 : 80)
 #define BAR_MS 3000
+/* MLite has no grid: a roll opens on its first print, and goes back to the darkroom. Its prints change at once,
+ * through one black picture */
+static int pv_sure;                     /* its RING: the roll's prints go when it is pressed once more */
+#define PV_MS(ms) (ui_lite() ? 1 : (ms))
 
 static int prints_roll_at(int from, int dir)
 {
@@ -632,10 +724,24 @@ static void pv_palette(int k)
     fos_port_photo(pv_have ? (const uint8_t (*)[3]) pv_print.pal : black, pv_have ? FOS_PRINT_COLOURS : 1, k);
 }
 
+/* the first frame from no on, in steps of d, that has a print; 0: there is none */
+static int print_from(int no, int d)
+{
+    char path[64];
+    for (; no >= 1 && no <= gr_n; no += d)
+    {
+        fos_lab_print_path(path, sizeof(path), rolls[pv_roll].number, no);
+        if (!gr_none[no] && file_exists(path)) return no;
+        gr_none[no] = 1;
+    }
+    return 0;
+}
+
 /* one print from the grid, or straight from the dial's */
 static void pv_open(int no)
 {
     gr_close();
+    pv_sure = 0;
     ui_toast_off();
     memset(cv->px, fos_ix(FC(RAMP_GRAY, 0)), FOS_W * FOS_H);
     fos_port_present(cv->px, FOS_W, 0, FOS_H);
@@ -657,6 +763,7 @@ void prints_enter(int arg)
     if (i < 0)
     {
         pv_state = PV_NONE;
+        if (ui_lite()) return;
         ui_bg_plain();
         ui_to_bg(1);
         ui_top(T("Prints"));
@@ -665,6 +772,13 @@ void prints_enter(int arg)
     }
     gr_open(i);
     pv_state = PV_GRID;
+    if (ui_lite())
+    {
+        gr_cur = 1;
+        no = print_from(1, 1);
+        pv_open(no ? no : 1);
+        return;
+    }
     memset(ui_bg, fos_ix(FC(RAMP_GRAY, 0)), FOS_W * FOS_H);
     if (no) pv_open(no);
 }
@@ -703,6 +817,7 @@ static int next_roll(int dir)
 static int pv_beside(int d)
 {
     int to = gr_cur + d;
+    if (ui_lite()) return print_from(to, d);
     while (to >= 1 && to <= gr_n && gr_none[to]) to += d;
     return to >= 1 && to <= gr_n ? to : 0;
 }
@@ -736,6 +851,17 @@ void prints_key(int k)
             break;
         case PV_SHOW:
         {
+            if (ui_lite() && k == FK_INFO)
+            {
+                pv_bar_t = 0;
+                pv_dirty = 1;
+                if (!pv_bar) { pv_bar = 1; break; }                 /* it says first what it does */
+                if (!pv_sure) { pv_sure = 1; break; }
+                if (dk_clear(pv_roll, 0)) fos_port_log("prints: some could not be deleted");
+                pv_out(0, 0);
+                break;
+            }
+            if (pv_sure) { pv_sure = 0; pv_dirty = 1; if (k == FK_MENU) break; }
             int d = k == FK_LEFT || k == FK_WHEEL_L || k == FK_UP ? -1 : k == FK_RIGHT || k == FK_WHEEL_R || k == FK_DOWN ? 1 : 0;
             if (d && pv_beside(d)) pv_out(pv_beside(d), 0);
             else if (k == FK_SET || k == FK_INFO) { pv_bar = !pv_bar; pv_bar_t = 0; pv_dirty = 1; }
@@ -774,6 +900,7 @@ int prints_finger(int what, const struct finger *f)
         case FG_DRAG:
             if (!f->across) break;
             dragged = 1;
+            if (ui_lite()) break;
             pv_x.x += pv_beside(pv_x.x + f->dx < 0 ? 1 : -1) ? f->dx : f->dx / 3.0f;
             pv_x.v = 0;
             pv_dirty = 1;
@@ -796,12 +923,12 @@ int prints_update(int dt)
             if (ui_settled() && gr_step()) { ui_clobbered = 1; return 1; }
             return 0;
         case PV_IN:
-            pv_palette(fos_clamp(pv_t * 256 / 160, 0, 256));
-            if (pv_t >= 160) pv_state = PV_SHOW;
+            pv_palette(fos_clamp(pv_t * 256 / PV_MS(160), 0, 256));
+            if (pv_t >= PV_MS(160)) pv_state = PV_SHOW;
             return 1;
         case PV_OUT:
-            pv_palette(fos_clamp(256 - pv_t * 256 / 120, 0, 256));
-            if (pv_t < 120) return 1;
+            pv_palette(fos_clamp(256 - pv_t * 256 / PV_MS(120), 0, 256));
+            if (pv_t < PV_MS(120)) return 1;
             if (pv_to) { pv_load(pv_to); return 1; }
             fos_print_free(&pv_print);
             pv_have = 0;
@@ -810,13 +937,14 @@ int prints_update(int dt)
             fos_port_palette();
             pv_state = PV_GRID;
             if (pv_left) ui_leave();
+            else if (ui_lite()) pv_back();
             else if (ui_dial_look()) ui_go(SCR_PRINTS, rolls[pv_roll].number | (pv_alone ? PRINTS_ALONE : 0), GO_PUSH);
             else { gr_open(pv_roll); ui_clobbered = 1; }
             return 1;
         case PV_SHOW:
             if (pv_x.x && !ui_finger_on()) { spring_step(&pv_x, 0, dt, 4.0f, 1); pv_dirty = 1; }
             /* the bar goes after a while on its own */
-            if (pv_bar && (pv_bar_t += dt) >= BAR_MS) { pv_bar = 0; pv_dirty = 1; return 1; }
+            if (pv_bar && (pv_bar_t += dt) >= BAR_MS) { pv_bar = pv_sure = 0; pv_dirty = 1; return 1; }
             return pv_dirty;
     }
     return 0;
@@ -847,6 +975,14 @@ static void print_bar()
 {
     int y = FOS_H - BAR_H, no = gr_cur, x = 104;
     char b[96];
+    if (ui_lite())
+    {
+        const struct lite_key k[] = { { FK_INFO, pv_sure ? T("Yes, delete") : T("Delete"), pv_sure ? 2 : 0 }, { FK_MENU, pv_sure ? T("Keep") : T("Back"), 0 } };
+        if (pv_sure) snprintf(b, sizeof(b), "%s", T("All prints of this roll?"));
+        else snprintf(b, sizeof(b), T("Roll %d, %d of %d"), rolls[pv_roll].number, no, gr_n);
+        lite_photo_bar(pv_sure ? b : dk_name(pv_roll), pv_sure ? "" : b, k, 2);
+        return;
+    }
     ui_spot(0, y, 88, BAR_H, FK_MENU);
     for (int j = y; j < FOS_H; j++)
     {
@@ -878,6 +1014,14 @@ void prints_draw()
         ui_damage_all();
         ui_bg_restore(0, 0, FOS_W, FOS_H);
         if (pv_state == PV_GRID) { gr_draw(); grid_bar(); return; }
+        if (ui_lite())
+        {
+            const struct lite_key k[] = { { FK_SET, pv_alone ? T("Back") : T("Darkroom"), C_ACCENT } };
+            fos_text_c(cv, &fos_font_b32, 360, 210, T("No prints yet"), C_TEXT, OPAQUE, 0);
+            fos_text_cfit(cv, &fos_font_md, 360, 246, T("Develop a roll and its prints show here."), SOFT, OPAQUE, 0, FOS_W - 80);
+            lite_keys(k, 1);
+            return;
+        }
         fos_text_c(cv, &fos_font_b32, 360, 200, T("No prints yet"), C_TEXT, OPAQUE, 0);
         fos_text_cfit(cv, &fos_font_md, 360, 236, T("Develop a roll and its prints show here."), SOFT, OPAQUE, 0, FOS_W - 80);
         ui_button(210, 386, 300, 80, 12, BTN_AMBER, pv_alone ? T("Back") : T("Darkroom"), 0, FK_SET);

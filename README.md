@@ -89,10 +89,10 @@ Ten Canon PowerShot models across three `MFILM.FLT` processor builds. Check your
 ### G7 X Mark II: M-Film without CHDK's menus
 
 <p align="center">
-  <img src="docs/images/core-g7x2.png" width="100%" alt="M-Film on the G7 X Mark II, drawn on a PC. Above, the look Dial: films, developing, prints. Below, the look Classic: home, the film shelf, the darkroom">
+  <img src="docs/images/core-g7x2.png" width="100%" alt="M-Film on the G7 X Mark II, drawn on a PC. One row for each look, with home, the films and the darkroom: Touchable, Classic, Dial, MLite">
 </p>
 
-The [M-Film core](chdk/core/README.md) turns a card into M-Film alone: turn the camera on, press **Wi-Fi**, and it is there. It is the M-Film of [Canon's EOS cameras](https://github.com/HNGSeries/mfilm-canon-film-simulation) (0.3.0): its darkroom, prints, animations, 79 films and 25 languages, with pages of its own for a small screen, in two looks: *Dial*, one large dial for everything, and *Classic*, M-Film's own pages with large buttons. Keys and rings do everything; a finger does nothing yet. No CHDK menu, scripts or modules. Prints are Small (720 x 480), and LiveView keeps Canon's colours. Built from source with `chdk/build_core.sh` for firmware 1.01a / 1.01b; not in a release yet. Install and test steps: [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md).
+The [M-Film core](chdk/core/README.md) turns a card into M-Film alone: turn the camera on, press **Wi-Fi**, and it is there. It is the M-Film of [Canon's EOS cameras](https://github.com/HNGSeries/mfilm-canon-film-simulation) (0.3.0): its darkroom, prints, animations, 79 films and 25 languages, in four looks: *Touchable*, with large buttons for a finger, *Classic*, the pages of the EOS cameras, *Dial*, one large dial for everything, and *MLite*, the lightest, one film's label at a time. Keys, rings and a finger each do everything. No CHDK menu, scripts or modules. Prints are Small (720 x 480), and LiveView keeps Canon's colours. Built from source with `chdk/build_core.sh` for firmware 1.01a / 1.01b; not in a release yet. Install and test steps: [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md).
 
 ---
 
@@ -188,7 +188,7 @@ Anything below Mode C is refused with `E-MEM`. Measured on a PC with real `.CR2`
 │   └── mfilm_roll.h / .c             # ROLL_nnn.TXT writer (stat() check; O_EXCL where available) and reader
 ├── tests/
 │   ├── test_mfilm_core.c             # C tests: screens vs wireframes, RAM, leaks, CR2 decoder (predictors 1..7), CFA colour, LUT, .OLD recovery, O_EXCL
-│   ├── core_sim.c, core_sim_ck.c, build_core_sim.sh  # The whole core against a pretend camera
+│   ├── core_sim.c, core_sim_ck.c, build_core_sim.sh, run_core_sim.sh  # The whole core against a pretend camera
 │   ├── mf_dev_cli.c                  # PC command line: develop a real CR2 with a LOOKnn.LUT in Mode B or C and print the numbers
 │   ├── test_pc_integration.py        # JPEG check, real CR2 check, optional Darkrooms roll log read-back, CHDK Lua check (no math.floor)
 │   └── run_pc_tests.py               # Table check, WSL GCC without -lm, ASan/UBSan, no-float + ARM checks, optional .flt build, optional real CR2

@@ -30,6 +30,7 @@
 #include <unistd.h>
 
 #include "fos.h"
+#include "fos_touch.h"
 
 static const char *card, *shots, *sample[2];
 static int failed;
@@ -103,7 +104,7 @@ long ck_sprintf(char *o, const char *f, ...) { *o = 0; puts(f); return 0; }
  * SIM_EXMEM=4096: the camera gives only 4 MB of the 5 that are asked for. */
 #define ARAM (136 * 1024)
 #define EXMEM_MAX (5120 * 1024)
-#define CANON (1200 * 1024)
+#define CANON (1100 * 1024)             /* 1206 KB on the camera with a DISKBOOT.BIN of 307 KB (1ef7419): what that grows by comes off it */
 static int exmem_size = EXMEM_MAX, lab_size;
 static int on_pc, canon_used, canon_peak, pc_used, pc_peak;
 static pthread_mutex_t mem_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -338,14 +339,15 @@ static int layer_used(void) {
 static char said[1 << 16];
 static int said_n;
 static pthread_mutex_t said_lock = PTHREAD_MUTEX_INITIALIZER;
-/* Both looks are read at arm's length and touched: no text under 20 pixels, and in English none cut short but
- * the names above and below the one the dial is at. Said once each, at the end (done) */
+/* The looks made for a finger are read at arm's length: no text under 20 pixels, and in English none cut short but
+ * the names above and below the one the dial is at. Said once each, at the end (done). Classic is the EOS
+ * cameras' pages, which have smaller ones */
 static int plain = 1;                   /* English, and none of the pictures of a viewfinder: this is checked */
 static char wrong[4096];
 extern const struct fos_font fos_font_c28;
 /* on pictures: the viewfinder's, a canister's (its film), and the label at power-on */
 static int pictured(const char *s) {
-    static const char *const t[] = { "WIND", "FILM", "f", "/36", "/12", "0", "125   f4   12", "f4   12/36", "125  f4", "12/36", "35 MM FILM SYSTEM", "Portra 400  1/36",
+    static const char *const t[] = { "WIND", "FILM", "f", "/36", "/24", "/12", "0", "125   f4   12", "f4   12/36", "125  f4", "12/36", "35 MM FILM SYSTEM", "Portra 400  1/36",
                                      FOS_NAME, "WI-FI" };
     for (int i = 0; i < (int)(sizeof(t) / sizeof(*t)); ++i) if (!strcmp(s, t[i])) return 1;
     for (int i = 0; i < fos_nfilms; ++i) if (!strcmp(s, fos_films[i].name)) return 1;
@@ -354,7 +356,7 @@ static int pictured(const char *s) {
 static void traced(const struct fos_font *f, int x, int y, int w, const uint8_t *px, const int *room, const char *s, int full, int maxw) {
     (void)x; (void)y; (void)w; (void)px; (void)room;
     if (!f || !s) return;
-    if (plain && *s && !pictured(s) && ((full && f != &fos_font_c28) || f == &fos_font_xs || f == &fos_font_sm || f == &fos_font_xs_fine || f == &fos_font_sm_fine)) {
+    if (plain && !ui_eos() && *s && !pictured(s) && ((full && f != &fos_font_c28) || f == &fos_font_xs || f == &fos_font_sm || f == &fos_font_xs_fine || f == &fos_font_sm_fine)) {
         char b[300];
         snprintf(b, sizeof(b), "  %s [%s] %d of %d\n", full ? "cut short:" : "too small:", s, maxw, full);
         if (!strstr(wrong, b) && strlen(wrong) + strlen(b) < sizeof(wrong)) strcat(wrong, b);
@@ -372,8 +374,9 @@ static int heard(const char *t) {
     pthread_mutex_unlock(&said_lock);
     return yes;
 }
-static int wait_for(const char *t, int ms) {
-    for (long t0 = ck_get_tick_count(); ck_get_tick_count() - t0 < ms; usleep(5000)) if (heard(t)) { usleep(450000); return 1; }
+/* as soon as it is drawn */
+static int soon(const char *t, int ms) {
+    for (long t0 = ck_get_tick_count(); ck_get_tick_count() - t0 < ms; usleep(5000)) if (heard(t)) return 1;
     printf("  not [%s] but:", t);
     for (int i = 0, k; i < said_n; i += (int)strlen(said + i) + 1) {
         for (k = 0; k < i && strcmp(said + k, said + i); ) k += (int)strlen(said + k) + 1;
@@ -383,7 +386,14 @@ static int wait_for(const char *t, int ms) {
     return 0;
 }
 
-/* a text only that page has: Home and developing in the Classic look, the films with the dial */
+/* and what moves with it has come to rest */
+static int wait_for(const char *t, int ms) {
+    if (!soon(t, ms)) return 0;
+    usleep(450000);
+    return 1;
+}
+
+/* a text only that page has: Home and developing in the Touchable look, the films with the dial */
 #define HOME "Look, viewfinder, prints"
 #define DEVELOPING "DEVELOPING"
 #define DIAL "Cine"
@@ -553,6 +563,23 @@ static int done(void) {
     _exit(failed != 0);
 }
 
+/* a card on which this look has been set, and nothing else */
+static void set_look(int look) {
+    struct { uint32_t magic, count; int32_t seq, last_roll, v[40]; uint32_t sum; } s = { .magic = 0x3153464D, .count = FS_COUNT, .seq = 1 };
+    static const int on[] = { FS_HUD, FS_LEDS, FS_FOCUS, FS_WIND, FS_PLAYLOCK, FS_BOOTANIM, FS_DEBUG, FS_HUD_BATT, FS_FADE, FS_SHARP };
+    for (unsigned i = 0; i < sizeof(on) / sizeof(on[0]); ++i) s.v[on[i]] = 1;
+    s.v[FS_LOOK] = look;
+    if (getenv("SIM_LANG")) { s.v[FS_LANG] = atoi(getenv("SIM_LANG")); plain = 0; }     /* FOS_LANG_ + 1, for the keys mode */
+    const uint32_t *p = (const uint32_t *)&s;
+    s.sum = 0x4D46;
+    for (unsigned i = 0; i < sizeof(s) / 4 - 1; ++i) s.sum = (s.sum << 5 | s.sum >> 27) ^ p[i];
+    char path[512];
+    snprintf(path, sizeof(path), "%s/MFILM/SET_A.BIN", card);
+    FILE *f = fopen(path, "wb");
+    CHECK(f && fwrite(&s, sizeof(s), 1, f) == 1, "%s", path);
+    if (f) fclose(f);
+}
+
 /* how often the log says that developing ended */
 static int developed_times(void) {
     size_t len = 0;
@@ -560,6 +587,16 @@ static int developed_times(void) {
     char *b = file_text("MFILM/MFILM.LOG", &len);
     for (const char *p = b; p && (p = strstr(p, "after developing")); ++p) ++n;
     free(b);
+    return n;
+}
+/* how many prints of a roll the film OS keeps to show */
+static int prints_of(int roll) {
+    char p[60];
+    int n = 0;
+    for (int i = 1; i <= 36; ++i) {
+        snprintf(p, sizeof(p), "MFILM/DARKROOM/R%03d/F%02d.BMP", roll, i);
+        n += file_has(p, NULL) != 0;
+    }
     return n;
 }
 static int developed(int before) {
@@ -571,18 +608,19 @@ static int developed(int before) {
     CHECK(coarse == (exmem_size < EXMEM_MAX), "the darkroom is %s with %d KB", coarse ? "not sharp" : "sharp", exmem_size / 1024);
     return developed_times() == before + 1;
 }
-/* from the films on the dial to the Classic look's Home */
-static void to_classic(void) {
-    for (int i = 0; i < 3; ++i) press(RIGHT);
-    CHECK(wait_for("One big dial", 3000), "the dial's settings");
-    hush();
-    press(DOWN);
-    CHECK(wait_for("Look: Classic", 3000), "the other look's settings");
-    press(MENU);
-    CHECK(wait_for(HOME, 3000), "home");
-    usleep(300000);
-    press(DOWN);                                    /* from Settings, where it was, to the first */
-    usleep(300000);
+static void power_on(void) {
+    start();
+    core_spytask_can_start();
+    ck_chdk_rgba = (unsigned char *)layer;
+    CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
+    allowed_oom = 1;
+}
+/* one of the looks set on the card, the camera turned on, Wi-Fi */
+static void open_look(int look, const char *first) {
+    set_look(look);
+    power_on();
+    press_ours(WIFI);
+    CHECK(wait_for(first, 6000), "the first page of look %d", look);
 }
 
 /* the camera turned on again: what it has to remember */
@@ -699,10 +737,9 @@ static int sharp_after_shelf(void) {
     ck_chdk_rgba = (unsigned char *)layer;
     CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
     press(WIFI);
-    CHECK(wait_for(DIAL, 6000), "the films after the boot animation");
+    CHECK(wait_for(HOME, 6000), "home after the boot animation");
     usleep(900000);
     CHECK(ck_mf_sharp_layer, "the sharp screen is not on by itself");
-    to_classic();
     set_sharp(0);
     hush();
     press(UP);
@@ -790,18 +827,11 @@ static int film_now(int x, int y) {
     for (int i = 0; i < fos_nfilms; ++i) if (heard(fos_films[i].desc)) return i;
     return -1;
 }
-static void power_on(void) {
-    start();
-    core_spytask_can_start();
-    ck_chdk_rgba = (unsigned char *)layer;
-    CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
-    allowed_oom = 1;
-}
-
 /* a finger does it all, from the first film to the prints, in the look with the dial; Canon's screens hear
  * nothing of it, and hear every finger there is while M-Film is closed */
 static int touch_dial(void) {
     put_picture(100, "CR2");
+    set_look(LOOK_DIAL);
     power_on();
     tp(1, 300, 200);
     CHECK(canon_felt, "a finger before M-Film opens is not Canon's");
@@ -965,22 +995,13 @@ static int touch_dial(void) {
     return done();
 }
 
-/* the same in the Classic look */
-static int touch_classic(void) {
+/* the same in the Touchable look, the one a camera with a touch screen starts in */
+static int touch_buttons(void) {
     put_picture(100, "CR2");
     power_on();
     press_ours(WIFI);
-    CHECK(wait_for(DIAL, 6000), "the films after the boot animation");
+    CHECK(wait_for(HOME, 6000), "home after the boot animation");
     canon_felt = 0;
-    hush();
-    touch_at(360, 435);
-    CHECK(wait_for("One big dial", 2000), "the settings' tab");
-    hush();
-    touch_at(150, 160);
-    CHECK(wait_for("Look: Classic", 3000), "the other look");
-    hush();
-    touch_at(60, 30);
-    CHECK(wait_for(HOME, 3000), "< is not back");
 
     /* the shelf: along it, a canister beside, the kinds of film, the sample */
     hush();
@@ -1113,6 +1134,7 @@ static int touch_classic(void) {
 /* another firmware than the one the addresses are of: nothing of it is read or written, the keys work */
 static int other_firmware(void) {
     ck_sim_tp.rom[1] += 4;
+    set_look(LOOK_DIAL);
     power_on();
     press_ours(WIFI);
     CHECK(wait_for(DIAL, 6000), "the films after the boot animation");
@@ -1139,6 +1161,7 @@ static int keys_from(const char *s) {
     static const struct { char c; int key; } names[] = { { 'L', LEFT }, { 'R', RIGHT }, { 'U', UP }, { 'D', DOWN }, { 'S', SET }, { 'M', MENU },
                                                          { 'P', PLAYBACK }, { 'W', WIFI }, { 'I', RING } };
     char *all = strdup(s);
+    if (getenv("SIM_LOOK")) set_look(atoi(getenv("SIM_LOOK")));
     start();
     core_spytask_can_start();
     ck_chdk_rgba = (unsigned char *)layer;
@@ -1169,12 +1192,7 @@ static int keys_from(const char *s) {
 /* the look with the dial, from the first film to its prints, with a roll of 12 shot to its end */
 static int dial_look(void) {
     put_picture(100, "CR2");
-    start();
-    core_spytask_can_start();
-    ck_chdk_rgba = (unsigned char *)layer;
-    CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
-    press_ours(WIFI);
-    CHECK(wait_for(DIAL, 6000), "the films after the boot animation");
+    open_look(LOOK_DIAL, DIAL);
     CHECK(heard("Load") && heard("36 frames"), "nothing to load");
     shot("dial-films");
     for (int i = 0; i < 4; ++i) turn(101);
@@ -1302,6 +1320,18 @@ static int dial_look(void) {
     usleep(900000);
     shot("dial-developed-roll");
     hush();
+    press(SET);
+    CHECK(wait_for("Press again", 2000), "developed again without a question");
+    press(SET);
+    CHECK(developed(1), "not developed again");
+    usleep(900000);
+    CHECK(prints_of(1) == 12, "%d prints after it was developed again", prints_of(1));
+    shot("dial-again");
+    press(MENU);
+    usleep(900000);
+    turn(101);
+    usleep(900000);
+    hush();
     press(RING);
     CHECK(wait_for("Delete?", 2000), "prints go without a question");
     press(RING);
@@ -1349,6 +1379,501 @@ static int dial_look(void) {
     return done();
 }
 
+/* DOWN held: the star */
+static void hold_down(void) {
+    key_down[DOWN] = 1;
+    usleep(900000);
+    key_down[DOWN] = 0;
+    wait_polls(3);
+    usleep(300000);
+}
+
+/* MLite: with the keys, from the first film to its prints */
+static int lite_look(void) {
+    put_picture(100, "CR2");
+    open_look(LOOK_LITE, HOME);
+    CHECK(heard("Load film") && heard("Choose a film"), "no film to choose");
+    shot("lite-home-empty");
+    memory("MLite's home");
+
+    /* one film at a time, by the arrows, the wheel, and the kinds of film */
+    hush();
+    press(SET);
+    CHECK(wait_for("EXP", 3000), "the films");
+    shot("lite-film");
+    hush();
+    press(RIGHT);
+    press(RIGHT);
+    turn(101);
+    CHECK(wait_for("4/", 2000), "the arrows and the wheel are not the next film");
+    hush();
+    press(LEFT);
+    CHECK(wait_for("3/", 2000), "LEFT is not the film before");
+    hush();
+    turn(103);
+    CHECK(wait_for("1/", 2000), "the lens ring is not the next kind of film");
+    shot("lite-kind");
+    memory("MLite's films");
+    hold_down();
+    hush();
+    press(UP);
+    press(UP);
+    CHECK(wait_for("1/1", 2000), "DOWN held is no star");
+    shot("lite-starred");
+    hold_down();
+    CHECK(wait_for("No starred films", 2000), "DOWN held once more leaves the star");
+    shot("lite-no-stars");
+    hush();
+    press(DOWN);
+    CHECK(wait_for("3/", 2000), "DOWN is not the next kind of film, at the one it was at");
+
+    /* its sample, and the next one's */
+    if (file_has("MFILM/SAMPLES/F001.BMP", NULL)) {
+        hush();
+        press(PLAYBACK);
+        CHECK(wait_for("ISO", 4000), "no sample");
+        usleep(400000);
+        shot("lite-sample");
+        hush();
+        press(RIGHT);
+        CHECK(wait_for("ISO", 4000), "no second sample");
+        CHECK(!heard("No sample"), "a film without its sample");
+        usleep(400000);
+        shot("lite-sample-2");
+        hush();
+        press(MENU);
+        CHECK(wait_for("4/", 2000), "MENU is not back to the film");
+    }
+
+    /* loaded: said on the label, and closed for the camera */
+    press(RING);
+    usleep(200000);
+    hush();
+    press(SET);
+    CHECK(wait_for("is in the camera", 2000), "SET does not load");
+    shot("lite-loaded");
+    check_screen_gone("loaded");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "exposures = 24"), "not a roll of 24");
+    shoot(101);
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "1  IMG_0101.CR2"), "frame 1 not logged");
+    for (int i = 102; i <= 105; ++i) { press_ours(SET); shoot(i); }
+
+    /* another film over it: asked twice, and no */
+    hush();
+    press_ours(WIFI);
+    CHECK(wait_for("Change film", 3000), "home with a film in the camera");
+    shot("lite-home");
+    press(DOWN);
+    hush();
+    press(SET);
+    CHECK(wait_for("In the camera", 3000), "not the film in the camera first");
+    press(RIGHT);
+    hush();
+    press(SET);
+    CHECK(wait_for("Yes, load", 2000), "another film goes in without a question");
+    shot("lite-swap");
+    press(MENU);
+    CHECK(!file_has("MFILM/ROLLS/ROLL_002.TXT", NULL), "MENU loads it");
+    press(MENU);
+    usleep(300000);
+
+    /* the roll, finished and developed at once; the question before it stops */
+    hush();
+    press(LEFT);
+    CHECK(wait_for("Finish roll", 2000), "LEFT is not the roll");
+    shot("lite-roll");
+    hush();
+    press(SET);
+    CHECK(wait_for("Finish this roll?", 2000), "no question");
+    press(MENU);
+    CHECK(!file_has("MFILM/ROLLS/ROLL_001.TXT", "# rewound"), "MENU finishes it");
+    press(SET);
+    usleep(200000);
+    hush();
+    press(SET);
+    CHECK(soon("Dim the screen", 8000), "it does not develop");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# rewound"), "not finished");
+    hush();
+    press(MENU);
+    CHECK(soon("Stop developing?", 3000), "it stops without a question");
+    shot("lite-stop");
+    press(MENU);
+    memory("MLite develops");
+    CHECK(developed(0), "not developed");
+    CHECK(wait_for("See the prints", 3000), "no way to the prints");
+    shot("lite-developed");
+    CHECK(prints_of(1) == 5, "%d prints, not 5", prints_of(1));
+
+    /* the prints: the next, without the bar, and deleted with two presses only */
+    hush();
+    press(SET);
+    CHECK(wait_for("1 of 5", 4000), "the first print");
+    shot("lite-print");
+    hush();
+    press(RIGHT);
+    CHECK(wait_for("2 of 5", 4000), "RIGHT is not the next print");
+    press(SET);
+    usleep(300000);
+    shot("lite-print-bare");
+    hush();
+    press(RING);
+    CHECK(wait_for("Delete", 2000), "the bar is not back");
+    CHECK(!heard("All prints of this roll?"), "RING FUNC. asks before it has said what it is");
+    press(RING);
+    CHECK(wait_for("All prints of this roll?", 2000), "prints go without a question");
+    shot("lite-print-delete");
+    press(MENU);
+    usleep(300000);
+    CHECK(prints_of(1) == 5, "MENU deletes them");
+    hush();
+    press(MENU);
+    CHECK(wait_for("Develop again", 3000), "MENU is not back to the darkroom");
+    shot("lite-darkroom");
+    memory("MLite's darkroom");
+
+    /* developed again: asked twice, and there are as many prints as before */
+    int before = developed_times();
+    hush();
+    press(RING);
+    CHECK(wait_for("Press again", 2000), "developed again without a question");
+    shot("lite-again");
+    press(RING);
+    CHECK(developed(before), "not developed again");
+    usleep(700000);
+    CHECK(prints_of(1) == 5, "%d prints after it was developed again", prints_of(1));
+    CHECK(heard("prints") && !heard("could not be developed"), "a frame failed");
+    press(SET);
+    usleep(1200000);
+    press(RING);
+    usleep(300000);
+    hush();
+    press(RING);
+    CHECK(wait_for("Develop", 4000), "not back to the darkroom");
+    CHECK(prints_of(1) == 0, "not deleted");
+    CHECK(file_has("DCIM/762___01/IMG_0101.CR2", NULL), "a RAW file was touched");
+    shot("lite-deleted");
+    press(WIFI);
+    check_screen_gone("the darkroom");
+    memory("at the end");
+    return done();
+}
+
+/* and with a finger: a film flung on, loaded, two rolls developed together; the settings */
+static int touch_lite(void) {
+    put_picture(100, "CR2");
+    open_look(LOOK_LITE, HOME);
+    canon_felt = 0;
+    hush();
+    touch_at(500, 130);
+    CHECK(wait_for("EXP", 3000), "a line of Home touched does not open");
+    press(RIGHT);
+    press(RIGHT);
+    press(RIGHT);
+    CHECK(wait_for("4/", 2000), "the films");
+    hush();
+    drag(500, 240, 250, 240, 160, 0);
+    CHECK(wait_for("5/", 2000), "a film pushed to the left is not the next");
+    hush();
+    drag(250, 240, 500, 240, 160, 0);
+    CHECK(wait_for("4/", 2000), "to the right is not the one before");
+    hush();
+    drag(360, 240, 330, 240, 300, 1);
+    usleep(400000);
+    CHECK(!heard("5/"), "a finger that stops too early takes the next film");
+    hush();
+    touch_at(660, 240);
+    CHECK(wait_for("5/", 2000), "beside the label is not the next film");
+    touch_at(110, 440);
+    CHECK(wait_for("is in the camera", 2000), "Load film");
+    check_screen_gone("loaded");
+    CHECK(!canon_felt, "Canon's screens felt a finger that was M-Film's");
+    for (int i = 101; i <= 105; ++i) { shoot(i); press_ours(SET); }
+    press_ours(WIFI);
+    usleep(700000);
+    canon_felt = 0;
+    hush();
+    touch_at(500, 210);
+    CHECK(wait_for("EXP", 3000), "Change film");
+    touch_at(660, 240);
+    usleep(300000);
+    hush();
+    touch_at(110, 440);
+    CHECK(wait_for("Yes, load", 2000), "no question before the roll is finished");
+    touch_at(110, 440);
+    CHECK(wait_for("is in the camera", 4000), "the second film");
+    check_screen_gone("loaded again");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# rewound") && file_has("MFILM/ROLLS/ROLL_002.TXT", NULL), "not swapped");
+    shoot(106);
+    press_ours(WIFI);
+    usleep(700000);
+    canon_felt = 0;
+    hush();
+    touch_at(500, 130);
+    CHECK(wait_for("Finish roll", 3000), "the roll");
+    touch_at(110, 440);
+    CHECK(wait_for("Finish this roll?", 2000), "no question");
+    shot("lite-finish");
+    hush();
+    press(MENU);
+    press(MENU);
+    CHECK(wait_for(HOME, 2000), "MENU twice is not Home");
+    fos_port_action(FA_REWIND, 0, 0);
+    press(WIFI);
+    check_screen_gone("Wi-Fi");
+    hush();
+    press_ours(WIFI);
+    CHECK(wait_for("2 rolls to develop", 3000), "two rolls do not wait");
+    canon_felt = 0;
+    hush();
+    touch_at(500, 210);
+    CHECK(wait_for("Develop 1 roll", 3000), "the darkroom");
+    shot("lite-two");
+    hush();
+    touch_at(300, 210);
+    CHECK(wait_for("Develop 2 rolls", 2000), "a roll touched is not marked");
+    shot("lite-two-marked");
+    int before = developed_times();
+    touch_at(260, 440);
+    CHECK(developed(before), "the two are not developed");
+    usleep(900000);
+    CHECK(prints_of(1) == 5 && prints_of(2) == 1, "%d and %d prints", prints_of(1), prints_of(2));
+    CHECK(heard("All rolls are done"), "it does not say so");
+    shot("lite-two-developed");
+    press(MENU);
+    usleep(500000);
+    press(MENU);
+    usleep(500000);
+
+    /* the settings: one with two, one with a page of its own, a text */
+    hush();
+    press(RING);
+    CHECK(wait_for("Date stamp", 3000), "the settings");
+    shot("lite-settings");
+    CHECK(!heard("Fade") && !heard("Boot"), "a setting of what this look has not");
+    press(DOWN);
+    press(DOWN);
+    press(SET);
+    usleep(300000);
+    CHECK(fos_port_get(FS_STAMP) == 1, "SET does not turn the date stamp on");
+    shot("lite-settings-stamp");
+    for (int i = 0; i < 30; ++i) press(DOWN);
+    usleep(300000);
+    shot("lite-settings-end");
+    hush();
+    press(SET);
+    usleep(500000);
+    shot("lite-settings-page");
+    press(WIFI);
+    check_screen_gone("the settings");
+    CHECK(file_has("MFILM/SET_A.BIN", NULL) && file_has("MFILM/SET_B.BIN", NULL), "settings not saved");
+    CHECK(!canon_felt, "Canon's screens felt a finger that was M-Film's");
+    memory("at the end");
+    return done();
+}
+
+/* Classic: the pages of the EOS cameras, with the keys, and a finger on their lines */
+static int classic_look(void) {
+    put_picture(100, "CR2");
+    open_look(LOOK_CLASSIC, "Load film");
+    usleep(500000);
+    shot("classic-home-empty");
+    memory("Classic's home");
+    hush();
+    press(SET);
+    CHECK(wait_for("COLOUR", 3000), "the shelf");
+    usleep(700000);
+    for (int i = 0; i < 5; ++i) { press(RIGHT); usleep(150000); }
+    turn(103);
+    usleep(1200000);
+    shot("classic-shelf");
+    memory("Classic's shelf");
+    press_ours(SET);
+    for (int i = 0; i < 800 && shutdown_held; ++i) usleep(10000);
+    check_screen_gone("loaded");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "exposures"), "roll log");
+    shoot(101);
+    press_ours(SET);
+    shoot(102);
+    press_ours(WIFI);
+    usleep(1200000);
+    shot("classic-home");
+
+    /* the roll, its question with a no first, developed at once */
+    press(SET);
+    usleep(1200000);
+    shot("classic-roll");
+    press(SET);
+    usleep(700000);
+    shot("classic-rewind");
+    press(MENU);
+    usleep(400000);
+    CHECK(!file_has("MFILM/ROLLS/ROLL_001.TXT", "# rewound"), "MENU finishes the roll");
+    press(SET);
+    usleep(500000);
+    hush();
+    press(SET);
+    CHECK(soon("DARKROOM", 8000), "not developed at once");
+    usleep(300000);
+    shot("classic-developing");
+    CHECK(developed(0), "not developed");
+    usleep(1500000);
+    shot("classic-developed");
+    CHECK(prints_of(1) == 2, "%d prints, not 2", prints_of(1));
+    memory("Classic developed");
+    press(SET);
+    usleep(1800000);
+    shot("classic-prints");
+    press(SET);
+    usleep(1300000);
+    shot("classic-print");
+    press(RIGHT);
+    usleep(1300000);
+    press(MENU);
+    usleep(800000);
+    press(MENU);
+    usleep(900000);
+    shot("classic-darkroom");
+
+    /* developed again: that has to give the same two prints, and deleting asks first */
+    int before = developed_times();
+    hush();
+    press(RIGHT);
+    usleep(700000);
+    CHECK(heard("again?"), "developed again without a question");
+    shot("classic-again");
+    press(SET);
+    CHECK(developed(before), "not developed again");
+    usleep(1500000);
+    CHECK(prints_of(1) == 2, "%d prints after it was developed again", prints_of(1));
+    press(MENU);
+    usleep(900000);
+    hush();
+    press(LEFT);
+    usleep(700000);
+    CHECK(heard("Delete"), "prints go without a question");
+    shot("classic-delete");
+    press(MENU);
+    usleep(500000);
+    CHECK(prints_of(1) == 2, "MENU deletes them");
+    press(MENU);
+    usleep(700000);
+
+    /* a line of the settings, touched */
+    canon_felt = 0;
+    press(RING);
+    usleep(900000);
+    shot("classic-settings");
+    int stamp = fos_port_get(FS_STAMP);
+    touch_at(200, 233);
+    usleep(400000);
+    CHECK(fos_port_get(FS_STAMP) == !stamp, "a finger does not change the date stamp");
+    shot("classic-stamp");
+    press(WIFI);
+    check_screen_gone("Classic");
+    CHECK(!canon_felt, "Canon's screens felt a finger that was M-Film's");
+    memory("at the end");
+    return done();
+}
+
+/* Settings > Look: from each to the next, twice round, with a look along the films of each; then developed in the
+ * first. The camera's own first look is the one on a new card. After the last it is the first again in MLite,
+ * whose looks are a list, and the one before in the Dial, which goes from one to the next only */
+static void next_look(void) {
+    static const char *const its_settings[LOOKS] = { [LOOK_TOUCHABLE] = "Look: Touchable", [LOOK_CLASSIC] = "SETTINGS", [LOOK_DIAL] = "Change" };
+    static int way = 1;
+    int look = ui_look(), at = 0, last;
+    while (ui_look_at(at) != look) ++at;
+    last = !ui_look_at(at + 1);
+    if (!at) way = 1;
+    if (last && look != LOOK_LITE) way = -1;
+    int to = ui_look_at(last && look == LOOK_LITE ? 0 : at + way);
+    if (look == LOOK_LITE) {
+        press(SET);
+        CHECK(wait_for("The lightest", 2000), "MLite's looks");
+        shot("looks");
+        if (last) for (int i = 0; i < at; ++i) press(UP);
+        else press(DOWN);
+    }
+    hush();
+    press(look == LOOK_LITE ? SET : look == LOOK_DIAL ? way > 0 ? DOWN : UP : way > 0 ? RIGHT : LEFT);
+    for (int i = 0; i < 300 && ui_look_now != to; ++i) usleep(10000);
+    CHECK(ui_look_now == to, "look %d and not %d after look %d", ui_look_now, to, look);
+    CHECK(!heard("Not enough memory"), "no memory for look %d", to);
+    if (to != LOOK_LITE) CHECK(wait_for(its_settings[to], 3000), "the settings of look %d", to);
+    usleep(500000);
+}
+static int all_looks(void) {
+    put_picture(100, "CR2");
+    power_on();
+    press_ours(WIFI);
+    int looks = 0;
+    while (ui_look_at(looks)) ++looks;
+    CHECK(looks == (fos_port_kind() == CAMERA_LOW_RAM ? 3 : 4), "%d looks", looks);
+    CHECK(ui_look_at(0) == (fos_port_kind() == CAMERA_LOW_RAM ? LOOK_LITE : LOOK_TOUCHABLE), "the first look");
+    CHECK(ui_look() == ui_look_at(0), "not the camera's first look");
+    CHECK(wait_for(HOME, 6000), "home");
+    shot("first");
+    int steps = 2 * (ui_look_at(looks - 1) == LOOK_LITE ? looks : looks - 1);       /* back at the first */
+    for (int i = 0; i <= steps; ++i) {
+        int look = ui_look_now, dials = look == LOOK_DIAL;
+        char what[40];
+        if (!dials) {
+            if (i) { press(UP); press(UP); }
+            press(SET);
+            usleep(1200000);
+        }
+        for (int k = 0; k < 9; ++k) { turn(101); usleep(60000); }
+        usleep(900000);
+        snprintf(what, sizeof(what), "look %d", look);
+        memory(what);
+        if (i < looks) shot(what);
+        CHECK(!heard("Not enough memory"), "no memory in look %d", look);
+        CHECK(ck_mf_sharp_layer, "not sharp in look %d", look);
+        if (i == steps) break;
+        if (dials) for (int k = 0; k < 3; ++k) { press(RIGHT); usleep(200000); }
+        else { press(MENU); usleep(900000); press(RING); }
+        usleep(900000);
+        next_look();
+        press(MENU);
+        usleep(1200000);
+    }
+    CHECK(ui_look_now == ui_look_at(0), "not back at the first look");
+    /* and the darkroom's 2 MB are there after all of it */
+    press_ours(SET);
+    for (int i = 0; i < 1000 && shutdown_held; ++i) usleep(10000);
+    check_screen_gone("loaded");
+    shoot(101);
+    press_ours(WIFI);
+    usleep(1500000);
+    press(LEFT);
+    usleep(900000);
+    press(fos_port_kind() == CAMERA_LOW_RAM ? SET : RING);
+    usleep(700000);
+    press(SET);
+    CHECK(developed(0), "not developed");
+    usleep(900000);
+    CHECK(prints_of(1) == 1, "no print");
+    press(WIFI);
+    check_screen_gone("Wi-Fi");
+    CHECK(file_has("MFILM/SET_A.BIN", NULL) || file_has("MFILM/SET_B.BIN", NULL), "settings not saved");
+    memory("at the end");
+    return done();
+}
+
+/* the JPEGs of the prints on the card, three at most */
+static int list_jpegs(char jpeg[3][200]) {
+    char find[1200];
+    snprintf(find, sizeof(find), "cd '%s' && find MFILM -name '*.JPG' | sort > '%s/jpegs.txt'", card, shots);
+    CHECK(system(find) == 0, "find");
+    snprintf(find, sizeof(find), "%s/jpegs.txt", shots);
+    FILE *f = fopen(find, "r");
+    int n = 0;
+    memset(jpeg, 0, 3 * 200);
+    while (f && n < 3 && fgets(jpeg[n], 200, f)) jpeg[n][strcspn(jpeg[n], "\n")] = 0, ++n;
+    if (f) fclose(f);
+    return n;
+}
+
 int main(int argc, char **argv) {
     if (argc < 5) return 2;
     card = realpath(argv[1], NULL);
@@ -1359,10 +1884,14 @@ int main(int argc, char **argv) {
     if (getenv("SIM_EXMEM")) exmem_size = atoi(getenv("SIM_EXMEM")) * 1024;
     on_pc = getenv("SIM_HEAP") && !strcmp(getenv("SIM_HEAP"), "pc");
     if (argc > 5 && !strcmp(argv[5], "touch")) return touch_dial();
-    if (argc > 5 && !strcmp(argv[5], "touch2")) return touch_classic();
+    if (argc > 5 && !strcmp(argv[5], "touch2")) return touch_buttons();
     if (argc > 5 && !strcmp(argv[5], "other")) return other_firmware();
     if (argc > 6 && !strcmp(argv[5], "keys")) return keys_from(argv[6]);
     if (argc > 5 && !strcmp(argv[5], "dial")) return dial_look();
+    if (argc > 5 && !strcmp(argv[5], "lite")) return lite_look();
+    if (argc > 5 && !strcmp(argv[5], "lite2")) return touch_lite();
+    if (argc > 5 && !strcmp(argv[5], "classic")) return classic_look();
+    if (argc > 5 && !strcmp(argv[5], "looks")) return all_looks();
     if (argc > 5) return !strcmp(argv[5], "sharp") ? sharp_after_shelf() : again();
     libc_parts();
 
@@ -1393,8 +1922,7 @@ int main(int argc, char **argv) {
     CHECK(shutdown_held, "auto power off is not held");
     usleep(500000);
     shot("boot");
-    CHECK(wait_for(DIAL, 6000), "the films");
-    to_classic();
+    CHECK(wait_for(HOME, 6000), "home");
     shot("home-empty");
     hush();
     press(SET);
@@ -1489,15 +2017,8 @@ int main(int argc, char **argv) {
     usleep(1500000);
     shot("developed");
     memory("developed");
-    char find[1200];
-    snprintf(find, sizeof(find), "cd '%s' && find MFILM -name '*.JPG' | sort > '%s/jpegs.txt'", card, shots);
-    CHECK(system(find) == 0, "find");
-    snprintf(find, sizeof(find), "%s/jpegs.txt", shots);
-    FILE *f = fopen(find, "r");
-    int jpegs = 0;
-    char jpeg[3][200] = { "", "", "" };
-    while (f && jpegs < 3 && fgets(jpeg[jpegs], 200, f)) jpeg[jpegs][strcspn(jpeg[jpegs], "\n")] = 0, ++jpegs;
-    if (f) fclose(f);
+    char jpeg[3][200];
+    int jpegs = list_jpegs(jpeg);
     CHECK(jpegs == 2, "%d JPEGs, not two prints", jpegs);
     for (int i = 0; i < jpegs; ++i) CHECK(is_jpeg(jpeg[i]), "%s is no whole JPEG", jpeg[i]);
 
@@ -1519,6 +2040,20 @@ int main(int argc, char **argv) {
     press(MENU);
     usleep(900000);
     shot("darkroom");
+
+    /* developed again: the question, and two prints as before */
+    hush();
+    press(RIGHT);
+    usleep(700000);
+    CHECK(heard("again?"), "developed again without a question");
+    shot("again");
+    press(SET);
+    CHECK(developed(1), "not developed again");
+    usleep(1500000);
+    CHECK(prints_of(1) == 2, "%d prints after it was developed again", prints_of(1));
+    press(MENU);
+    usleep(900000);
+    CHECK(list_jpegs(jpeg) == 2, "%d JPEGs after it was developed again", list_jpegs(jpeg));
 
     /* delete the prints: emptied, not removed; its pictures are left to Canon */
     hush();
