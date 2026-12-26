@@ -66,9 +66,11 @@ static volatile int w_busy, w_task_live, w_done, w_cancel, w_step, w_pct, w_savi
 static mf_dev_request_t w_req;
 static mf_dev_result_t w_res;
 static char w_cr2[64], w_out[64], w_lut[40];
-#if defined(MF_ROLLS_IN_MFILM)
-static uint8_t *w_jpg;                  /* the finished JPEG waits here for its one write */
-#endif
+/* The finished JPEG waits here for its one write (open / write / close of the .JPG): no .TMP and
+ * no rename(). Canon's rename crashes on the G7 X Mark II (seen 2026-12-23) and the G15's first
+ * develop ended with E-SAVE while saving (issue #5), so every camera with the heap to spare takes
+ * this way; the others (S95: too little heap) still write a .TMP and rename it. */
+static uint8_t *w_jpg;
 /* Canon system heap free bytes when the develop starts and the lowest seen while it runs (sampled
  * by the GUI task), for the MEM line in MFILM.LOG */
 static size_t w_sys_start, w_sys_min;
@@ -538,10 +540,8 @@ static void dev_task(void) {
 }
 
 static void free_jpg(void) {
-#if defined(MF_ROLLS_IN_MFILM)
-    free(w_jpg);
+    if (w_jpg) free(w_jpg);
     w_jpg = NULL;
-#endif
 }
 
 static void start_develop(void) {
@@ -570,21 +570,30 @@ static void start_develop(void) {
     print_path(w_out, sizeof(w_out), r->number, f->number);
     mf_snprintf(w_lut, sizeof(w_lut), MF_LUT_DIR "/LOOK%02d.LUT", film->lut_index);
 
+    cam_meminfo all, sys;
+    memset(&all, 0, sizeof(all));
+    memset(&sys, 0, sizeof(sys));
+    GetCombinedMemInfo(&all);
+    GetMemInfo(&sys);
+    w_jpg = NULL;
 #if defined(MF_ROLLS_IN_MFILM)
-    /* No .TMP and no rename() on the G7 X Mark II: Canon's rename crashes there (seen on the camera,
-     * 2026-12-23). Without this buffer the develop would have to rename, so it does not start. */
+    /* The G7 X Mark II must never rename: without this buffer the develop does not start. */
     w_jpg = malloc(MF_JPG_RAM_BYTES);
     if (!w_jpg) {
         log_line("E-MEM", "jpg", (int)(MF_JPG_RAM_BYTES / 1024u), 0);
         mf_menu_finish_dev(&g_st, MF_ERR_MEM, 0, NULL);
         return;
     }
+#else
+    /* Other cameras take it only when Mode B still fits next to it, so the mode never changes */
+    if ((size_t)sys.free_size >= MF_RAM_MODE_B_MIN + MF_JPG_RAM_BYTES &&
+        (size_t)all.free_size >= MF_RAM_MODE_B_MIN + MF_JPG_RAM_BYTES)
+        w_jpg = malloc(MF_JPG_RAM_BYTES);
 #endif
-    cam_meminfo all, sys;
-    memset(&all, 0, sizeof(all));
-    memset(&sys, 0, sizeof(sys));
-    GetCombinedMemInfo(&all);
-    GetMemInfo(&sys);
+    if (w_jpg) {                        /* measure again: the mode is picked from what is left */
+        GetCombinedMemInfo(&all);
+        GetMemInfo(&sys);
+    }
     memset(&w_req, 0, sizeof(w_req));
     w_req.cr2_path = w_cr2;
     w_req.out_jpg_path = w_out;
@@ -604,10 +613,10 @@ static void start_develop(void) {
     w_req.lut_path = path_exists(w_lut) ? w_lut : NULL;   /* no table on the card: neutral print */
     w_req.film_ev_q16 = film->ev_q16;
     w_req.film_slide = film->slide;
-#if defined(MF_ROLLS_IN_MFILM)
-    w_req.jpg_ram = w_jpg;
-    w_req.jpg_ram_cap = MF_JPG_RAM_BYTES;
-#endif
+    if (w_jpg) {
+        w_req.jpg_ram = w_jpg;
+        w_req.jpg_ram_cap = MF_JPG_RAM_BYTES;
+    }
     w_req.on_progress = cb_progress;
     w_req.on_enter_saving = cb_saving;
     w_req.should_cancel = cb_cancel;
@@ -643,6 +652,9 @@ static void poll_develop(void) {
     /* "MEM sys-free-kb <at start> <lowest seen during the develop>" */
     log_line("MEM", "sys-free-kb", (int)(w_sys_start / 1024u), (int)(w_sys_min / 1024u));
     if (w_res.err != MF_ERR_NONE) log_line(mf_err_code(w_res.err), w_cr2, (int)w_res.peak_ram_bytes, w_res.mode_used);
+    /* "SAVE step <n> <1: one write from RAM, 0: .TMP + rename>" (n: mf_dev_result_t.save_step) */
+    if (w_res.err == MF_ERR_SAVE) log_line("SAVE", "step", w_res.save_step, w_req.jpg_ram != NULL);
+    else if (w_res.err == MF_ERR_NONE && !w_res.canceled) log_line("SAVE", w_req.jpg_ram ? "ram" : "rename", (int)w_res.jpg_bytes, 0);
     else if (!w_res.canceled) log_line("OK", w_out, (int)w_res.peak_ram_bytes, w_res.mode_used);
     mf_menu_finish_dev(&g_st, w_res.err, w_res.canceled, w_out);
 }

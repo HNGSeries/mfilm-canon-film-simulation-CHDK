@@ -667,6 +667,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
     if (!mf_make_sibling_path(tmp_path, sizeof(tmp_path), req->out_jpg_path, ".TMP") ||
         !mf_make_sibling_path(old_path, sizeof(old_path), req->out_jpg_path, ".OLD")) {
         res.err = MF_ERR_SAVE;
+        res.save_step = 7;
         return res;
     }
     /* req->jpg_ram: no .TMP / .OLD file, no rename() and no remove() anywhere in the develop. The
@@ -911,6 +912,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         fp = fopen(tmp_path, "wb");
         if (!fp) {
             res.err = MF_ERR_SAVE;
+            res.save_step = 1;
             goto cleanup;
         }
         tmp_created = 1;
@@ -971,6 +973,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         jpg_encode_band(jw, band_rgb, out_w, cur_h);
         if (jw->io_err) {
             res.err = in_ram ? MF_ERR_MEM : MF_ERR_SAVE;
+            if (!in_ram) res.save_step = 2;
             goto cleanup;
         }
         int pct = 25 + ((bi + 1) * 60) / nbands;
@@ -999,7 +1002,10 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
     int ok_finish = jpg_finish(jw);
     if (in_ram) {
         if (!ok_finish) res.err = MF_ERR_MEM;
-        else if (!mf_write_file(req->out_jpg_path, req->jpg_ram, jw->pos)) res.err = MF_ERR_SAVE;
+        else if (!mf_write_file(req->out_jpg_path, req->jpg_ram, jw->pos)) {
+            res.err = MF_ERR_SAVE;
+            res.save_step = 6;
+        }
         else {
             res.jpg_bytes = jw->pos;
             progress(req, 4, 100);
@@ -1011,6 +1017,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
     fp = NULL;
     if (!ok_finish || !ok_close) {
         res.err = MF_ERR_SAVE;
+        res.save_step = 3;
         goto cleanup;
     }
 
@@ -1019,6 +1026,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
         remove(old_path);
         if (g_rename(req->out_jpg_path, old_path) != 0) {
             res.err = MF_ERR_SAVE;
+            res.save_step = 4;
             goto cleanup;
         }
         had_old = 1;
@@ -1031,6 +1039,7 @@ mf_dev_result_t mf_dev_s_run(const mf_dev_request_t *req, mf_mem_tracker_t *trac
             g_rename(old_path, req->out_jpg_path);
         }
         res.err = MF_ERR_SAVE;
+        res.save_step = 5;
         goto cleanup;
     }
     tmp_created = 0;
