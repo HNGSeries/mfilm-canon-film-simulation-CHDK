@@ -1832,7 +1832,8 @@ static void test_direct_save_from_ram(void) {
     /* A folder that is not there: E-SAVE, as with .TMP */
     s.fail_at_row = -1;
     req.out_jpg_path = "tests/out/NODIR/MF_DIR.JPG";
-    CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_SAVE);
+    r = mf_dev_s_run(&req, &tr);
+    CHECK(r.err == MF_ERR_SAVE && r.save_step == 6);    /* MFILM.LOG: "SAVE step 6 1" */
     req.out_jpg_path = out;
 
     /* The worst picture there is still fits in MF_JPG_RAM_BYTES */
@@ -1881,7 +1882,8 @@ static void test_rename_failure_restores_old_and_stale_old_recovery(void) {
     mf_dev_set_rename_hook(failing_rename);
     g_fail_tmp = 1;
     g_fail_old = 0;
-    CHECK(mf_dev_s_run(&req, &tr).err == MF_ERR_SAVE);
+    mf_dev_result_t r1 = mf_dev_s_run(&req, &tr);
+    CHECK(r1.err == MF_ERR_SAVE && r1.save_step == 5);   /* MFILM.LOG: "SAVE step 5 0" */
     CHECK(file_is(out, "OLD_JPEG_SENTINEL"));
     CHECK(!file_exists(tmp) && !file_exists(old));
     CHECK(LEAK_FREE(tr));
