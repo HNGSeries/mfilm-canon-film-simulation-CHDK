@@ -52,6 +52,10 @@ typedef struct {
     int32_t ev_q16;             /* Total exposure applied (scanner + film), stops in Q16 */
     int mean_rgb[3];            /* Mean of the written print, 8-bit R, G, B */
     size_t jpg_bytes;           /* size of the JPEG written from jpg_ram (0 without jpg_ram) */
+    /* Which save step gave E-SAVE (0: none), for MFILM.LOG: 1 open .TMP, 2 write a band to .TMP,
+     * 3 finish / close .TMP, 4 rename .JPG -> .OLD, 5 rename .TMP -> .JPG, 6 write .JPG from jpg_ram,
+     * 7 the paths do not fit */
+    int save_step;
     int lut_loaded;             /* 1: film table from lut_path, 0: neutral print fallback */
     /* 1: the CR2's model has no colour data in MF_CAMERAS, so the print uses an identity colour
      * matrix and RGGB (colours may be wrong). Set as soon as the CR2 header is read, also when the
