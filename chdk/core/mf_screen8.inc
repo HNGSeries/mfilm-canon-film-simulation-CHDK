@@ -45,10 +45,11 @@ static uint32_t *pal_at;                /* the palette of Canon's that has our c
 static uint32_t *pal_near;              /* the one that the viewfinder's colours are made for */
 static uint32_t pal_kept[256];          /* what was in it */
 
-/* What the viewfinder and the note are drawn with */
+/* What the viewfinder and the note are drawn with: greys, the two reds of the viewfinder's figures and one half way to
+ * black, and the ambers */
 static const uint32_t free_rgb[14] = {
     0x1C1B19, 0x35332F, 0x54514B, 0x77736B, 0x9B978E, 0xBDB9B0, 0xDEDAD2, 0xFFFCF5,
-    0xE0301E, 0x9A1F14, 0x4C0F0A, 0xF0A020, 0xA06A14, 0x50350A,
+    0xEC7274, 0x8A4243, 0x731417, 0xF0A020, 0xA06A14, 0x50350A,
 };
 
 /* The colours there are now: by their numbers, and the numbers in order of green, for nearest() */
