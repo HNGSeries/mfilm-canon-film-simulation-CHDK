@@ -9,15 +9,15 @@
 M-Film on **Canon PowerShot** cameras: pick a film stock, shoot the roll, develop the prints on the camera, and keep every `.CR2` RAW untouched.
 
 [![Download for G7 X Mark II: 0.1.2 Full](https://img.shields.io/badge/G7%20X%20Mark%20II-Download%200.1.2%20Full-eca834?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2)
-[![Download for other PowerShots: 0.1.2 Beta](https://img.shields.io/badge/Other%20PowerShots-0.1.2%20Beta-181614?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2-beta)
+[![Download for other PowerShots: 0.1.3 Beta](https://img.shields.io/badge/Other%20PowerShots-0.1.3%20Beta-181614?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.3-beta)
 
 [![Send a test report](https://img.shields.io/badge/send-test%20report-3b352f?logo=github&logoColor=eca834)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml)
 [![CHDK 1.7.0](https://img.shields.io/badge/CHDK-1.7.0%20required-3b352f)](https://mighty-hoernsche.de/trunk/)
 [![Cameras: 10](https://img.shields.io/badge/cameras-10%20PowerShots-3b352f)](#cameras)
-[![Films: 79 / 8](https://img.shields.io/badge/films-79%20%C2%B7%20Beta%208-3b352f)](#8-film-stocks)
+[![Films: 79](https://img.shields.io/badge/films-79-3b352f)](https://github.com/HNGSeries/mfilm-canon-film-simulation/blob/main/FILMS.md)
 [![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-3b352f)](LICENSE)
 
-**English** · [ภาษาไทย](README.th.md) · [Which one?](#which-one-is-for-my-camera) · [G7 X Mark II](#g7-x-mark-ii-012-full) · [Other PowerShots](#other-powershots-012-beta) · [Cameras](#cameras) · [Beta limits](#limits-of-the-beta) · [For Developers](#for-developers)
+**English** · [ภาษาไทย](README.th.md) · [Which one?](#which-one-is-for-my-camera) · [G7 X Mark II](#g7-x-mark-ii-012-full) · [Other PowerShots](#other-powershots-013-beta) · [Cameras](#cameras) · [The old module](#the-old-module) · [For Developers](#for-developers)
 
 <br>
 
@@ -30,10 +30,10 @@ M-Film on **Canon PowerShot** cameras: pick a film stock, shoot the roll, develo
 | Camera | Version | What you get |
 |---|---|---|
 | **G7 X Mark II**, firmware 1.01 | [**0.1.2 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2) | Turn on, press Wi-Fi, M-Film is there. 79 films, touch, four looks, prints up to 2736 x 1824. Tried on a camera |
-| **G7 X, G5 X, G16, G15, S110, G1 X, SX50 HS, G12, S95** | [**0.1.2 Beta**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2-beta) | A small module in CHDK's menu. 8 films, prints of 720 x 480. For testers: no camera has finished a develop with it yet |
-| G7 X Mark II, firmware 1.10 or 1.20 | [0.1.2 Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2-beta) | The same module, not tried on a camera with this firmware |
+| **G7 X, G5 X, G16, G15, S110, G1 X, SX50 HS, G12, S95** | [**0.1.3 Beta**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.3-beta) | The same M-Film: turn on, press one button. 79 films, two looks, three print sizes. For testers: no real camera has run it yet |
+| G7 X Mark II, firmware 1.10 or 1.20 | [0.1.2 Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2-beta) | [The old module](#the-old-module) in CHDK's menu, not tried on a camera with this firmware |
 
-The two are not interchangeable. Whichever you use, copy your pictures off the card first.
+Each camera has a zip of its own, and it starts on that camera only. Whichever you use, copy your pictures off the card first.
 
 ---
 
@@ -49,46 +49,22 @@ The [M-Film core](chdk/core/README.md) turns a card into M-Film alone. It is the
 
 ---
 
-## Other PowerShots: 0.1.2 Beta
+## Other PowerShots: 0.1.3 Beta
 
 > [!WARNING]
-> **For testers. No camera has finished a develop with the module yet.** With `v0.1.0-alpha.1`, testers on the S95 and the G15 opened M-Film, loaded a film and counted frames; the develop then stopped, on the S95 for lack of memory ([#2](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/2)), on the G15 while saving ([#5](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/5)). `0.1.2 Beta` has a fix for each, checked on a PC only.
-> - **Use a spare SD card** and back up your photos first. M-Film opens `.CR2` files read-only and writes only its own files.
-> - **Set Canon File Numbering to `Continuous`** so frame numbers do not collide across folders.
-> - **Requires CHDK 1.7.0** ("full" trunk build). Checked against build **6358**; newer 1.7.0 builds should load the module (unverified). **CHDK 1.6.x will refuse the module.**
+> **For testers. No real camera has run this version yet:** it has been tested on a computer that plays the part of each of the nine. Use a spare SD card and copy your pictures off it first. M-Film only reads your `.CR2` files.
 
-<p align="center">
-  <img src="docs/images/menu-preview.gif" width="720" alt="M-Film CHDK menu simulation: loading a film roll and developing a Size S JPEG on camera">
-</p>
+<img src="docs/images/core-nine.png" width="100%" alt="M-Film on the nine other PowerShots, drawn on a PC: home, the films, the darkroom and the settings. Above in the look Classic, below in MLite">
 
-### How it works
+- **The same as on the G7 X Mark II:** darkroom, prints, animations, 79 films, 25 languages, and the lens put right in every print.
+- **Two looks:** *Classic*, the pages of the EOS cameras, and *MLite*, the lightest. The G7 X, G5 X and G16 start with *Classic*, the older ones with *MLite*. Change it in Settings > Look.
+- **Not there yet:** the touch screen of the G7 X and G5 X. [One log from such a camera](docs/POWERSHOTS.md#5-what-is-not-there) is enough to add it.
 
-```mermaid
-flowchart LR
-    A["1. Load film<br/>(CHDK ALT menu)"] --> B["2. Shoot RAW<br/>(Canon .CR2)"]
-    B --> C["3. Open M-Film<br/>(sync roll & develop S)"]
-    C --> D["4. Darkrooms on PC<br/>(optional)"]
-```
-
-- **Stability first:** zero animations, instant screen switches, and numeric progress (`Step x of 4` and `%`) only during develop and save. All buttons lock while writing to the card.
-- **Non-destructive:** your `.CR2` files are opened read-only. Developed JPEGs are saved to `MFILM/PRINTS/Rnnn/`, written once from memory; a camera with too little memory for that writes a temporary file (`MF_0101S.TMP`) and renames it.
-- **Standard roll log:** writes `ROLL_nnn.TXT` next to your photos in `DCIM` without ever overwriting an existing roll (`stat()` check; `O_EXCL` where available).
-- **Optional film pack:** without the separate films zip, all eight film choices still work and produce neutral prints.
-
-<p align="center">
-  <img src="docs/images/ui-preview-strip.svg" width="100%" alt="M-Film CHDK on-camera UI preview: Home, Load Film, and Developing screens">
-</p>
+**Install:** a card of 32 GB or less (G12, S95: 2 GB or less) made bootable once with CHDK, the zip with your camera's name copied onto it, its lock switch on LOCK. Every step and all keys: [docs/POWERSHOTS.md](docs/POWERSHOTS.md). Nothing is written into the camera: with the card unlocked it is a plain Canon again.
 
 ### Help us test
 
-If you have one of these cameras, a short spare-card test tells us more than anything we can do on a PC.
-
-| Step | Action | What you need |
-|---|---|---|
-| **1. Download** | Get [0.1.2 Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2-beta) | `mfilm-chdk-0.1.2-beta.zip` + optional `-films.zip` (SHA-256 checksums included) |
-| **2. Install CHDK 1.7.0** | Install the **full** trunk package for your exact model & firmware | [CHDK 1.7.0 Trunk](https://mighty-hoernsche.de/trunk/) (1.6.x will not load `MFILM.FLT`) |
-| **3. Follow the guide** | Run `MFILMPRB.LUA` (`t=0`) in Playback and Record mode first, then load `MFILM.FLT` for your DIGIC family | [docs/TESTING.md](docs/TESTING.md) |
-| **4. Report back** | If a step fails, stop there and report the CHDK build number + logs | [Camera Test Report Form](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml) with `MFILM/MFILM.LOG`, `MFILM/PROBE.LOG`, and `ROLL_nnn.TXT` |
+If you have one of these cameras, a short test on a spare card tells us more than anything we can do on a PC. Go through [the list](docs/POWERSHOTS.md#6-test) and send `MFILM/MFILM.LOG` from the card with the [camera test report form](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml), whether it worked or not.
 
 > [!NOTE]
 > **Darkrooms (optional):** version 0.3.1 and later reads RAW files of the G7 X, G5 X and G15, checked with sample files only. A roll shot with M-Film on a PowerShot has not been tried in it yet.
@@ -97,43 +73,30 @@ If you have one of these cameras, a short spare-card test tells us more than any
 
 ## Cameras
 
-Ten Canon PowerShot models: the G7 X Mark II with its own version, the others with one of the `MFILM.FLT` builds of the Beta. Check your **exact model and firmware** against the [firmware and download-folder table](docs/TESTING.md#2-check-your-camera-model-and-firmware) before choosing a build.
+Look up your **exact model and firmware**; each `DISKBOOT.BIN` is for the firmware named here. How to find yours: [docs/POWERSHOTS.md](docs/POWERSHOTS.md#1-your-camera).
 
-| Camera | Processor | Build | Status & Risk | RAW & Print Area |
-|---|---|---|---|---|
-| **G7 X**, **G5 X** | DIGIC 6 | `d6` | 🧪 Needs tester · **Lower risk (start here)** | 12/14-bit `.CR2`, unsliced · full 3:2 |
-| **G16** | DIGIC 6 | `d6` | 🧪 Needs tester · **Lower risk (start here)** | 12-bit `.CR2`, unsliced · centred 3:2 of 4:3 |
-| **G15**, **S110** | DIGIC 5 | `d45` | 🧪 G15: loads a film and counts frames; saving a print failed, fixed in 0.1.2 Beta, not confirmed ([#5](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/5)). S110 needs a tester · **Medium** | 12-bit `.CR2`, sliced · centred 3:2 of 4:3 |
-| **G1 X**, **SX50 HS** | DIGIC 5 | `d45` | 🧪 Needs tester · **Medium** (may run short of RAM) | 14/12-bit `.CR2`, unsliced · centred 3:2 of 4:3 |
-| **G12**, **S95** | DIGIC 4 | `d45` | 🧪 S95: loads a film and counts frames; too little memory to develop, fixed in 0.1.2 Beta, not confirmed ([#2](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/2)). G12 needs a tester · **Higher risk** (tight RAM, slowest) | 12-bit `.CR2`, sliced · centred 3:2 of 4:3 |
-| **G7 X Mark II** | DIGIC 7 | [0.1.2 Full](#g7-x-mark-ii-012-full); firmware 1.10b / 1.20a: `d7` | ✅ **Full, firmware 1.01**: rolls shot and developed on a camera (1.01b). Do not use the module of `v0.1.0-alpha.1` on this camera: it crashes while saving | 14-bit `.CR2`, unsliced · full 3:2 |
+| Camera | Firmware | Opens with | Looks | Largest print | Tried on a camera |
+|---|---|---|---|---|---|
+| **G7 X Mark II** | 1.01a, 1.01b | Wi-Fi | Touchable, Classic, Dial, MLite | 2736 x 1824 | ✅ **Yes** (1.01b) |
+| **G7 X** | 1.00b, 1.00c, 1.00d | Wi-Fi | Classic, MLite | 2736 x 1824 | 🧪 Needs a tester |
+| **G5 X** | 1.00c, 1.01a - 1.01e, 1.10a | Wi-Fi | Classic, MLite | 2736 x 1824 | 🧪 Needs a tester |
+| **G16** | 1.00h, 1.01a, 1.01b, 1.01c | S | Classic, MLite | 2000 x 1333 | 🧪 Needs a tester |
+| **G15** | 1.00b, 1.00e | S | MLite, Classic | 2000 x 1333 | 🧪 Old module only: saving failed ([#5](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/5)) |
+| **S110** | 1.01b, 1.02b, 1.03a | RING FUNC. | MLite, Classic | 2000 x 1333 | 🧪 Needs a tester |
+| **G1 X** | 1.00e, 1.00f, 1.00g, 1.01a | S | MLite, Classic | 2176 x 1450 | 🧪 Needs a tester |
+| **SX50 HS** | 1.00b, 1.00c | S | MLite, Classic | 2000 x 1333 | 🧪 Needs a tester |
+| **G12** | 1.00c, 1.00e, 1.00f, 1.00g | S | MLite, Classic | 1824 x 1216 | 🧪 Needs a tester |
+| **S95** | 1.00e, 1.00h, 1.00i, 1.00k | S | MLite, Classic | 1824 x 1216 | 🧪 Old module only: too little memory to develop ([#2](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/2)) |
 
-<sub>Prints are always 3:2; on 4:3 sensors M-Film crops the centred 3:2 area and ignores camera aspect settings (1:1 / 16:9 / 4:3).</sub>
-
----
-
-## 8 Film Stocks
-
-0.1.2 Full has [79 films](https://github.com/HNGSeries/mfilm-canon-film-simulation/blob/main/FILMS.md). The Beta has these 8, whose looks are in the optional `mfilm-chdk-0.1.2-beta-films.zip` (unchanged copies of the look tables from M-Film EOS `v0.2.5`; see [scripts/release/LUT-NOTICE.txt](scripts/release/LUT-NOTICE.txt) and [scripts/release/INSTALL-FILMS.txt](scripts/release/INSTALL-FILMS.txt)):
-
-| Film | Process | Look File | Source & Licence |
-|---|---|---|---|
-| **Portra 400** | C-41 | `LOOK00.LUT` | [spektrafilm](https://github.com/andreavolpato/spektrafilm) (CC BY-SA 4.0) |
-| **CineStill 800T** | C-41 | `LOOK01.LUT` | M-Film model (GPL-2.0) |
-| **Ektar 100** | C-41 | `LOOK02.LUT` | [spektrafilm](https://github.com/andreavolpato/spektrafilm) (CC BY-SA 4.0) |
-| **Gold 200** | C-41 | `LOOK03.LUT` | [spektrafilm](https://github.com/andreavolpato/spektrafilm) (CC BY-SA 4.0) |
-| **Superia 400** | C-41 | `LOOK04.LUT` | M-Film model (GPL-2.0) |
-| **Velvia 50** | E-6 | `LOOK05.LUT` | M-Film model (GPL-2.0) |
-| **HP5 Plus** | B&W | `LOOK06.LUT` | M-Film model (GPL-2.0) |
-| **Tri-X 400** | B&W | `LOOK07.LUT` | M-Film model (GPL-2.0) |
+<sub>Prints are always 3:2, like film; from a 4:3 sensor M-Film takes the middle of the picture. Only `.CR2` files count.</sub>
 
 ---
 
-## Limits of the Beta
+## The old module
 
-- **On-camera develop is Size S only:** Mode B outputs `720 × 480`; Mode C falls back to `540 × 360` when memory is tight. Sizes **M** and **L** appear as `IN DEV` and cannot be selected.
-- **Frame counting:** because a CHDK module runs only inside `ALT` mode, it adds new `.CR2` files shot since the film was loaded each time M-Film opens ([docs/chdk-module.md, section 3.1](docs/chdk-module.md#31-frame-counting-review-note-n5)). A live counter while shooting outside `ALT` mode is not part of the module yet.
-- **No on-camera JPEG preview:** screen S10 shows the saved file name and size (`Open the JPEG on a computer to see it.`) to stay within RAM limits.
+Up to [0.1.2 Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2-beta) the nine cameras had a small module, `MFILM.FLT`, inside CHDK 1.7.0's own menu: 8 films, prints of 720 x 480. The M-Film above takes its place. The module is still the only one for a **G7 X Mark II with firmware 1.10 or 1.20**, where nobody has tried it.
+
+No camera has finished a develop with it: with `v0.1.0-alpha.1`, testers on the S95 and the G15 loaded a film and counted frames, and the develop then stopped, on the S95 for lack of memory ([#2](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/2)), on the G15 while saving ([#5](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/5)). Its guide: [docs/TESTING.md](docs/TESTING.md). How it works: [docs/chdk-module.md](docs/chdk-module.md).
 
 ---
 
@@ -141,17 +104,18 @@ Ten Canon PowerShot models: the G7 X Mark II with its own version, the others wi
 
 | Topic | Document |
 |---|---|
-| Module build, card layout, screens, release zips | [docs/chdk-module.md](docs/chdk-module.md) |
-| Size S pipeline, RAM formula, PC results on all ten models | [docs/architecture-s-prototype.md](docs/architecture-s-prototype.md) |
-| Step-by-step tester guide and firmware table | [docs/TESTING.md](docs/TESTING.md) |
+| The old module: build, card layout, screens, zips | [docs/chdk-module.md](docs/chdk-module.md) |
+| The old module: size S pipeline, RAM formula, PC results on all ten models | [docs/architecture-s-prototype.md](docs/architecture-s-prototype.md) |
+| The old module: step-by-step tester guide | [docs/TESTING.md](docs/TESTING.md) |
+| The M-Film core: what is in it, how it is built | [chdk/core/README.md](chdk/core/README.md) |
 | G7 X Mark II: install the M-Film core and test it | [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md) |
-| The same core on the nine others, not released yet | [docs/POWERSHOTS.md](docs/POWERSHOTS.md) |
-| Release notes | [0.1.2 Full](docs/release-notes/v0.1.2.md), [0.1.2 Beta](docs/release-notes/v0.1.2-beta.md), [0.1.0-alpha.1](docs/release-notes/v0.1.0-alpha.1.md) |
+| The same core on the nine others: install and test | [docs/POWERSHOTS.md](docs/POWERSHOTS.md) |
+| Release notes | [0.1.3 Beta](docs/release-notes/v0.1.3-beta.md), [0.1.2 Full](docs/release-notes/v0.1.2.md), [0.1.2 Beta](docs/release-notes/v0.1.2-beta.md), [0.1.0-alpha.1](docs/release-notes/v0.1.0-alpha.1.md) |
 | Making a release | [.github/workflows/release.yml](.github/workflows/release.yml) |
 | Install instructions in the zips | [The core](scripts/release/INSTALL-CORE.txt), [the module](scripts/release/INSTALL.txt) |
 
 <details>
-<summary><strong>Memory thresholds & PC measurements</strong></summary>
+<summary><strong>The old module: memory thresholds & PC measurements</strong></summary>
 <br>
 
 All cameras use the same Mode B memory budget. The G7 X and G5 X are the first cameras to test (details in [docs/architecture-s-prototype.md, section 5](docs/architecture-s-prototype.md#5-feasibility-comparison-powershot-g7-x-vs-powershot-g5-x)). Measured on cameras: 2,492 KB of Canon's heap free on the G15, 378 KB on the S95, which therefore borrows a block for each develop ([section 4.4](docs/architecture-s-prototype.md)).
@@ -183,8 +147,8 @@ Anything below Mode C borrows memory from Canon for one develop, or is refused w
 │   ├── G7XMARKII-TEST.md             # G7 X Mark II: install the core, camera test
 │   ├── POWERSHOTS.md                 # The nine others: the same
 │   ├── chdk-module.md                # MFILM.FLT: build, size, symbols, card layout, screens, release zips, camera checks still open
-│   ├── TESTING.md                    # Step-by-step guide for outside testers
-│   ├── images/                       # README logo, menu simulation GIFs (EN/TH), and static UI preview strips (EN/TH)
+│   ├── TESTING.md                    # The old module: step-by-step guide for outside testers
+│   ├── images/                       # README logo, pictures of the core and of the old module
 │   └── release-notes/                # What each release's page says: v<version>.md
 ├── scripts/
 │   ├── mfilm_probe.lua               # First CHDK Lua script (shipped as MFILMPRB.LUA): model / firmware / RAM / ARAM / EXMEM probe + optional ROLL_001.TXT test
@@ -220,7 +184,7 @@ Anything below Mode C borrows memory from Canon for one develop, or is refused w
 │   └── gen_tables.py                 # Writes src/mfilm_tables.h (stdlib only); --check is part of the tests
 ├── .github/
 │   ├── ISSUE_TEMPLATE/camera-test-report.yml  # GitHub issue form for camera test reports
-│   └── workflows/release.yml         # Tests and builds everything on GitHub; run by hand it publishes the two releases
+│   └── workflows/release.yml         # Tests and builds everything on GitHub; run by hand it publishes a release
 ├── .gitignore
 ├── LICENSE                           # GNU General Public License, version 2 (GPLv2)
 ├── README.md
@@ -248,7 +212,7 @@ These tests run only on a PC.
 </details>
 
 <details>
-<summary><strong>Warning for testers running <code>MFILMPRB.LUA</code> (<code>scripts/mfilm_probe.lua</code>)</strong></summary>
+<summary><strong>The old module: warning for testers running <code>MFILMPRB.LUA</code> (<code>scripts/mfilm_probe.lua</code>)</strong></summary>
 <br>
 
 - **Default (`t=0`):** the script only measures and logs to `A/MFILM/PROBE.LOG`. It does not write a roll file.
@@ -263,7 +227,7 @@ These tests run only on a PC.
 <summary><strong>Not yet tested on real camera hardware (Gate C checklist)</strong></summary>
 <br>
 
-For the Beta's module (0.1.2 Full: [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md)). Testers have loaded it, run the probe and counted frames on the S95 and the G15; the rest has not been tested on real hardware. See the full list in [docs/architecture-s-prototype.md, section 7](docs/architecture-s-prototype.md#7-not-yet-tested-on-a-real-camera).
+For the old module (the M-Film core: [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md) and [docs/POWERSHOTS.md](docs/POWERSHOTS.md)). Testers have loaded it, run the probe and counted frames on the S95 and the G15; the rest has not been tested on real hardware. See the full list in [docs/architecture-s-prototype.md, section 7](docs/architecture-s-prototype.md#7-not-yet-tested-on-a-real-camera).
 
 - Running `MFILMPRB.LUA` (`scripts/mfilm_probe.lua`) on the other cameras to measure real free memory (`system`, `ARAM`, `EXMEM`) in Playback and Record mode.
 - File behavior on DryOS: `O_EXCL` / `O_APPEND` and renaming `.TMP` / `.OLD` 8.3 files on a real SD card.
