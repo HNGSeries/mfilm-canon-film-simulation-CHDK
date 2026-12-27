@@ -4,12 +4,12 @@ M-Film CHDK @VERSION@ film looks (optional add-on)
 This zip holds the film look tables for M-Film CHDK @VERSION@
 (mfilm-chdk-@TAG@.zip, on the same release page):
 
-    https://github.com/HNGSeries/mfilm-chdk/releases/tag/v@TAG@
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v@TAG@
 
 Without these tables M-Film develops every film as a neutral print. With
 them, a print gets the look of the film loaded in the roll. The same files
-work on every supported camera. Like M-Film CHDK itself, they have never
-been used on a real camera.
+work on every supported camera. They have not been used on a camera of this
+beta yet.
 
 
 1. Install

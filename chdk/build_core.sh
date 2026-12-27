@@ -13,7 +13,7 @@
 #   2. build CHDK's boot code, stubs and wrappers with chdk/core/*.c and the film OS (makefile_sub.inc)
 #   3. check: no unresolved symbol, no soft-float, libm or 64-bit helper in this repository's code
 #   4. out_dir/card: DISKBOOT.BIN (encoded as the camera's boot ROM wants it), MFILM/DATA (fonts, films,
-#      canisters, labels, languages, made here from the film OS's sources), licences
+#      canisters, labels, languages, made here from the film OS's sources), licences, INSTALL-MFILM.txt
 #   5. with MF_CARD_DIR (an unpacked release zip of M-Film for the EOS M, which has the film tables in
 #      ML/DARKROOM and the sample photographs in ML/SAMPLES): those too, and
 #      out_dir/MFilm-G7X2-<version>-Full-<git hash>.zip to unpack onto a card
@@ -109,6 +109,9 @@ LIC="$OUT/card/MFILM/LICENSES"
 mkdir -p "$LIC"
 cp "$REPO/LICENSE" "$LIC/LICENSE.txt"
 cp "$REPO/licenses/CORE-NOTICE.txt" "$LIC/"
+MF_VER="$(sed -n 's/^#define MF_VERSION_NUM *"\([^"]*\)".*/\1/p' "$REPO/src/mfilm_config.h" | tr -d '\r')"
+tr -d '\r' < "$REPO/scripts/release/INSTALL-G7X2.txt" |
+    sed -e "s/@VERSION@/$MF_VER/g" -e "s/@GIT@/$GIT_HASH/g" -e 's/$/\r/' > "$OUT/card/INSTALL-MFILM.txt"
 
 # ---- 5. film tables, samples and zip ----
 if [ -n "${MF_CARD_DIR:-}" ]; then
@@ -117,7 +120,6 @@ if [ -n "${MF_CARD_DIR:-}" ]; then
     cp "$MF_CARD_DIR"/ML/data/FOSQR.BIN "$D/"
     cp "$MF_CARD_DIR"/ML/SAMPLES/F*.BMP "$OUT/card/MFILM/SAMPLES/"
     cp "$MF_CARD_DIR"/{THIRD_PARTY,SPEKTRAFILM_LICENSE,SPEKTRAFILM_CHANGELOG}.txt "$LIC/"
-    MF_VER="$(sed -n 's/^#define MF_VERSION_NUM *"\([^"]*\)".*/\1/p' "$REPO/src/mfilm_config.h" | tr -d '\r')"
     ZIP="$OUT/MFilm-G7X2-$MF_VER-Full-$GIT_HASH.zip"
     rm -f "$ZIP"
     (cd "$OUT/card" && "$PY" -c 'import shutil, sys; shutil.make_archive(sys.argv[1], "zip", ".")' "${ZIP%.zip}")

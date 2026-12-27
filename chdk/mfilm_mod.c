@@ -651,11 +651,14 @@ static void poll_develop(void) {
     if (w_res.unknown_camera) log_camera(w_res.model, w_cr2);
     /* "MEM sys-free-kb <at start> <lowest seen during the develop>" */
     log_line("MEM", "sys-free-kb", (int)(w_sys_start / 1024u), (int)(w_sys_min / 1024u));
-    if (w_res.err != MF_ERR_NONE) log_line(mf_err_code(w_res.err), w_cr2, (int)w_res.peak_ram_bytes, w_res.mode_used);
-    /* "SAVE step <n> <1: one write from RAM, 0: .TMP + rename>" (n: mf_dev_result_t.save_step) */
-    if (w_res.err == MF_ERR_SAVE) log_line("SAVE", "step", w_res.save_step, w_req.jpg_ram != NULL);
-    else if (w_res.err == MF_ERR_NONE && !w_res.canceled) log_line("SAVE", w_req.jpg_ram ? "ram" : "rename", (int)w_res.jpg_bytes, 0);
-    else if (!w_res.canceled) log_line("OK", w_out, (int)w_res.peak_ram_bytes, w_res.mode_used);
+    if (w_res.err != MF_ERR_NONE) {
+        log_line(mf_err_code(w_res.err), w_cr2, (int)w_res.peak_ram_bytes, w_res.mode_used);
+        /* "SAVE step <n> <1: one write from RAM, 0: .TMP + rename>" (n: mf_dev_result_t.save_step) */
+        if (w_res.err == MF_ERR_SAVE) log_line("SAVE", "step", w_res.save_step, w_req.jpg_ram != NULL);
+    } else if (!w_res.canceled) {
+        log_line("SAVE", w_req.jpg_ram ? "ram" : "rename", (int)w_res.jpg_bytes, 0);
+        log_line("OK", w_out, (int)w_res.peak_ram_bytes, w_res.mode_used);
+    }
     mf_menu_finish_dev(&g_st, w_res.err, w_res.canceled, w_out);
 }
 

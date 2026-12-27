@@ -1,15 +1,22 @@
-M-Film CHDK @VERSION@ (build @GIT@) - public test release
+M-Film CHDK @VERSION@ (build @GIT@) - for testers
 =====================================================================
 
-THIS BUILD HAS NEVER RUN ON A REAL CAMERA. You are one of the first people
-to try it. Use a spare SD card, copy your pictures off the card first, and
-use it at your own risk. Nobody from the M-Film team is with you, so the
-log files below are how we see what happened.
+THIS IS A BETA FOR TESTERS. On the S95 and the G15 the version before it
+opened, loaded a film and counted frames, but could not finish a develop.
+This one has a fix for each of the two, and NO CAMERA HAS TRIED THE FIXES
+YET. On the other cameras nothing has been tried. Use a spare SD card, copy
+your pictures off the card first, and use it at your own risk. The log
+files below are how we see what happened.
+
+PowerShot G7 X MARK II with firmware 1.01: do not use this zip. It has its
+own version, @NUM@ Full, which needs no CHDK menu:
+
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v@NUM@
 
 Release page (downloads, notes, source code):
-    https://github.com/HNGSeries/mfilm-chdk/releases/tag/v@TAG@
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v@TAG@
 Full test guide, step by step:
-    https://github.com/HNGSeries/mfilm-chdk/blob/v@TAG@/docs/TESTING.md
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/blob/v@TAG@/docs/TESTING.md
 
 
 1. What you need
@@ -20,7 +27,8 @@ a) One of these cameras, and the folder of this zip that goes with it:
    Folder in this zip                          Cameras
    DIGIC4-5_G12_S95_G15_S110_G1X_SX50HS        G12, S95, G15, S110, G1 X, SX50 HS
    DIGIC6_G7X_G5X_G16                          G7 X, G5 X, G16
-   DIGIC7_G7XMARKII                            G7 X Mark II
+   DIGIC7_G7XMARKII_FW110B_120A                G7 X Mark II, firmware 1.10b
+                                               and 1.20a only (see above)
 
 b) CHDK 1.7.0 ("trunk" / development build), "full" package, for your
    camera AND its firmware version:
@@ -37,8 +45,8 @@ b) CHDK 1.7.0 ("trunk" / development build), "full" package, for your
 
    Camera          Firmware
    G7 X            100b 100c 100d
-   G7 X Mark II    101a 101b 110b 120a   (CHDK marks these BETA, 120a ALPHA;
-                                         101b uses the 101a build)
+   G7 X Mark II    110b 120a   (CHDK marks 110b BETA, 120a ALPHA; with 101a
+                               or 101b use M-Film @NUM@ Full instead)
    G5 X            100c 101a 101b 101c 101d 101e 110a
    G16             100h 101a 101b 101c
    G15             100b 100e
@@ -94,8 +102,7 @@ c) It writes MFILM/PROBE.LOG on the card. The first line says which M-Film
 -------------
 
 a) Open it: ALT mode, MENU (CHDK menu), Miscellaneous, Tools, M-Film.
-   This menu path comes from the CHDK source code and has not been
-   confirmed on a camera yet; if M-Film is somewhere else, tell us where.
+   If M-Film is somewhere else on your camera, tell us where.
    The bottom of the Home screen shows the build, for example
    "M-Film @VERSION@ d6 @GIT@". Please put that line in your report.
 b) Load film: choose a film and 24 or 36 exposures.
@@ -115,7 +122,7 @@ d) Darkroom: pick the roll and a frame and develop it at size S
 
 Open a camera test report (a GitHub account is needed):
 
-    https://github.com/HNGSeries/mfilm-chdk/issues/new?template=camera-test-report.yml
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml
 
 and attach these files from the card:
 
@@ -134,8 +141,8 @@ you are happy to share those pictures publicly.
 6. Known limits of this test build
 ----------------------------------
 
-- It has never run on a camera. It may hang or show errors. If the camera
-  hangs, take the battery out. M-Film only reads your pictures and RAW
+- No camera has finished a develop with it yet. It may hang or show errors.
+  If the camera hangs, take the battery out. M-Film only reads your pictures and RAW
   files; it writes its own files (roll logs, MFILM folder, prints) only.
 - No live frame counter while shooting; the count updates when M-Film opens.
 - Only .CR2 RAW files count as frames.
@@ -145,11 +152,11 @@ you are happy to share those pictures publicly.
 - Frame times in the roll log come from the picture files' dates, so they
   depend on the camera clock.
 - Only size S can be developed; M and L are locked ("IN DEV").
-- How long a develop takes on a camera is unknown; expect older DIGIC 4/5
-  cameras to be slower. Please note the time in your report.
-- Darkrooms on a computer: the latest public Darkrooms release (app-v0.3.0)
-  cannot read compact camera files yet, so importing a roll there is not
-  part of this test.
+- A develop took about 2 minutes a frame on a G15. How long it takes on the
+  other cameras is unknown. Please note the time in your report.
+- Darkrooms on a computer (0.3.1 and later) reads RAW files of the G7 X,
+  G5 X and G15, checked with sample files only. A roll shot with this beta
+  has not been tried in it.
 
 
 7. Remove

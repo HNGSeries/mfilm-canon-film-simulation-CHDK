@@ -1,0 +1,130 @@
+name: M-Film builds and releases
+
+# Tests M-Film and builds the zips, from source, on a pull request and on a push to main. They are kept
+# as the artifact "M-Film-release".
+#
+# To release: set the version in src/mfilm_config.h and scripts/mfilm_probe.lua, write
+# docs/release-notes/v<version>.md and v<version>-beta.md, merge, then
+#   Actions > "M-Film builds and releases" > Run workflow, on main, with the version in the box (0.1.2).
+# It publishes two releases of that commit:
+#   v<version>        G7 X Mark II, the full version (chdk/build_core.sh); GitHub's "latest"
+#   v<version>-beta   the module for the other PowerShots (scripts/make_release.sh); a pre-release
+# With the box empty it only tests and builds.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, as in src/mfilm_config.h (leave empty to only build)"
+        required: false
+        default: ""
+  push:
+    branches: ["main"]
+    paths: ["chdk/**", "src/**", "scripts/**", "tests/**", "tools/**", "licenses/**", ".github/workflows/release.yml"]
+  pull_request:
+    paths: ["chdk/**", "src/**", "scripts/**", "tests/**", "tools/**", "licenses/**", ".github/workflows/release.yml"]
+
+permissions:
+  contents: read
+
+env:
+  # What is built against, each by its commit or SHA-256. The first two are also in chdk/build_core.sh.
+  CHDK_REV: 3d8aa1082ed57a04efa556103e49da751ba1e44c
+  EOS_REV: 47b0a57e6b25d59237a09361ee162aab05e5334d
+  GCC_URL: https://github.com/xpack-dev-tools/arm-none-eabi-gcc-xpack/releases/download/v10.3.1-2.3/xpack-arm-none-eabi-gcc-10.3.1-2.3-linux-x64.tar.gz
+  GCC_SHA: 559dcf1c2dfddac513110fe23da0ef254032c09967eaa901f075515d51818719
+  # film tables and sample photographs of the core; the 8 tables of the module's films zip
+  EOS_ZIP_URL: https://github.com/HNGSeries/mfilm-canon-film-simulation/releases/download/v0.3.0/mfilm-eosm-202-0.3.0.zip
+  EOS_ZIP_SHA: 772b0ceb88249508f26ea9d72628c0d336a3b79eee0186e437cd1661a50e5753
+  TABLES_URL: https://github.com/HNGSeries/mfilm-canon-film-simulation/releases/download/v0.2.5/mfilm-0.2.5-tables.zip
+  TABLES_SHA: 8d7822aacae61e70423092b6ce03c642b0c9ff08a6798a2afcee11951aedad77
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The version, the same everywhere
+        id: v
+        env:
+          WANT: ${{ inputs.version }}
+        run: |
+          v=$(sed -n 's/^#define MF_VERSION_NUM *"\([^"]*\)".*/\1/p' src/mfilm_config.h)
+          grep -q "^local MF_VERSION = \"$v Beta\"" scripts/mfilm_probe.lua || { echo "scripts/mfilm_probe.lua is not $v Beta"; exit 1; }
+          if [ -n "$WANT" ]; then
+            [ "$WANT" = "$v" ] || { echo "asked for $WANT, but src/mfilm_config.h says $v"; exit 1; }
+            [ "$GITHUB_REF" = refs/heads/main ] || { echo "releases are made from main, not $GITHUB_REF"; exit 1; }
+            for f in "docs/release-notes/v$v.md" "docs/release-notes/v$v-beta.md"; do [ -s "$f" ] || { echo "$f is missing"; exit 1; }; done
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "hash=$(git rev-parse HEAD | cut -c1-7)" >> "$GITHUB_OUTPUT"
+      - name: Compiler, CHDK, M-Film for Canon EOS and its files
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1
+          python -m pip install -q numpy pillow
+          mkdir "$HOME/b"; cd "$HOME/b"
+          get() { curl -sSfL --retry 3 -o "$2" "$1"; echo "$3  $2" | sha256sum -c -; }
+          get "$GCC_URL" gcc.tar.gz "$GCC_SHA"
+          get "$EOS_ZIP_URL" eosm.zip "$EOS_ZIP_SHA"
+          get "$TABLES_URL" tables.zip "$TABLES_SHA"
+          tar -xzf gcc.tar.gz
+          unzip -q eosm.zip -d eosm
+          unzip -q tables.zip -d tables
+          at() { git init -q "$1"; git -C "$1" fetch -q --depth 1 "$2" "$3"; git -C "$1" checkout -q FETCH_HEAD; }
+          at chdk https://github.com/eoschdk/trunk.git "$CHDK_REV"
+          at eos https://github.com/HNGSeries/mfilm-canon-film-simulation.git "$EOS_REV"
+          echo "$HOME/b/xpack-arm-none-eabi-gcc-10.3.1-2.3/bin" >> "$GITHUB_PATH"
+          { echo "CHDK_SRC=$HOME/b/chdk"; echo "MFILM_EOS=$HOME/b/eos"; echo "MF_CARD_DIR=$HOME/b/eosm"; echo "MF_LUT_DIR=$HOME/b/tables"; } >> "$GITHUB_ENV"
+      # the module's tests, the core against a pretend camera in all its looks, and its prints
+      - name: Tests
+        run: python tests/run_pc_tests.py
+      - name: Build what is released
+        env:
+          MF_GIT_HASH: ${{ steps.v.outputs.hash }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          bash scripts/make_release.sh "$HOME/b/module"
+          bash chdk/build_core.sh "$HOME/b/core"
+          mkdir -p out/full out/beta
+          cp "$HOME/b/module/mfilm-chdk-$V-beta"{,-films}.zip{,.sha256} out/beta/
+          cp "$HOME/b/core/MFilm-G7X2-$V-Full-$MF_GIT_HASH.zip" "out/full/MFilm-G7X-Mark-II-$V-Full.zip"
+          (cd out/full && sha256sum "MFilm-G7X-Mark-II-$V-Full.zip" > "MFilm-G7X-Mark-II-$V-Full.zip.sha256")
+          ls -l out/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: M-Film-release
+          path: out
+          if-no-files-found: error
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+
+  release:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.version != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: M-Film-release
+          path: out
+      # The beta first: the full one links to it, and has to be the newest when it becomes "latest"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "v$V-beta" out/beta/* --target "$GITHUB_SHA" --prerelease \
+            --title "M-Film $V Beta: G7 X, G5 X, G16, G15, S110, G1 X, SX50 HS, G12, S95" \
+            --notes-file "docs/release-notes/v$V-beta.md"
+          gh release create "v$V" out/full/* --target "$GITHUB_SHA" --latest \
+            --title "M-Film $V Full: PowerShot G7 X Mark II" \
+            --notes-file "docs/release-notes/v$V.md"

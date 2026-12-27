@@ -1,0 +1,92 @@
+M-Film @VERSION@ Full (build @GIT@) for the Canon PowerShot G7 X Mark II
+=====================================================================
+
+ONLY for the PowerShot G7 X MARK II with firmware 1.01 (1.01a or 1.01b).
+It does not start on any other camera or firmware. Other PowerShots, and a
+G7 X Mark II with firmware 1.10 or 1.20: use M-Film @VERSION@ Beta,
+
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v@VERSION@-beta
+
+Nothing is written into the camera. Everything is on the SD card.
+
+
+1. What you need
+----------------
+
+- A card of 32 GB or less, formatted in the camera (FAT32). The camera does
+  not start from a larger card, which is normally exFAT.
+- Copy your pictures off the card first.
+- The firmware version: take a JPEG, copy it to a computer unedited, and
+  read the Canon EXIF tag "Firmware Revision", for example with ExifTool:
+      exiftool -FirmwareRevision IMG_0001.JPG
+  1.01 rev 1.00 is 1.01a, 1.01 rev 2.00 is 1.01b. Do NOT update the
+  camera's firmware for this: nobody is known to have gone back to 1.01.
+
+
+2. Let the card start the camera (once, and again after a format)
+-----------------------------------------------------------------
+
+a) Get the CHDK 1.7.0 "full" package for "g7x2", firmware "101a" (it is
+   the one for 1.01b too):  https://mighty-hoernsche.de/trunk/
+   Copy only its file PS.FI2 to the top level of the card. Card UNLOCKED.
+b) Turn the camera on with the PLAYBACK button. MENU, last item,
+   "Firm Update...", confirm. CHDK starts. (It may say "MISSING MODULES":
+   that does not matter.)
+c) Press Wi-Fi, then MENU > Miscellaneous Stuff > SD Card >
+   Make Card Bootable... until it says "Finished". Turn the camera off.
+
+
+3. Copy M-Film
+--------------
+
+a) Copy everything in this zip to the top level of the card. Afterwards
+   DISKBOOT.BIN and the MFILM folder lie there, not in a folder of their own.
+   To update: the same; replace the files. Rolls and prints stay.
+b) Slide the card's lock switch to LOCK. That makes the camera start from
+   it. M-Film and Canon still save to it.
+c) Canon's menu: image quality RAW or RAW + JPEG, File Numbering
+   Continuous, Touch Operation on.
+d) Turn the camera on. "M-FILM  WI-FI" shows for 3 seconds. Press Wi-Fi.
+
+
+4. Use it
+---------
+
+- Load a film, shoot, then Darkroom > develop. Prints are JPEG files in
+  MFILM/PRINTS/<day>/ on the card. Your RAW files are only read.
+- Every button on the screen names its key; a finger does the same.
+- Settings > Look: Touchable, Classic, Dial, MLite.
+- Settings > Print size: Small (about 15 s a frame), Medium, Large.
+- If the camera hangs, take the battery out.
+
+All keys and gestures, and what to do when something does not work:
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/blob/v@VERSION@/docs/G7XMARKII-TEST.md
+
+
+5. A plain Canon camera again
+-----------------------------
+
+- For now: slide the card's switch back to UNLOCKED, or use another card.
+- For good: copy DCIM and MFILM/PRINTS to a computer, unlock the card and
+  format it in the camera.
+
+
+6. Tell us
+----------
+
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml
+
+Attach MFILM/MFILM.LOG from the card, and a photo of the screen when it looks
+wrong.
+
+
+7. Licence
+----------
+
+Free software under the GNU General Public License, version 2, without any
+warranty: MFILM/LICENSES/LICENSE.txt. CORE-NOTICE.txt there says what it is
+made of; most film tables are under CC BY-SA 4.0 (THIRD_PARTY.txt). Source:
+
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/tree/v@VERSION@
+
+M-Film is not made or approved by Canon.

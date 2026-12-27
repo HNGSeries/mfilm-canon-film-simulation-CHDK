@@ -1,6 +1,8 @@
-# Testing M-Film CHDK v0.1.0-alpha.1 on your camera
+# Testing M-Film CHDK 0.1.2 Beta on your camera
 
-Thank you for testing. **This build has never run on a real camera.** You are one of the first people to try it, and nobody from the M-Film team is with you. The log files and your notes are how we find out what happened, so please follow the steps in order and write down what you see.
+Thank you for testing. **No camera has finished a develop with this module yet.** Testers of the version before it could open M-Film, load a film and count frames; then the develop stopped, on the S95 for lack of memory ([#2](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/2)) and on the G15 while saving ([#5](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/5)). This version has a fix for each, checked on a PC only. The log files and your notes are how we find out what happened, so please follow the steps in order and write down what you see.
+
+> **PowerShot G7 X Mark II with firmware 1.01:** this guide is not for you. That camera has its own version, [0.1.2 Full](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2), without CHDK's menus: [G7XMARKII-TEST.md](G7XMARKII-TEST.md).
 
 ## Contents
 
@@ -38,7 +40,7 @@ M-Film needs **CHDK 1.7.0** ("trunk" / development build, "full" package) made f
 | Camera | Firmware versions with a CHDK 1.7.0-6358 build | M-Film folder in the zip |
 |---|---|---|
 | G7 X | 100b, 100c, 100d | `DIGIC6_G7X_G5X_G16` |
-| G7 X Mark II | 101a, 101b, 110b, 120a (CHDK marks these BETA; 120a ALPHA; 101b uses the 101a build). Full test plan: [G7XMARKII-TEST.md](G7XMARKII-TEST.md) | `DIGIC7_G7XMARKII` |
+| G7 X Mark II | 110b, 120a (CHDK marks 110b BETA and 120a ALPHA). **With 101a or 101b use [0.1.2 Full](G7XMARKII-TEST.md) instead** | `DIGIC7_G7XMARKII_FW110B_120A` |
 | G5 X | 100c, 101a, 101b, 101c, 101d, 101e, 110a | `DIGIC6_G7X_G5X_G16` |
 | G16 | 100h, 101a, 101b, 101c | `DIGIC6_G7X_G5X_G16` |
 | G15 | 100b, 100e | `DIGIC4-5_G12_S95_G15_S110_G1X_SX50HS` |
@@ -54,8 +56,8 @@ M-Film needs **CHDK 1.7.0** ("trunk" / development build, "full" package) made f
 
 ### 3.1 Download
 
-- M-Film test build: `mfilm-chdk-0.1.0-alpha.1.zip` from the [v0.1.0-alpha.1 release page](https://github.com/HNGSeries/mfilm-chdk/releases/tag/v0.1.0-alpha.1).
-- Film looks (optional): `mfilm-chdk-0.1.0-alpha.1-films.zip` from the same page (see section 3.3).
+- M-Film test build: `mfilm-chdk-0.1.2-beta.zip` from the [v0.1.2-beta release page](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2-beta).
+- Film looks (optional): `mfilm-chdk-0.1.2-beta-films.zip` from the same page (see section 3.3).
 - Check the download. Each zip has a `.sha256` file next to it on the release page with its SHA-256. Inside each zip, `SHA256SUMS.txt` lists the SHA-256 of every file.
 - CHDK 1.7.0, "full" package, for your camera and firmware: <https://mighty-hoernsche.de/trunk/>. Note the build number it shows (for example 6358); you will need it for the report.
 
@@ -77,7 +79,7 @@ CHDK/MODULES/MFILM.FLT
 CHDK/SCRIPTS/MFILMPRB.LUA
 ```
 
-**Film looks (optional).** The main zip has no film look tables, so every film develops as a neutral print. To test the looks, also copy the `MFILM` folder of `mfilm-chdk-0.1.0-alpha.1-films.zip` to the root of the card. Afterwards the card also has `MFILM/LUT/LOOK00.LUT` to `MFILM/LUT/LOOK07.LUT`. The `INSTALL.txt` in that zip lists which film uses which table. A missing table gives a neutral print; a damaged one stops the develop with an error, so copy the files unchanged.
+**Film looks (optional).** The main zip has no film look tables, so every film develops as a neutral print. To test the looks, also copy the `MFILM` folder of `mfilm-chdk-0.1.2-beta-films.zip` to the root of the card. Afterwards the card also has `MFILM/LUT/LOOK00.LUT` to `MFILM/LUT/LOOK07.LUT`. The `INSTALL.txt` in that zip lists which film uses which table. A missing table gives a neutral print; a damaged one stops the develop with an error, so copy the files unchanged.
 
 ### 3.4 Camera settings
 
@@ -108,13 +110,13 @@ Do the steps in order. After each step, note **pass** or **fail**. If a step fai
 ### Step 1: Open the M-Film menu
 
 1. Enter ALT mode, press **MENU** (CHDK menu), then go to **Miscellaneous → Tools → M-Film**.
-   This menu path comes from the CHDK source code and has not been confirmed on a camera yet. If M-Film is somewhere else, note where you found it in your report.
+   If M-Film is somewhere else on your camera, note where you found it in your report.
 2. Look at the Home screen.
 
 **Expected:**
 
 - M-Film opens and shows its Home screen.
-- The bottom of the screen shows the build line, for example `M-Film 0.1.0-alpha.1 d6 <build id>`. **Copy this line exactly into your report.**
+- The bottom of the screen shows the build line, for example `M-Film 0.1.2 Beta d6 <build id>`. **Copy this line exactly into your report.**
 - Pressing **MENU** closes M-Film and returns to CHDK.
 - `MFILM/MFILM.LOG` now exists on the card, starting with a `START` line (M-Film build, camera, firmware, CHDK build).
 
@@ -158,7 +160,7 @@ Do the steps in order. After each step, note **pass** or **fail**. If a step fai
 - The original `.CR2` file is unchanged (same size and date as before).
 - If the size screen shows **"Unknown camera: colours may be wrong."**, the camera model in the RAW file is not one M-Film knows. The develop still runs. Please mention it in your report; after the develop, `MFILM.LOG` has a `W-CAMERA` line with the model.
 
-**Fail if:** the camera hangs (wait at least 2 minutes before you call it a hang), an error appears, or the JPG does not open on your computer.
+**Fail if:** the camera hangs (a frame took about 2 minutes on a G15: wait at least 5 before you call it a hang), an error appears, or the JPG does not open on your computer.
 
 If this works, develop **five frames in a row** and note any slowdown, errors or hangs.
 
@@ -176,9 +178,7 @@ If this works, develop **five frames in a row** and note any slowdown, errors or
 
 ### Step 6: Check the roll on a computer
 
-Importing the roll into Darkrooms is optional and not part of this test: the latest public Darkrooms release (app-v0.3.0, 2 December 2026) cannot read compact camera files yet. Check the roll log by hand instead.
-
-For now:
+Importing the roll into Darkrooms is optional and not part of this test: Darkrooms 0.3.1 and later reads RAW files of the G7 X, G5 X and G15, checked with sample files only, and no roll shot with this module has been tried in it. Check the roll log by hand:
 
 1. Copy `DCIM/<folder>/ROLL_nnn.TXT` and the `.CR2` files from Steps 3 and 5 to your computer.
 2. Open `ROLL_nnn.TXT` in a text editor.
@@ -187,7 +187,7 @@ For now:
 
 ## 6. What to send us
 
-Open a [**Camera test report**](https://github.com/HNGSeries/mfilm-chdk/issues/new?template=camera-test-report.yml) issue on GitHub (a GitHub account is needed) and fill in the form. Attach these files from the card:
+Open a [**Camera test report**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml) issue on GitHub (a GitHub account is needed) and fill in the form. Attach these files from the card:
 
 | File | What it is |
 |---|---|
@@ -232,21 +232,20 @@ To remove CHDK too, follow the CHDK documentation for your camera (usually: form
 
 ## 9. Known limits of this test build
 
-- It has never run on a camera. It may hang or show errors.
+- No camera has finished a develop with it yet. It may hang or show errors.
 - There is no live frame counter while you shoot; the count updates when M-Film opens.
 - Only `.CR2` RAW files count as frames.
 - A roll loaded with an older M-Film build is not counted automatically.
 - Changing or formatting the card in the middle of a roll breaks the count for that roll.
 - Frame times in the roll log come from the picture files' dates, so they depend on the camera clock.
 - Only size S can be developed; M and L are locked ("IN DEV").
-- Develop speed on a camera is unknown; older DIGIC 4/5 cameras are expected to be slower.
+- A develop took about 2 minutes a frame on a G15; the other cameras have not been timed.
 - Screen colours and button mapping are provisional and may look or feel wrong, especially on DIGIC 4/5 cameras.
-- The menu path to M-Film comes from the CHDK source code and is not confirmed on a camera.
 - The module was checked on a PC against CHDK 1.7.0 build 6358 only. A later 1.7.0 build should load it, but that is not checked.
-- The latest public Darkrooms (app-v0.3.0) cannot read compact camera files yet.
+- Rolls shot with this module have not been tried in Darkrooms yet.
 
 ## Licence
 
-M-Film CHDK is free software under the GNU General Public License, version 2 (see `LICENSE.txt` in the zip). CHDK is also GPL-2.0. The complete source code of this build is the tag [v0.1.0-alpha.1](https://github.com/HNGSeries/mfilm-chdk/tree/v0.1.0-alpha.1) of this repository; the release page also offers it as "Source code" archives.
+M-Film CHDK is free software under the GNU General Public License, version 2 (see `LICENSE.txt` in the zip). CHDK is also GPL-2.0. The complete source code of this build is the tag [v0.1.2-beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/tree/v0.1.2-beta) of this repository; the release page also offers it as "Source code" archives.
 
 The optional film looks have their own licences: `LOOK00`, `LOOK02` and `LOOK03` are derived from spektrafilm and licensed CC BY-SA 4.0; the other five are M-Film's own (GPL-2.0). `LUT-NOTICE.txt` in the films zip gives the origin and licence of each file.
