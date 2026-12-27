@@ -17,22 +17,29 @@
 #ifndef _fos_touch_h_
 #define _fos_touch_h_
 
+#include "mf_camera.h"
 #include "fos_ui.h"
 
 /* FS_LOOK, as the card keeps it: 0 is the camera's own first one, and the numbers never change */
 enum { LOOK_FIRST, LOOK_TOUCHABLE, LOOK_DIAL, LOOK_CLASSIC, LOOK_LITE, LOOKS };
 /* mf_port.c: the kind of camera says which looks there are, in the order they are offered; the first is the
- * one it starts with */
-enum { CAMERA_TOUCH, CAMERA_LOW_RAM };
+ * one it starts with. With a touch screen: all four. Without one: Classic and MLite, and which of the two comes
+ * first is whether the camera is an old and slow one (CAMERA_LOW_RAM) */
+enum { CAMERA_TOUCH, CAMERA_LOW_RAM, CAMERA_KEYS };
 int  fos_port_kind(void);
 int  ui_look_at(int k);                                 /* the k-th look, 0 after the last */
 int  ui_look(void);                                     /* the one set */
 const char *ui_look_name(int look);
 const char *ui_look_note(int look);
 extern int ui_look_now;                                 /* the one on the screen: it changes with the next page */
-#define ui_dial_look()  (ui_look_now == LOOK_DIAL)
 #define ui_eos()        (ui_look_now == LOOK_CLASSIC)
+#if MF_TOUCH
+#define ui_dial_look()  (ui_look_now == LOOK_DIAL)
 #define ui_lite()       (ui_look_now == LOOK_LITE)
+#else                                                   /* so that the two others are not even in the program */
+#define ui_dial_look()  0
+#define ui_lite()       (!ui_eos())
+#endif
 
 /* fos_tfont.c: Barlow Condensed 42, 35, 28 and 118 (digits), Barlow Bold 32 and SemiBold 23 */
 extern const struct fos_font fos_font_c42, fos_font_c35, fos_font_c28, fos_font_n118, fos_font_b32, fos_font_s23;
@@ -165,6 +172,9 @@ int  ui_can_put(int film, int exposures, int cx, int floor, int scale, int dy, i
 void ui_can_sprites_free(void);                         /* ui_cans_free calls it */
 void ui_can_done(int film);                             /* fos_shelf.c: the label can go */
 void ui_can_shadow(int cx, int y, int rx, int ry, int strength);        /* fos_shelf.c: under one, on cv */
+
+/* mf_screen.c: its copy of the screen, FOS_W x FOS_H, to be drawn on in place of a canvas */
+uint8_t *fos_port_screen(void);
 
 /* ---- pictures in their own colours ----
  *

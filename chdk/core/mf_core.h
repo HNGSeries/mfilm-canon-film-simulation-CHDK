@@ -4,6 +4,7 @@
 
 #include "mfilm_config.h"
 #include "mfilm_fmt.h"
+#include "mf_camera.h"
 
 struct fos_roll;
 struct fos_touch;
@@ -43,9 +44,10 @@ int mf_screen_init(void);
 void mf_screen_dirty(int y0, int y1);
 void mf_screen_flush(void);             /* what changed goes to the screen */
 void mf_screen_clear(void);             /* all of it Canon's again, at once */
+void mf_screen_film_os(int on);         /* it opens / has closed: the screen is empty */
 int mf_screen_ready(void);              /* Canon's screen has started: something can be drawn */
 void mf_screen_dim(int on);
-int mf_screen_sharp(int on);            /* 720 x 480 instead of 360 x 240; what it is now */
+int mf_screen_sharp(int on);            /* 720 x 480 instead of 360 x 240; what it is now (MF_PALETTE 0) */
 int mf_screen_is_sharp(void);
 #define MF_SHARP_ALIGN 256              /* mf_screen.c */
 #define MF_SHARP_BYTES (720 * 480 * 4 + 2 * MF_SHARP_ALIGN)
@@ -61,6 +63,7 @@ void mf_card_init(void);                /* the folders of A/MFILM */
 void *mf_read_whole(const char *path, int *size);       /* a file in malloc'ed memory, NULL: none */
 void mf_lab_init(void);                 /* the lab's memory and the sharp screen's, first of all */
 void mf_mem_log(const char *when);
+int mf_mem_hurt(void);                  /* the camera has written into M-Film's own memory */
 void mf_stat_log(void);                 /* how the film OS's animations ran, since the last call */
 extern int mf_last_roll;                /* the highest roll number ever given out, kept with the settings */
 

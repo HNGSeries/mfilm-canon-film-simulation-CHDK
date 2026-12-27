@@ -1,8 +1,9 @@
-/* The M-Film core (chdk/core, src/ and the film OS) running on a PC against a pretend G7 X Mark II: a
- * folder as the card, threads as the camera's tasks, a scripted keyboard, CHDK's RGBA layer, and the
- * camera's memory, handed out by CHDK's own allocator.
+/* The M-Film core (chdk/core, src/ and the film OS) running on a PC against a pretend PowerShot, the one it
+ * was compiled for (a G7 X Mark II, or CAMERA_g15 ...): a folder as the card, threads as the camera's tasks, a
+ * scripted keyboard, CHDK's RGBA layer or Canon's screen of 8 bits a pixel, and the camera's memory, handed out by
+ * CHDK's own allocator.
  *
- *   core_sim CARD_DIR SHOTS_DIR A.CR2 B.CR2 [again | sharp | dial | touch | touch2 | other | keys "W .40 !films ..."]
+ *   core_sim CARD_DIR SHOTS_DIR A.CR2 B.CR2 [again | sharp | dial | touch | touch2 | other | plain | keys "W .40 !films ..."]
  *
  * tests/build_core_sim.sh compiles the core against CHDK's headers and renames every CHDK function it
  * calls to ck_...; those are defined here and in core_sim_ck.c. The run goes through a whole roll the
@@ -11,8 +12,8 @@
  * new card, the sharp screen off and on after the shelf, and a roll developed with a language's file in
  * memory. Those three are in the Classic look. "dial" is a roll of 12 in the look with the dial, from
  * the film to its prints. "touch" is a roll by finger alone in the look with the dial and "touch2" in the
- * Classic look, "other" a firmware M-Film does not know the touch screen of, and "keys" presses and touches
- * what it is given, to look at a page. It fails when a key goes to the wrong side, the wrong screen shows (every
+ * Classic look, "other" a firmware M-Film does not know the touch screen of, "plain" the first day of a camera
+ * without a touch screen, in its own first look, and "keys" presses and touches what it is given, to look at a page. It fails when a key goes to the wrong side, the wrong screen shows (every
  * text drawn is listed), a text is too small or cut short, a file is wrong, memory runs out, or the core
  * calls rename() or remove() (Canon's rename crashes the G7 X Mark II) or writes into A/DCIM. */
 
@@ -50,6 +51,9 @@ int ck_mf_canon_layer_ok = 1, ck_display_needs_refresh, ck_bm_w = 360, ck_bm_h =
 static uint32_t layer[480 * 270];
 unsigned char *ck_chdk_rgba;
 static volatile int refreshes, shutdown_held, led = 1;
+static volatile int exmem_hurt;         /* words of M-Film's memory that Canon's program has written over */
+enum { KEY_DISPLAY = 11, KEY_PRINT = 12, KEY_ERASE = 13, KEY_AE_LOCK = 31, KEY_PLAYBACK = 33, KEY_WIFI = 43 };       /* CHDK keyboard.h */
+#define SHARP (MF_PALETTE || ck_mf_sharp_layer)         /* as sharp as this camera's screen can be */
 static volatile int counter = 100, tv96 = 672, av96 = 256, bv96 = 500, sv96 = 400, ev96, format = 2, iso = 0, iso_sets;
 
 static const char *real_path(const char *p, char *buf) {
@@ -74,6 +78,7 @@ void ck_debug_led(int on) { led = on; }
 void ck_disable_shutdown(void) { shutdown_held = 1; }
 void ck_enable_shutdown(void) { shutdown_held = 0; }
 void ck_vid_bitmap_erase(void) { memset(layer, 0, sizeof(layer)); }
+int ck_mf_exmem_hurt(void) { return exmem_hurt; }
 long ck_stat_get_vbatt(void) { return 3800; }
 long ck_get_vbatt_min(void) { return 2980; }
 long ck_get_vbatt_max(void) { return 4000; }
@@ -97,16 +102,33 @@ extern int sim_heap_free(void *p);
 int ck_CreateBinarySemaphore(char *name, int start) { (void)name; (void)start; return 1; }
 int ck_TakeSemaphore(int s, int ms) { (void)s; (void)ms; return 0; }
 void ck_GiveSemaphore(int s) { (void)s; }
-void ck_DebugAssert(char *file, int line) { CHECK(0, "the heap is damaged: %s:%d", file, line); abort(); }
+void ck_DebugAssert(char *file, int line) {
+    CHECK(0, "the heap is damaged: %s:%d", file, line);
+    void *who[16];
+    fflush(stdout);
+    backtrace_symbols_fd(who, backtrace(who, 16), 1);      /* for addr2line */
+    abort();
+}
 long ck_sprintf(char *o, const char *f, ...) { *o = 0; puts(f); return 0; }
 
 /* Memory: ARAM, then EXMEM, then Canon's. SIM_HEAP=pc: a malloc of the PC's for each piece, so that a
  * sanitizer sees a write past the end of one; else CHDK's allocator in two blocks of the camera's size.
  * SIM_EXMEM=4096: the camera gives only 4 MB of the 5 that are asked for. */
-#define ARAM (136 * 1024)
 #define EXMEM_MAX (5120 * 1024)
+#if defined(CAMERA_g12) || defined(CAMERA_s95)
+#define ARAM 1024                       /* none */
+#define CANON (400 * 1024)              /* the S95 had 378 KB with CHDK in it (issue 2) */
+static int exmem_size = (4096 - 440) * 1024;            /* the core is in there, too */
+#elif MF_PALETTE
+#define ARAM 1024
+#define CANON (900 * 1024)              /* the G15 had 2.4 MB with CHDK in it (issue 5); the others are not known */
+static int exmem_size = 3072 * 1024;
+#else
+#define ARAM (136 * 1024)
 #define CANON (1100 * 1024)             /* 1206 KB on the camera with a DISKBOOT.BIN of 307 KB (1ef7419): what that grows by comes off it */
-static int exmem_size = EXMEM_MAX, lab_size;
+static int exmem_size = EXMEM_MAX;
+#endif
+static int lab_size;
 static int on_pc, canon_used, canon_peak, pc_used, pc_peak;
 static pthread_mutex_t mem_lock = PTHREAD_MUTEX_INITIALIZER;
 struct head { long size, canon; };
@@ -137,7 +159,10 @@ static void blocks(const char *what) {
 }
 
 void *ck_malloc(long n) {
-    if (on_pc && n > 720 * 480 * 6) return lab_size = (int)n, NULL;        /* not the lab's heap: each piece of it from the PC, for AddressSanitizer */
+    if (on_pc && n > 720 * 480 * 6) {       /* not the lab's heap: each piece of it from the PC, for AddressSanitizer */
+        lab_size = MF_PALETTE ? 0 : (int)n; /* what the core then asks is if the sharp screen fits beside it, where there is one */
+        return NULL;
+    }
     pthread_mutex_lock(&mem_lock);
     void *p = on_pc ? NULL : sim_heap_alloc((int)n);
     if (!p) {
@@ -237,7 +262,11 @@ FILE *ck_fopen(const char *p, const char *m) {
     return f;
 }
 long ck_fclose(FILE *f) { --open_files; return fclose(f); }
-long ck_fread(void *b, long s, long n, FILE *f) { return (long)fread(b, (size_t)s, (size_t)n, f); }
+static volatile int card_ms;            /* how much longer a piece of a RAW file takes: a PC has a small camera's frame done before a key is pressed */
+long ck_fread(void *b, long s, long n, FILE *f) {
+    if (card_ms && s * n >= 16384) usleep((unsigned)card_ms * 1000);
+    return (long)fread(b, (size_t)s, (size_t)n, f);
+}
 long ck_fseek(FILE *f, long o, long w) { return fseek(f, o, (int)w); }
 char *ck_fgets(char *b, int n, FILE *f) { return fgets(b, n, f); }
 int ck_open(const char *p, int fl, int mode) {
@@ -301,11 +330,93 @@ static uint32_t live(int x, int y) {
     return (uint32_t)(r << 16 | g << 8 | b);
 }
 
+#if MF_PALETTE
+/* Canon's screen: two buffers of 8 bits a pixel, 240 rows, of which it shows one, and palettes, of which it uses one.
+ * What it uses is a copy: it is made when Canon draws its screen and palette_control is set. Canon draws when it is
+ * told to, a moment later, into the buffer that does not show, and then shows that; and a sign now and then. */
+static char buffer[2][960 * 270];
+char *ck_bitmap_buffer[2] = { NULL, NULL };
+int ck_active_bitmap_buffer, ck_active_palette_buffer;
+char ck_palette_control;
+static uint32_t palette[7][256], palette_canon[7][256], in_use[256];
+static uint8_t canons[240][720];        /* what Canon has on its screen */
+static volatile int asked;
+void *ck_vid_get_bitmap_active_palette(void) { return ck_bitmap_buffer[0] ? palette[ck_active_palette_buffer] : NULL; }
+void ck_vid_bitmap_refresh(void) { ++asked; }
+static void canon_draws(void) {
+    int b = !ck_active_bitmap_buffer;
+    for (int y = 0; y < 240; ++y) memcpy(buffer[b] + y * 960, canons[y], 720);
+    ck_active_bitmap_buffer = b;
+    if (ck_palette_control) memcpy(in_use, palette[ck_active_palette_buffer], sizeof(in_use));
+    ck_palette_control = 0;
+    ++refreshes;
+}
+static void *canon_task(void *a) {
+    (void)a;
+    for (int n = 0;; ++n) {
+        usleep(5000);
+        if (asked) { asked = 0; usleep(15000); canon_draws(); }
+        if (n % 400 == 0)               /* the battery's sign blinks */
+            for (int y = 10; y < 22; ++y) memset(buffer[ck_active_bitmap_buffer] + y * 960 + 660, canons[y][660], 40);
+    }
+    return NULL;
+}
+/* it has come up: signs along two edges in its own colours, all numbers of them but those CHDK's ports call free */
+static void canon_on(void) {
+    pthread_t t;
+    for (int k = 0; k < 7; ++k)
+        for (int i = 1; i < 256; ++i)
+            palette[k][i] = palette_canon[k][i] = i == 255 ? (uint32_t)MF_PALETTE << 24 : (uint32_t)(i % 9 ? MF_PALETTE : MF_PALETTE / 3) << 24 |
+                (uint32_t)(i * 37 % 256) << 16 | (uint32_t)(i * 11 % 64 & 63) << 8 | (uint32_t)(-(i * 7 % 64) & 255);
+    memcpy(in_use, palette[0], sizeof(in_use));
+    for (int i = 0; i < 14; ++i)
+        for (int y = 0; y < 12; ++y) {
+            memset(&canons[10 + y][30 + 45 * i], 1 + i * 12, 40);
+            memset(&canons[216 + y][30 + 45 * i], y < 2 ? 255 : 5 + i * 11, 40);
+        }
+    for (int b = 0; b < 2; ++b) for (int y = 0; y < 240; ++y) memcpy(buffer[b] + y * 960, canons[y], 720);
+    pthread_create(&t, NULL, canon_task, NULL);
+    ck_bitmap_buffer[1] = buffer[1];
+    ck_bitmap_buffer[0] = buffer[0];
+}
+/* Canon goes to its menu, or back: another palette, all of the screen drawn */
+static void canon_goes(int menu) {
+    ck_active_palette_buffer = menu ? 2 : 0;
+    ck_palette_control = 1;
+    ck_vid_bitmap_refresh();
+}
+/* the screen as Canon had it: its own signs, in its own colours */
+static int canon_whole(void) {
+    int bad = memcmp(palette[ck_active_palette_buffer], palette_canon[ck_active_palette_buffer], 1024) != 0;
+#ifdef SIM_FREE                         /* those that are free may have ours */
+    bad = 0;
+    for (int i = 0; i < 256; ++i) bad += (i < SIM_FREE || i >= SIM_FREE + 14) && palette[ck_active_palette_buffer][i] != palette_canon[ck_active_palette_buffer][i];
+#endif
+    for (int y = 0; y < 240; ++y) bad += memcmp(buffer[ck_active_bitmap_buffer] + y * 960, canons[y], 720) != 0;
+    return !bad && !memcmp(in_use, palette[ck_active_palette_buffer], sizeof(in_use));
+}
+static uint32_t colour(int i) {         /* as the screen shows a number: how solid << 24 | RGB */
+    uint32_t e = in_use[i];
+    int y = e >> 16 & 255, u = (signed char)(e >> 8), v = (signed char)e, c[3] = { y + 359 * v / 256, y - (88 * u + 183 * v) / 256, y + 454 * u / 256 };
+    for (int k = 0; k < 3; ++k) c[k] = c[k] < 0 ? 0 : c[k] > 255 ? 255 : c[k];
+    return (uint32_t)((e >> 24) * 255 / MF_PALETTE) << 24 | (uint32_t)(c[0] << 16 | c[1] << 8 | c[2]);
+}
+#else
+static void canon_on(void) { ck_chdk_rgba = (unsigned char *)layer; }
+static void canon_goes(int menu) { (void)menu; }
+static int canon_whole(void) { return 1; }
+#endif
+
 static void shown(uint8_t *rgb) {       /* 720 x 480 */
     int left = (ck_bm_w - 360) / 2, top = (ck_bm_h - 240) / 2;
     for (int y = 0; y < 480; ++y)
         for (int x = 0; x < 720; ++x, rgb += 3) {
+#if MF_PALETTE
+            (void)left; (void)top;
+            uint32_t v = colour((uint8_t)buffer[ck_active_bitmap_buffer][y / 2 * 960 + x]), l = live(x, y);
+#else
             uint32_t v = ck_mf_sharp_layer && sharp_px && ck_bm_w == 360 ? sharp_px[y * 720 + x] : layer[(top + y / 2) * 480 + left + x / 2], l = live(x, y);
+#endif
             uint32_t a = v >> 24;
             a += a >> 7;
             for (int c = 0; c < 3; ++c) rgb[c] = (uint8_t)(((v >> (16 - 8 * c) & 255) * a + (l >> (16 - 8 * c) & 255) * (256 - a)) >> 8);
@@ -323,8 +434,9 @@ static void shot(const char *name) {
     fwrite(rgb, 1, sizeof(rgb), f);
     fclose(f);
 }
-/* SIM_FILM=dir: every picture sent to the screen while filming, as dir/ms-in-6-digits.ppm */
 static volatile int filming;
+#if !MF_PALETTE
+/* SIM_FILM=dir: every picture sent to the screen while filming, as dir/ms-in-6-digits.ppm */
 void ck_vid_bitmap_refresh(void) {
     static uint8_t rgb[720 * 480 * 3];
     ++refreshes;
@@ -339,10 +451,15 @@ void ck_vid_bitmap_refresh(void) {
     fwrite(rgb, 1, sizeof(rgb), f);
     fclose(f);
 }
+#endif
 static int on_sharp(void) { return ck_mf_sharp_layer && sharp_px && ck_bm_w == 360; }
 /* what is drawn on the screen, in CHDK's pixels, each of them four of the sharp layer's */
 static int layer_used(void) {
     int n = 0;
+#if MF_PALETTE
+    for (int i = 0; i < 720 * 240; ++i) n += (uint8_t)buffer[ck_active_bitmap_buffer][i / 720 * 960 + i % 720] != canons[i / 720][i % 720];
+    return (n + 1) / 2;
+#endif
     if (on_sharp()) {
         for (int i = 0; i < 720 * 480; ++i) n += sharp_px[i] != 0;
         return (n + 3) / 4;
@@ -365,7 +482,7 @@ extern const struct fos_font fos_font_c28;
 /* on pictures: the viewfinder's, a canister's (its film), and the label at power-on */
 static int pictured(const char *s) {
     static const char *const t[] = { "WIND", "FILM", "f", "/36", "/24", "/12", "0", "125   f4   12", "f4   12/36", "125  f4", "12/36", "35 MM FILM SYSTEM", "Portra 400  1/36",
-                                     FOS_NAME, "WI-FI" };
+                                     FOS_NAME, FOS_KEY_TRASH };
     for (int i = 0; i < (int)(sizeof(t) / sizeof(*t)); ++i) if (!strcmp(s, t[i])) return 1;
     for (int i = 0; i < fos_nfilms; ++i) if (!strcmp(s, fos_films[i].name)) return 1;
     return 0;
@@ -417,7 +534,8 @@ static int wait_for(const char *t, int ms) {
 
 /* ---- Keyboard ---- */
 
-enum { UP = 1, DOWN, LEFT, RIGHT, SET, HALF, MENU = 10, RING = 11, VIDEO = 18, PLAYBACK = 33, WIFI = 43 };      /* CHDK keyboard.h */
+/* CHDK keyboard.h; and this camera's for the three that differ: the names are the G7 X Mark II's */
+enum { UP = 1, DOWN, LEFT, RIGHT, SET, HALF, MENU = 10, VIDEO = 18, RING = MF_KEY_INFO, PLAYBACK = MF_KEY_PLAY, WIFI = MF_KEY_OPEN };
 static volatile int key_down[64], dial, canon_sees, released, menu_made, polls;
 long ck_kbd_is_key_pressed(long k) { return key_down[k]; }
 long ck_kbd_get_pressed_key(void) { for (int i = 1; i < 64; ++i) if (key_down[i]) return i; return 0; }
@@ -448,6 +566,29 @@ static void turn(int way) { dial = way; wait_polls(3); usleep(120000); }        
 
 struct sim_tp ck_sim_tp = { .runs = 1, .canon = 1, .events = 0x477708, .rom = { 0x10a18, 0xf92dc, 0x32880, 0x4378c } };
 static volatile int canon_felt;         /* Canon's screens were told of a finger */
+
+/* G7 X and G5 X: the driver's place is known, its variables are not (MF_TP_CODE). Its program here has two of them:
+ *   LDR R4, =0x10a18   LDR R0, =0xf92dc   BL told   ...   told: LDR.W R1, =0x32880 */
+unsigned short ck_sim_code[4096];
+volatile unsigned short ck_sim_ram[2048];
+#ifdef MF_TP_CODE
+static void tp_program(void) {
+    static const unsigned from[] = { MF_TP_CODE };
+#define CODE(at) ck_sim_code[(at) >> 1 & 4095]
+    unsigned at = (from[0] + 0x103) & ~3u;
+    CODE(at) = 0x4C01; CODE(at + 2) = 0x4802;                   /* [at + 8], [at + 12] */
+    CODE(at + 4) = 0xF000; CODE(at + 6) = 0xF800 | 0x10;        /* at + 40 */
+    CODE(at + 8) = 0x0a18; CODE(at + 10) = 1; CODE(at + 12) = 0x92dc; CODE(at + 14) = 0xf;
+    CODE(at + 40) = 0xF8DF; CODE(at + 42) = 0x1004; CODE(at + 48) = 0x2880; CODE(at + 50) = 3;
+#undef CODE
+    ck_sim_ram[0x880 / 2] = 1;
+}
+static void tp_finger(int on, int x, int y) {
+    if (on) { ck_sim_ram[0x2ea / 2] = (unsigned short)x; ck_sim_ram[0x2ec / 2] = (unsigned short)y; }
+    ck_sim_ram[0xa18 / 2] = (unsigned short)on;
+    usleep(40000);
+}
+#endif
 
 static void tp(int fingers, int x, int y) {
     if (fingers) { ck_sim_tp.id = 1; ck_sim_tp.x = (short)x; ck_sim_tp.y = (short)y; }
@@ -483,6 +624,12 @@ static void press_canons(int k) {
     CHECK(canon_sees, "key %d kept from Canon", k);
     key_down[k] = 0;
     wait_polls(3);
+}
+
+/* out of M-Film: the key that opened it; or MENU as often as it takes, where that is the second button, too */
+static void leave(void) {
+    if (WIFI != RING) { press(WIFI); return; }
+    for (int i = 0; i < 8 && shutdown_held; ++i) { press(MENU); usleep(900000); }
 }
 
 /* ---- Script helpers ---- */
@@ -631,16 +778,16 @@ static int prints_of(int roll) {
 static int developed(int before) {
     int coarse = 0;
     for (int i = 0; i < 900 && developed_times() == before; ++i) {
-        coarse |= !ck_mf_sharp_layer;
+        coarse |= !SHARP;
         usleep(100000);
     }
-    CHECK(coarse == (exmem_size < EXMEM_MAX), "the darkroom is %s with %d KB", coarse ? "not sharp" : "sharp", exmem_size / 1024);
+    CHECK(coarse == (!MF_PALETTE && exmem_size < EXMEM_MAX), "the darkroom is %s with %d KB", coarse ? "not sharp" : "sharp", exmem_size / 1024);
     return developed_times() == before + 1;
 }
 static void power_on(void) {
     start();
     core_spytask_can_start();
-    ck_chdk_rgba = (unsigned char *)layer;
+    canon_on();
     CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
     allowed_oom = 1;
 }
@@ -658,7 +805,7 @@ static int again(void) {
     allowed_oom = 1;
     start();
     core_spytask_can_start();
-    ck_chdk_rgba = (unsigned char *)layer;
+    canon_on();
     CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
     press(WIFI);
     CHECK(wait_for(HOME, 6000), "home after the boot animation");
@@ -763,7 +910,7 @@ static void set_sharp(int on) {
 static int sharp_after_shelf(void) {
     start();
     core_spytask_can_start();
-    ck_chdk_rgba = (unsigned char *)layer;
+    canon_on();
     CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
     press(WIFI);
     CHECK(wait_for(HOME, 6000), "home after the boot animation");
@@ -1192,11 +1339,7 @@ static int keys_from(const char *s) {
                                                          { 'P', PLAYBACK }, { 'W', WIFI }, { 'I', RING } };
     char *all = strdup(s);
     if (getenv("SIM_LOOK")) set_look(atoi(getenv("SIM_LOOK")));
-    start();
-    core_spytask_can_start();
-    ck_chdk_rgba = (unsigned char *)layer;
-    CHECK(wait_for(FOS_NAME, 5000), "no power-on label");
-    allowed_oom = 1;
+    power_on();
     for (char *t = strtok(all, " "); t; t = strtok(NULL, " ")) {
         for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
             if (*t == names[i].c && !t[1]) press(names[i].key);
@@ -1806,11 +1949,12 @@ static int classic_look(void) {
     usleep(900000);
     shot("classic-settings");
     int stamp = fos_port_get(FS_STAMP);
-    touch_at(200, 279);
+    if (MF_TOUCH) touch_at(200, 279);
+    else { for (int i = 0; i < 3; ++i) press(DOWN); press(RIGHT); }
     usleep(400000);
-    CHECK(fos_port_get(FS_STAMP) == !stamp, "a finger does not change the date stamp");
+    CHECK(fos_port_get(FS_STAMP) == !stamp, "the date stamp does not change");
     shot("classic-stamp");
-    press(WIFI);
+    leave();
     check_screen_gone("Classic");
     CHECK(!canon_felt, "Canon's screens felt a finger that was M-Film's");
     memory("at the end");
@@ -1850,10 +1994,10 @@ static int all_looks(void) {
     press_ours(WIFI);
     int looks = 0;
     while (ui_look_at(looks)) ++looks;
-    CHECK(looks == (fos_port_kind() == CAMERA_LOW_RAM ? 3 : 4), "%d looks", looks);
-    CHECK(ui_look_at(0) == (fos_port_kind() == CAMERA_LOW_RAM ? LOOK_LITE : LOOK_TOUCHABLE), "the first look");
+    CHECK(looks == (MF_TOUCH ? 4 : 2), "%d looks", looks);
+    CHECK(ui_look_at(0) == (MF_TOUCH ? LOOK_TOUCHABLE : MF_KIND == CAMERA_LOW_RAM ? LOOK_LITE : LOOK_CLASSIC), "the first look");
     CHECK(ui_look() == ui_look_at(0), "not the camera's first look");
-    CHECK(wait_for(HOME, 6000), "home");
+    CHECK(wait_for(ui_look() == LOOK_CLASSIC ? "Load film" : HOME, 6000), "home");
     shot("first");
     int steps = 2 * (ui_look_at(looks - 1) == LOOK_LITE ? looks : looks - 1);       /* back at the first */
     for (int i = 0; i <= steps; ++i) {
@@ -1870,7 +2014,7 @@ static int all_looks(void) {
         memory(what);
         if (i < looks) shot(what);
         CHECK(!heard("Not enough memory"), "no memory in look %d", look);
-        CHECK(ck_mf_sharp_layer, "not sharp in look %d", look);
+        CHECK(SHARP, "not sharp in look %d", look);
         if (i == steps) break;
         if (dials) for (int k = 0; k < 3; ++k) { press(RIGHT); usleep(200000); }
         else { press(MENU); usleep(900000); press(RING); }
@@ -1887,9 +2031,9 @@ static int all_looks(void) {
     shoot(101);
     press_ours(WIFI);
     usleep(1500000);
-    press(LEFT);
+    press(ui_look() == LOOK_CLASSIC ? SET : LEFT);
     usleep(900000);
-    press(fos_port_kind() == CAMERA_LOW_RAM ? SET : RING);
+    press(ui_look() == LOOK_TOUCHABLE ? RING : SET);
     usleep(700000);
     press(SET);
     CHECK(developed(0), "not developed");
@@ -2062,14 +2206,14 @@ static int gone_files(int look) {
  * out before their first frame take no room */
 static int many_rolls(void) {
     for (int i = 1; i <= 70; ++i) old_roll(i, 100 + i, i % 7 != 0, 1, 0, 0);
-    open_look(LOOK_TOUCHABLE, HOME);
+    open_look(MF_TOUCH ? LOOK_TOUCHABLE : LOOK_LITE, HOME);
     usleep(700000);
     CHECK(heard("48 rolls to develop"), "not 48 rolls");
     shot("many-home");
     hush();
     press(DOWN);
     press(SET);
-    CHECK(wait_for("Roll 69, 1 frame", 4000), "the newest roll is not in the darkroom");
+    CHECK(wait_for("Roll 69, ", 4000), "the newest roll is not in the darkroom");
     shot("many-darkroom");
     press_ours(WIFI);
     check_screen_gone("many");
@@ -2132,6 +2276,180 @@ static int two_days(void) {
     return done();
 }
 
+/* A camera without a touch screen, from its first power-on: its own first look, the label and the viewfinder among
+ * Canon's signs, which are whole again whenever M-Film is not there */
+static int plain_camera(void) {
+    int classic = MF_KIND != CAMERA_LOW_RAM;
+    put_picture(100, "CR2");
+#ifdef MF_TP_CODE
+    tp_program();
+#endif
+    start();
+    core_spytask_can_start();
+    for (int i = 0; i < 400 && !file_has("MFILM/MFILM.LOG", "READY"); ++i) usleep(10000);
+    CHECK(led == 0 && file_has("MFILM/MFILM.LOG", "READY"), "not ready");
+    if (failed) return done();
+    memory("at start");
+    canon_on();
+    CHECK(!layer_used(), "drew before Canon's screen was up");
+    usleep(500000);
+    CHECK(layer_used() > 1000, "no power-on label");
+    shot("label");
+    press_canons(SET);
+    usleep(3700000);
+    CHECK(!layer_used() && canon_whole(), "the power-on label stays");
+
+    /* the first film; at home at once in a camera that is short of memory, or after the start of the film OS */
+    hush();
+    press(WIFI);
+    CHECK(shutdown_held, "auto power off is not held");
+    CHECK(wait_for(classic ? "Load film" : HOME, 6000), "home");
+    shot("home-empty");
+#ifdef MF_TP_CODE
+    for (int i = 0; i < 12; ++i) tp_finger(1, 100 + i * 50, 80 + i * 30);
+    tp_finger(0, 0, 0);
+#endif
+    hush();
+    press(SET);
+    CHECK(wait_for(classic ? "COLOUR" : "EXP", 3000), "the films");
+    usleep(900000);
+    press(RIGHT);
+    usleep(900000);
+    shot("films");
+    memory("the films");
+    press_ours(SET);
+    for (int i = 0; i < 800 && shutdown_held; ++i) usleep(10000);
+    check_screen_gone("loaded");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# shots after 762___01/IMG_0100.CR2"), "roll log");
+    usleep(300000);
+    CHECK(layer_used() > 4000, "no viewfinder");
+    shot("finder");
+#ifdef MF_TP_CODE
+    CHECK(file_has("MFILM/MFILM.LOG", "touch: 10a18 = 0, +0 0..1 x2"), "where the fingers are counted is not in the log");
+    CHECK(file_has("MFILM/MFILM.LOG", "touch: f92dc = 0, +e 0..650 x12, +10 0..410 x12"), "where they are is not in the log");
+    CHECK(file_has("MFILM/MFILM.LOG", "touch: 32880 = 1"), "nor what Canon is told by");
+#endif
+
+    /* two frames, with the wind between them; Canon's menu, without anything of ours */
+    shoot(101);
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "1  IMG_0101.CR2"), "frame 1 not logged");
+    shot("finder-wind");
+    press_ours(SET);
+    usleep(300000);
+    press_canons(SET);
+    usleep(300000);
+    CHECK(!layer_used() && canon_whole(), "the viewfinder stays over Canon's own menu");
+    key_down[HALF] = 1;
+    usleep(400000);
+    CHECK(layer_used() > 4000 && canon_sees, "the viewfinder is not back at a half press");
+    shot("finder-lit");
+    key_down[HALF] = 0;
+    shoot(102);
+    sim_canon_menu(1);
+    canon_goes(1);
+    usleep(400000);
+    CHECK(!layer_used() && canon_whole(), "the viewfinder is over Canon's menu");
+    sim_canon_menu(0);
+    canon_goes(0);
+    usleep(400000);
+    CHECK(layer_used() > 4000, "the viewfinder is not back after Canon's menu");
+
+    /* Canon plays pictures: then the key that opens M-Film may be Canon's */
+    hush();
+    if (MF_PLAY_CLOSED) press_ours(PLAYBACK);
+    else {                              /* another button is for the prints: while shooting it is Canon's */
+        press_canons(PLAYBACK);
+        press_ours(WIFI);
+        usleep(900000);
+        press_ours(PLAYBACK);
+    }
+    CHECK(wait_for("No prints", 3000) || heard("prints"), "the prints");
+    shot("no-prints");
+    leave();
+    check_screen_gone("prints");
+    CHECK(canon_whole() || layer_used() > 4000, "Canon's screen");
+    sim_set_mode(0, 0, 0);
+    usleep(400000);
+    CHECK(!layer_used() && canon_whole(), "the viewfinder is over Canon's pictures");
+    hush();
+    press(WIFI);
+    usleep(900000);
+    CHECK(shutdown_held == !MF_OPEN_REC_ONLY, "%s while Canon plays pictures", shutdown_held ? "opened" : "not opened");
+    shot("home-playback");
+    sim_set_mode(1, 0, 0);                          /* the lens comes out: back to Canon's screen */
+    usleep(1500000);
+    CHECK(!shutdown_held, "still open after the camera has gone from playback to shooting");
+
+    /* the roll, finished and developed at once; its two prints */
+    press_ours(WIFI);
+    usleep(1200000);
+    shot("home");
+    press(classic ? SET : LEFT);
+    usleep(1200000);
+    press(SET);
+    usleep(700000);
+    shot("finish");
+    press(SET);
+    CHECK(developed(0), "not developed");
+    usleep(1500000);
+    shot("developed");
+    memory("developed");
+    CHECK(prints_of(1) == 2, "%d prints, not 2", prints_of(1));
+    char jpeg[3][200];
+    CHECK(list_jpegs(jpeg) == 2 && is_jpeg(jpeg[0]) && is_jpeg(jpeg[1]), "JPEGs: %s %s", jpeg[0], jpeg[1]);
+    press(SET);
+    usleep(1800000);
+    if (classic) { shot("prints"); press(SET); usleep(1300000); }
+    shot("print-1");
+    press(RIGHT);
+    usleep(1300000);
+    shot("print-2");
+    if (classic) { press(MENU); usleep(800000); }
+    press(MENU);
+    usleep(900000);
+    shot("darkroom");
+    leave();
+    check_screen_gone("the darkroom");
+    CHECK(canon_whole(), "Canon's screen after the darkroom");
+
+    /* the settings, by the second button; a half press leaves them at once */
+    hush();
+    press(WIFI);
+    usleep(1200000);
+    press(RING);
+    CHECK(wait_for("Date stamp", 3000), "settings");
+    CHECK(!heard("Sharp screen") && !heard("Flash") && !heard("Exposure simulation"), "a setting this camera has not");
+    CHECK(heard("Print size"), "the size of the prints");
+    shot("settings");
+    int stamp = fos_port_get(FS_STAMP);
+    for (int i = 0; i < 3; ++i) press(DOWN);
+    press(classic ? RIGHT : SET);
+    usleep(300000);
+    CHECK(fos_port_get(FS_STAMP) == !stamp, "the date stamp does not change");
+    shot("settings-stamp");
+    key_down[HALF] = 1;
+    wait_polls(2);
+    CHECK(canon_sees, "half press kept from Canon");
+    usleep(500000);
+    key_down[HALF] = 0;
+    check_screen_gone("half press");
+    CHECK(file_has("MFILM/SET_A.BIN", NULL) || file_has("MFILM/SET_B.BIN", NULL), "settings not saved");
+
+    /* left alone: it closes itself so that the camera can go to sleep */
+    press(WIFI);
+    usleep(IDLE_CLOSE_MS * 1000 + 1500000);
+    check_screen_gone("left alone");
+    CHECK(canon_whole(), "Canon's screen at the end");
+    memory("at the end");
+
+    /* Canon's program writes where M-Film has its memory: it stops, and every key is Canon's */
+    exmem_hurt = 3;
+    usleep(900000);
+    press_canons(WIFI);
+    CHECK(!shutdown_held && file_has("MFILM/MFILM.LOG", "wrote 3 words"), "it goes on with memory that is not its own");
+    return done();
+}
+
 /* a JPEG's size and which way is up in it (EXIF, 1: as it lies); 0 if it is not whole */
 static int jpeg_shape(const char *rel, int *w, int *h, int *turn) {
     size_t n = 0;
@@ -2163,7 +2481,10 @@ static void two_jpegs(int w, int h) {
  * middle of the bigger print, and developed after all */
 static int bigger_prints(int look) {
     static const char *const first[] = { [LOOK_TOUCHABLE] = HOME, [LOOK_DIAL] = DIAL, [LOOK_CLASSIC] = "Load film", [LOOK_LITE] = HOME };
-    int large = look == LOOK_CLASSIC || look == LOOK_LITE, w = large ? 2736 : 1824, h = large ? 1824 : 1216;
+    int large = look == LOOK_CLASSIC || look == LOOK_LITE, w = 0, h = 0;
+    char time[20];
+    CHECK(sscanf(large ? MF_PRINT_L : MF_PRINT_M, "%d " T_TIMES " %d", &w, &h) == 2, "the size");
+    snprintf(time, sizeof(time), "about %d min", ((large ? MF_MS_L : MF_MS_M) * 2 / 1000 + 30) / 60);
     char jpeg[3][200];
     size_t n = 0;
     old_roll(1, 101, 2, 3, 0, 0);
@@ -2182,7 +2503,7 @@ static int bigger_prints(int look) {
     CHECK(saved_setting(FS_SIZE) == (large ? FOS_SIZE_L : FOS_SIZE_M), "not kept: %d", saved_setting(FS_SIZE));
 
     /* the darkroom says how long it takes at that size */
-    press_ours(WIFI);
+    leave();
     check_screen_gone("the settings");
     hush();
     press_ours(WIFI);
@@ -2195,7 +2516,7 @@ static int bigger_prints(int look) {
     if (look == LOOK_TOUCHABLE || look == LOOK_CLASSIC) { press(look == LOOK_CLASSIC ? RING : SET); usleep(700000); }
     shot("size-ask");
     if (look == LOOK_TOUCHABLE) CHECK(heard("Print size: Medium"), "the size is not in the question");
-    CHECK(heard(large ? "about 2 min" : "about 1 min"), "the time of two frames");
+    CHECK(heard(time), "the time of two frames: %s", time);
     press(SET);
     CHECK(developed(0), "not developed");
     usleep(1500000);
@@ -2212,6 +2533,7 @@ static int bigger_prints(int look) {
     press(MENU);
     usleep(1500000);
     hush();
+    card_ms = 10;
     if (look == LOOK_DIAL) { press(SET); usleep(400000); CHECK(heard("Press again"), "no question"); press(SET); }
     else if (look == LOOK_LITE) { press(RING); usleep(400000); CHECK(heard("Press again"), "no question"); press(RING); }
     else { press(RIGHT); usleep(700000); CHECK(heard("again?"), "no question"); shot("size-again"); press(SET); }
@@ -2221,6 +2543,7 @@ static int bigger_prints(int look) {
     shot("size-stop");
     press(SET);
     usleep(1500000);
+    card_ms = 0;
     CHECK(developed_times() == before + 1, "not stopped");
     char *b = file_text(jpeg[0], &n);
     CHECK(b && !n, "%d bytes of a print that was stopped", (int)n);
@@ -2240,7 +2563,7 @@ static int bigger_prints(int look) {
     usleep(1300000);
     if (look == LOOK_CLASSIC) { turn(101); usleep(500000); CHECK(heard("NO ZOOM ON THIS CAMERA"), "a zoom"); }
     shot("size-print");
-    press_ours(WIFI);
+    leave();
     check_screen_gone("at the end");
     memory("at the end");
     return done();
@@ -2274,6 +2597,7 @@ int main(int argc, char **argv) {
     if (argc > 5 && !strcmp(argv[5], "size-lite")) return bigger_prints(LOOK_LITE);
     if (argc > 5 && !strcmp(argv[5], "many")) return many_rolls();
     if (argc > 5 && !strcmp(argv[5], "days")) return two_days();
+    if (argc > 5 && !strcmp(argv[5], "plain")) return plain_camera();
     if (argc > 5) return !strcmp(argv[5], "sharp") ? sharp_after_shelf() : again();
     libc_parts();
 
@@ -2289,7 +2613,7 @@ int main(int argc, char **argv) {
     memory("at start");
     usleep(200000);
     CHECK(!layer_used(), "drew before Canon's screen was up");
-    ck_chdk_rgba = (unsigned char *)layer;
+    canon_on();
     usleep(400000);
     CHECK(layer_used() > 1000, "no power-on label");
     shot("label");

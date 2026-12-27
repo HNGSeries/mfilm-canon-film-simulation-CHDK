@@ -6,9 +6,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for testing. Please follow the [testing guide](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/blob/main/docs/TESTING.md) (docs/TESTING.md) first, then fill in this form.
-        G7 X Mark II with M-Film 0.1.2 Full: the guide is [docs/G7XMARKII-TEST.md](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/blob/main/docs/G7XMARKII-TEST.md); there is no probe and no CHDK package, so write "Full" for the CHDK build and choose "Not run" for the probe.
-        Attach MFILM/PROBE.LOG, MFILM/MFILM.LOG, the ROLL_nnn.TXT file(s) and photos of the screen.
+        Thank you for testing. For M-Film that starts with the camera (your zip has a DISKBOOT.BIN) follow [docs/POWERSHOTS.md](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/blob/main/docs/POWERSHOTS.md), or [docs/G7XMARKII-TEST.md](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/blob/main/docs/G7XMARKII-TEST.md) for the G7 X Mark II. It has no probe and no CHDK package: write "none" for the CHDK build and choose "Not run" for the probe.
+        For the old module in CHDK's menu follow the [testing guide](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/blob/main/docs/TESTING.md) (docs/TESTING.md) first, then fill in this form.
+        Attach MFILM/MFILM.LOG and photos of the screen, and with the old module also MFILM/PROBE.LOG and the ROLL_nnn.TXT file(s).
         Do not attach .CR2 files unless you are happy to share those pictures publicly.
 
   - type: dropdown
@@ -33,7 +33,7 @@ body:
     id: firmware
     attributes:
       label: Firmware version
-      description: For example 100d or 101b. See docs/TESTING.md section 2.
+      description: For example 100d or 101b. How to find it is in the guide.
       placeholder: "100d"
     validations:
       required: true
@@ -42,7 +42,7 @@ body:
     id: chdk
     attributes:
       label: CHDK version and build number
-      description: From the CHDK start-up screen or the first line of PROBE.LOG. This release was checked against CHDK 1.7.0 build 6358. If a later 1.7.0 build refuses to load M-Film, give its exact build number here.
+      description: 'Write "none" if M-Film starts with the camera. For the old module: from the CHDK start-up screen or the first line of PROBE.LOG. It was checked against CHDK 1.7.0 build 6358; if a later 1.7.0 build refuses to load it, give its exact build number here.'
       placeholder: "1.7.0-6358 full"
     validations:
       required: true
@@ -51,8 +51,8 @@ body:
     id: build
     attributes:
       label: M-Film build line
-      description: Copy the line at the bottom of the M-Film Home screen exactly (also the first line of MFILM.LOG). 0.1.2 Full: Settings > About.
-      placeholder: "M-Film 0.1.2 Beta d6 <build id>"
+      description: "Settings > About, or the first line of MFILM.LOG. With the old module it is at the bottom of the Home screen."
+      placeholder: "M-Film 0.1.3 Beta <build id>"
     validations:
       required: true
 
@@ -73,7 +73,7 @@ body:
     id: passed
     attributes:
       label: Steps that passed
-      description: Tick every step that behaved as docs/TESTING.md expects.
+      description: Tick every step that behaved as the guide says. In docs/POWERSHOTS.md and docs/G7XMARKII-TEST.md the steps have other numbers; go by the words here.
       options:
         - label: "Step 1: Open the M-Film menu"
         - label: "Step 2: Load a film"
@@ -102,22 +102,21 @@ body:
     id: develop_time
     attributes:
       label: Develop time for one frame at size S
-      description: Seconds from pressing develop to seeing the result, and the print size (720 x 480 or 540 x 360).
+      description: Seconds from pressing develop to seeing the result, and the print size. Medium and Large too, if you tried them.
       placeholder: "45 s, 720 x 480"
 
   - type: input
     id: frame_count
     attributes:
       label: Frame count check
-      description: RAW pictures you took vs the count M-Film showed (Steps 3 and 5).
+      description: RAW pictures you took and the count M-Film showed, before and after turning the camera off and on.
       placeholder: "took 5, showed 5; after power cycle took 2, showed 7"
 
   - type: textarea
     id: logs
     attributes:
       label: Logs
-      description: Attach PROBE.LOG, MFILM.LOG and ROLL_nnn.TXT by dragging them here, or paste their contents.
-      render: text
+      description: Attach MFILM.LOG (old module also PROBE.LOG and ROLL_nnn.TXT) by dragging it here, or paste what is in it.
     validations:
       required: true
 

@@ -7,9 +7,10 @@
  * mf_screen.c, the roll in the camera in mf_rolls.c.
  *
  * On the camera:
- *   - Wi-Fi opens M-Film. A half press of the shutter leaves it at once, for the camera.
+ *   - One key opens M-Film (mf_camera.h: Wi-Fi, S or RING FUNC.). A half press of the shutter leaves it at
+ *     once, for the camera.
  *   - Open, it has every key and the touch screen (mf_touch.c).
- *   - Closed, every key works as Canon made it but three: Wi-Fi, SET when a frame has to be wound on
+ *   - Closed, every key works as Canon made it but three: that one, SET when a frame has to be wound on
  *     or the roll is finished, and PLAYBACK while shooting (Settings > Playback).
  *   - Canon's keyboard task calls kbd_process() (keys and fingers -> queues); all the rest is core_spytask(). */
 
@@ -80,6 +81,7 @@ void mf_log(const char *fmt, ...) {
     close(fd);
 }
 
+#if !MF_PALETTE
 /* What Canon's own screen layer looks like (lib.c, chdk.patch), for the sharp screen */
 extern unsigned int mf_canon_layer[16];
 extern volatile int mf_canon_layer_ok;
@@ -91,6 +93,7 @@ static void log_canon_layer(void) {
     for (int i = 0; i < 16; i += 4)
         mf_log("SCREEN %d %x %x %x %x", i, mf_canon_layer[i], mf_canon_layer[i + 1], mf_canon_layer[i + 2], mf_canon_layer[i + 3]);
 }
+#endif
 
 /* -------------------------------------------------------------------------
  * Keyboard task: which keys are M-Film's, and the key queue
@@ -122,9 +125,10 @@ static void key_push(int key) {
 /* arrows: the film OS is told when they are let go (it repeats, and holds, by itself) */
 static const struct { short key; uint8_t to, arrow; } KEYS[] = {
     { KEY_UP, FK_UP, 1 },       { KEY_DOWN, FK_DOWN, 1 }, { KEY_LEFT, FK_LEFT, 1 },     { KEY_RIGHT, FK_RIGHT, 1 },
-    { KEY_SET, FK_SET, 0 },     { KEY_MENU, FK_MENU, 0 }, { KEY_DISPLAY, FK_INFO, 0 },  { KEY_PLAYBACK, FK_PLAY, 0 },
-    { KEY_WIFI, FK_HOME, 0 },
+    { KEY_SET, FK_SET, 0 },     { KEY_MENU, FK_MENU, 0 }, { MF_KEY_INFO, FK_INFO, 0 },  { MF_KEY_PLAY, FK_PLAY, 0 },
+    { MF_KEY_OPEN, FK_HOME, 0 },
 };
+#define ONE_FOR_BOTH    (MF_KEY_OPEN == MF_KEY_INFO)    /* closed it opens M-Film, open it is the second button */
 #define NKEYS ((int)(sizeof(KEYS) / sizeof(KEYS[0])))
 
 static void open_on(int screen) {
@@ -155,7 +159,8 @@ long kbd_process(void) {
         for (int i = 0; i < NKEYS; ++i) {
             if (!(pressed & 1 << i)) continue;
             int to = KEYS[i].to;
-            if (to == FK_HOME) open_on(FOS_OPEN_HOME);
+            if (ONE_FOR_BOTH && to == FK_INFO) continue;
+            if (to == FK_HOME && (!MF_OPEN_REC_ONLY || camera_info.state.mode_rec)) open_on(FOS_OPEN_HOME);
             else if (to == FK_PLAY && k_prints) open_on(FOS_OPEN_PRINTS);
             else if (to == FK_SET && k_set == SET_END) open_on(FOS_OPEN_END);
             else if (to == FK_SET && k_set == SET_WIND) k_wound = k_swallow = 1;
@@ -171,6 +176,7 @@ long kbd_process(void) {
             return 0;
         }
         for (int i = 0; i < NKEYS; ++i) {
+            if (ONE_FOR_BOTH && KEYS[i].to == FK_HOME) continue;
             if (pressed & 1 << i) key_push(KEYS[i].to);
             if (KEYS[i].arrow && let_go & 1 << i) key_push(FK_RELEASE | KEYS[i].to);
         }
@@ -203,6 +209,7 @@ long kbd_process(void) {
 volatile int mf_busy;
 static int last_key;
 static int want_menu, want_iso;
+static int open_rec;                    /* the camera was shooting as M-Film opened, not playing pictures */
 
 int mf_next_key(void) {
     if (k_in == k_out) return FK_NONE;
@@ -219,8 +226,14 @@ int mf_next_touch(struct fos_touch *t) {
 }
 
 int mf_must_leave(void) {
+    static int next;
     int now = (int)get_tick_count();
     if (mf_busy) last_key = now;
+    if (now - next >= 0) {
+        next = now + 200;
+        mode_get();                     /* a key that is always Canon's, or a hand on the lens: it is Canon's screen now */
+        if (camera_info.state.mode_rec != open_rec || mf_mem_hurt()) k_open = 0;
+    }
     return !k_open || now - last_key > IDLE_CLOSE_MS;
 }
 
@@ -230,8 +243,10 @@ void mf_after_apply(void) { want_iso = 1; }
 static void run_film_os(void) {
     static int booted;
     int screen = k_screen, t = (int)get_tick_count();
+    mode_get();
+    open_rec = camera_info.state.mode_rec;
     disable_shutdown();
-    mf_screen_clear();
+    mf_screen_film_os(1);
     mf_rolls_sync();
     if (screen == FOS_OPEN_HOME && !booted && fos_port_get(FS_BOOTANIM)) screen = FOS_OPEN_BOOT;        /* and then home */
     booted = 1;
@@ -248,14 +263,15 @@ static void run_film_os(void) {
         k_open = 0;
     }
     mf_busy = 0;
-    mf_screen_dim(0);
-    mf_screen_clear();
+    mf_screen_film_os(0);
     enable_shutdown();
     mf_settings_save();
     mf_log("film os: closed after %d ms, %s", (int)get_tick_count() - t, by_shutter ? "for the camera" : "by itself");
     mf_stat_log();
     mf_touch_log();
+#if !MF_PALETTE
     log_canon_layer();
+#endif
 }
 
 /* -------------------------------------------------------------------------
@@ -427,7 +443,7 @@ static void iso_step(void) {
     if (!mf_roll.loaded || (!want_iso && !locked)) return;
     if (!viewfinder_free() || k_half || shooting_in_progress() || now - next < 0) return;
     int want = fos_films[mf_roll.film].iso, is = shooting_get_iso_mode();
-    if (want < 125) want = 125;         /* the least this camera has */
+    if (want < MF_ISO_MIN) want = MF_ISO_MIN;
     next = now + 1000;
     if (is != want || want_iso) {
         if (times++ < 20) mf_log("iso: %d, to the film's %d", is, want);
@@ -524,6 +540,13 @@ void core_spytask(void) {
         if (now - next < 0) continue;
         next = now + 100;
         mode_get();                     /* camera_info.state */
+        if (mf_mem_hurt()) {            /* Canon's program has written where M-Film keeps its things: nothing of it is safe */
+            k_dead = 1;
+            k_prints = 0;
+            k_set = SET_CANON;
+            mf_screen_clear();
+            for (;;) msleep(1000);
+        }
 
         if (!greeted && mf_screen_ready()) {
             greeted = 1;

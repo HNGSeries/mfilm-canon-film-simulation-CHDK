@@ -1,4 +1,6 @@
-# Testing M-Film CHDK 0.1.2 Beta on your camera
+# Testing the old module, M-Film CHDK 0.1.2 Beta
+
+> **There is a newer M-Film.** For the G7 X, G5 X, G16, G15, S110, G1 X, SX50 HS, G12 and S95 take [0.1.3 Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.3-beta): the whole M-Film, started with one button, without CHDK's menus. Its guide is [POWERSHOTS.md](POWERSHOTS.md). This page is about the module in CHDK's menu that came before it. A G7 X Mark II with firmware 1.10 or 1.20 still has only this one.
 
 Thank you for testing. **No camera has finished a develop with this module yet.** Testers of the version before it could open M-Film, load a film and count frames; then the develop stopped, on the S95 for lack of memory ([#2](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/2)) and on the G15 while saving ([#5](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/5)). This version has a fix for each, checked on a PC only. The log files and your notes are how we find out what happened, so please follow the steps in order and write down what you see.
 

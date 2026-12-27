@@ -28,10 +28,10 @@ const char *dk_name(int i) { return rolls[i].gone[0] ? rolls[i].gone : fos_films
 const char *dk_date(int i) { return short_date(rolls[i].last[0] ? rolls[i].last : rolls[i].loaded); }
 void dk_time(char *buf, int size, int frames) { format_eta(buf, size, frames, ms_per_frame[cur_size()], 0); }
 
-/* a print size in numbers: what a 20 MP sensor gives, and how long a frame takes */
+/* a print size in numbers: its pixels, and how long a frame takes */
 void dk_size_note(char *buf, int size, int k)
 {
-    static const char *const px[FOS_SIZES] = { "720 " T_TIMES " 480", "1824 " T_TIMES " 1216", "2736 " T_TIMES " 1824" };
+    static const char *const px[FOS_SIZES] = { "720 " T_TIMES " 480", MF_PRINT_M, MF_PRINT_L };
     snprintf(buf, size, T("%s, about %d s a frame"), px[k], (ms_per_frame[k] + 500) / 1000);
 }
 
