@@ -1,14 +1,14 @@
 # G7 X Mark II: M-Film core, install and camera test
 
-The **M-Film core** ([chdk/core](../chdk/core/README.md)) for the **Canon PowerShot G7 X Mark II**: turn the camera on, press **Wi-Fi**, and M-Film is there. It replaces the CHDK package and `MFILM.FLT` on this camera. Nothing is written into the camera itself; everything is on the SD card.
+**M-Film 0.1.2 Full** ([download](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2)), the [M-Film core](../chdk/core/README.md) for the **Canon PowerShot G7 X Mark II**: turn the camera on, press **Wi-Fi**, and M-Film is there. It replaces the CHDK package and `MFILM.FLT` on this camera. Nothing is written into the camera itself; everything is on the SD card.
 
 ## What we know about the camera
 
 | Item | G7 X Mark II | What it means for M-Film |
 |---|---|---|
-| Firmware | The core is built for 1.01a and 1.01b (CHDK's `101a` build). CHDK also has 110b (BETA) and 120a (ALPHA) | Other firmware needs its own build; the core refuses to start on it. **Do not update Canon's firmware**: 1.2.0 is the least tested CHDK build and nobody on the CHDK forum has managed to roll this camera back. |
+| Firmware | The core is built for 1.01a and 1.01b (CHDK's `101a` build). CHDK also has 110b (BETA) and 120a (ALPHA) | Other firmware needs its own build; the core refuses to start on it, and there is only the [Beta module](TESTING.md) for 110b and 120a. **Do not update Canon's firmware**: 1.2.0 is the least tested CHDK build and nobody on the CHDK forum has managed to roll this camera back. |
 | Processor / OS | DIGIC 7, DryOS r58, Thumb-2 armv7-a | |
-| RAM (measured 2026-12-23) | ARAM 136 KB, a 4 MB EXMEM heap, Canon's heap about 1,300 KB free | The film OS and its darkroom are fitted into 4 MB; medium and large prints are made from a second reading of the RAW file. A fifth is asked for, for a darkroom as sharp as the rest (not tried on the camera yet) |
+| RAM (measured 2026-12-23) | ARAM 136 KB, a 4 MB EXMEM heap, Canon's heap about 1,300 KB free | The film OS and its darkroom are fitted into 4 MB; medium and large prints are made from a second reading of the RAW file. A fifth is asked for, and was given (2026-12-23), for a darkroom as sharp as the rest |
 | RAW | Canon `.CR2`, 14-bit lossless, active area `132,40 5472 x 3648`, black about 2048 | Decode, colour and JPEG worked on the camera (2026-12-23, build `baf697f`) |
 | Canon's rename | `RenameFile_Fut` crashes with a data abort (`ROMLOG`, 2026-12-23): the module's develop turned the camera off at *Saving* | Prints are kept in memory until they are complete and written once, straight to `.JPG`. Nothing is renamed or deleted. |
 | Files in `A/DCIM` | CHDK's `platform/g7x2/notes.txt`: creating or deleting non-Canon files there may crash the camera | M-Film only reads `.CR2` files in `DCIM`. Roll logs are in `A/MFILM/ROLLS/`. |
@@ -25,7 +25,7 @@ Needed again only after the card is formatted. Use a card of **32 GB or less**, 
 
 ## 2. Put M-Film on the card
 
-1. Copy everything in `MFilm-G7X2-<version>-Full-<hash>.zip` (about 40 MB unpacked) to the card root. Replace `DISKBOOT.BIN` and let the `MFILM` folder merge with the one that is there: rolls and prints in it stay. From a core before the four looks it is enough to copy `DISKBOOT.BIN` and `MFILM/DATA/FOSCOVER.BIN`, the films' labels (without that file *MLite* writes the names on plain labels).
+1. Copy everything in `MFilm-G7X-Mark-II-0.1.2-Full.zip` (about 40 MB unpacked) to the card root. Replace `DISKBOOT.BIN` and let the `MFILM` folder merge with the one that is there: rolls and prints in it stay. From a core before the four looks it is enough to copy `DISKBOOT.BIN` and `MFILM/DATA/FOSCOVER.BIN`, the films' labels (without that file *MLite* writes the names on plain labels).
 2. From an older core, `MFILM/ART.BIN` and `MFILM/LUT` can be deleted; so can a `CHDK` folder and CHDK's text files. `PS.FI2` may stay: it is what section 1 needs after a format.
 3. Slide the card's lock switch to **LOCK**. That is what makes the camera start from the card. M-Film and Canon can still save to it; a computer cannot until it is unlocked.
 

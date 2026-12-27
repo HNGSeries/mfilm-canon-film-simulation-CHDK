@@ -57,8 +57,9 @@ rm -rf "$STAGE" "$FSTAGE" "$OUT/flt" "$OUT/$NAME.zip" "$OUT/$NAME.zip.sha256" "$
 echo "=== M-Film $VERSION, git $MF_GIT_HASH, $(arm-none-eabi-gcc --version | head -1) ==="
 MF_GIT_HASH="$MF_GIT_HASH" bash "$REPO/chdk/build_flt.sh" "$OUT/flt" d45 d6 d7
 
-# Family folder -> build family. The names list the cameras, so a tester picks by model.
-FOLDERS="DIGIC4-5_G12_S95_G15_S110_G1X_SX50HS:d45 DIGIC6_G7X_G5X_G16:d6 DIGIC7_G7XMARKII:d7"
+# Family folder -> build family. The names list the cameras, so a tester picks by model. d7 is for the
+# G7 X Mark II with firmware 1.10b or 1.20a only: on 1.01a and 1.01b the core (chdk/build_core.sh) takes its place.
+FOLDERS="DIGIC4-5_G12_S95_G15_S110_G1X_SX50HS:d45 DIGIC6_G7X_G5X_G16:d6 DIGIC7_G7XMARKII_FW110B_120A:d7"
 
 LUTS=""
 if [ -n "${MF_LUT_DIR:-}" ]; then
@@ -93,20 +94,20 @@ if [ -n "${MF_SOURCE_ARCHIVE:-}" ]; then
     SOURCE_NOTE="The complete source code of this build (git $MF_GIT_HASH) is in $SRC_NAME."
 else
     SOURCE_NOTE="The complete source code of this build (git $MF_GIT_HASH) is the tag v$TAG
-of https://github.com/HNGSeries/mfilm-chdk :
-    https://github.com/HNGSeries/mfilm-chdk/tree/v$TAG
+of https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK :
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/tree/v$TAG
 The release page offers the same source as \"Source code\" archives."
 fi
 
 tr -d '\r' < "$REPO/LICENSE" > "$STAGE/LICENSE.txt"
 
-# A guide from its template: @VERSION@, @TAG@, @GIT@ and @SOURCE_NOTE@ filled in, ASCII, CRLF so Notepad on
+# A guide from its template: @VERSION@ ("0.1.2 Beta"), @NUM@ (0.1.2), @TAG@, @GIT@ and @SOURCE_NOTE@ filled in, ASCII, CRLF so Notepad on
 # any Windows shows the lines. Usage: fill_template <template> <output>
 fill_template() {
-    VERSION="$VERSION" TAG="$TAG" GIT="$MF_GIT_HASH" SOURCE_NOTE="$SOURCE_NOTE" python3 -I - "$1" "$2" <<'PY'
+    VERSION="$VERSION" NUM="${VERSION%% *}" TAG="$TAG" GIT="$MF_GIT_HASH" SOURCE_NOTE="$SOURCE_NOTE" python3 -I - "$1" "$2" <<'PY'
 import os, sys
 t = open(sys.argv[1], encoding="ascii").read().replace("\r", "")
-for k in ("VERSION", "TAG", "GIT", "SOURCE_NOTE"):
+for k in ("VERSION", "NUM", "TAG", "GIT", "SOURCE_NOTE"):
     t = t.replace("@%s@" % k, os.environ[k])
 assert "@" not in t, "unfilled placeholder in " + sys.argv[1]
 t.encode("ascii")

@@ -1,6 +1,6 @@
 # M-Film CHDK module (`MFILM.FLT`)
 
-- **Status:** pre-release `v0.1.0-alpha.1`, a test build for outside testers (zips from `scripts/make_release.sh`; testing guide in [TESTING.md](TESTING.md)). Builds against the CHDK 1.7.0 source and passes the symbol checks below, and every import is in the official CHDK 1.7.0-6358 binaries. On cameras: it loads on the S95 (develop stopped with `E-MEM`, issue #2) and the G7 X Mark II (develop crashed at saving, 2026-12-23; that camera now has its own build, the [M-Film core](../chdk/core/README.md)).
+- **Status:** pre-release `v0.1.2-beta`, a test build for outside testers (zips from `scripts/make_release.sh`; testing guide in [TESTING.md](TESTING.md)). Builds against the CHDK 1.7.0 source and passes the symbol checks below, and every import is in the official CHDK 1.7.0-6358 binaries. On cameras, `v0.1.0-alpha.1`: it loads, takes a film and counts frames on the S95 (develop stopped with `E-MEM`, issue #2), the G15 (stopped at saving after about 2 minutes, issue #5) and the G7 X Mark II (crashed at saving, 2026-12-23; that camera now has its own build, the [M-Film core](../chdk/core/README.md)). `v0.1.2-beta` borrows memory on the S95 and writes the print once on the others; neither has been tried on a camera.
 - **CHDK needed:** CHDK 1.7.0 ("trunk", <https://mighty-hoernsche.de/trunk/>). This release was checked against build 6358. The trunk page offers only its newest build; a later 1.7.0 build should load the module but is not checked, so testers report the build number if CHDK refuses the module. The module asks for `CAM_INFO_VERSION` {5,0}; CHDK 1.6.x has {3,0} and refuses to load it.
 - **Targets:** ten PowerShots, in three builds. CHDK refuses a module built for another `OPT_ARCHITECTURE`, so each processor family gets its own `MFILM.FLT` from the same source. Every build allows any platform (`ANY_PLATFORM_ALLOWED`).
 
@@ -63,8 +63,8 @@ What had to change in the core for CHDK (and is also used on the PC, so the test
 
 ## 2. Install and release zip
 
-- **Install:** CHDK 1.7.0 on the card, then `MFILM.FLT` of the camera's family in `A/CHDK/MODULES/`. CHDK lists tool modules (`MTYPE_TOOL`, name `M-Film`) under ALT → MENU → Miscellaneous → Tools (`core/gui.c`, `create_module_menu`, reads `A/CHDK/MODULES`). This path comes from the CHDK source and is still to be confirmed on a camera.
-- **Build id:** the Home screen (row 13) and the first line of every `MFILM.LOG` session show `M-Film <version> <family> <git short hash>`, for example `M-Film 0.1.0-alpha.1 d6 1a2b3c4`. `chdk/build_flt.sh` takes the hash from `MF_GIT_HASH` or from git (`-dirty` with uncommitted changes); `nogit` without either. The probe writes the same version and hash in the first `PROBE.LOG` line.
+- **Install:** CHDK 1.7.0 on the card, then `MFILM.FLT` of the camera's family in `A/CHDK/MODULES/`. CHDK lists tool modules (`MTYPE_TOOL`, name `M-Film`) under ALT → MENU → Miscellaneous → Tools (`core/gui.c`, `create_module_menu`, reads `A/CHDK/MODULES`). This path comes from the CHDK source; the testers on the S95 and the G15 opened M-Film there.
+- **Build id:** the Home screen (row 13) and the first line of every `MFILM.LOG` session show `M-Film <version> <family> <git short hash>`, for example `M-Film 0.1.2 Beta d6 1a2b3c4`. `chdk/build_flt.sh` takes the hash from `MF_GIT_HASH` or from git (`-dirty` with uncommitted changes); `nogit` without either. The probe writes the same version and hash in the first `PROBE.LOG` line.
 - **Release zip:** `scripts/make_release.sh` (run in Linux or WSL) builds the three families with the toolchain first in `PATH` and stages one folder per family, laid out like the card root:
 
 ```text
@@ -72,7 +72,7 @@ mfilm-chdk-<version>/
   DIGIC4-5_G12_S95_G15_S110_G1X_SX50HS/CHDK/MODULES/MFILM.FLT   (d45)
                                        CHDK/SCRIPTS/MFILMPRB.LUA (probe, build hash filled in)
   DIGIC6_G7X_G5X_G16/...                                          (d6)
-  DIGIC7_G7XMARKII/...                                            (d7)
+  DIGIC7_G7XMARKII_FW110B_120A/...                                (d7, for the firmware the core is not built for)
   INSTALL.txt      from scripts/release/INSTALL.txt
   LICENSE.txt
   SHA256SUMS.txt   SHA-256 of every file above
