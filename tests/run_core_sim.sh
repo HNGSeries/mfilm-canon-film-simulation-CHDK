@@ -2,7 +2,8 @@
 # The M-Film core against a pretend camera (tests/core_sim.c), every run of it:
 #   run_core_sim.sh OUT_DIR CORE_DIR [camera or run ...]
 # CORE_DIR is the folder chdk/build_core.sh built the core in, for all ten cameras (one firmware of each will do). A
-# program is made for each camera, as fast as it goes, and for three of them one with the sanitizers. Then the
+# program is made for each camera, as fast as it goes, and for three of them one with the sanitizers: with a malloc
+# of the PC's (san-...), and with CHDK's allocator in the camera's memory, watched as closely (heap-...). Then the
 # runs, half as many again at a time as there are processors, for they wait for a camera most of the time. The G7 X
 # Mark II has them all; each of the others has a first day (plain) with a roll shot, developed and looked at, and
 # for each kind of them (the screen, the memory, the look it starts with) one has the rest. A run is CAMERA/NAME: only
@@ -32,6 +33,8 @@ g7x2/san-gone     san  SIM_HEAP=pc      gone-touchable
 g7x2/san-size     san  SIM_HEAP=pc      size-lite
 g7x2/san-many     san  SIM_HEAP=pc      many
 g7x2/san-days     san  SIM_HEAP=pc      days
+g7x2/heap-looks   san  SIM_EXMEM=5120   looks
+g7x2/heap-size    san  SIM_EXMEM=5120   size-touchable
 g7x2/main         fast SIM_EXMEM=5120   main
 g7x2/dial         fast SIM_EXMEM=5120   dial
 g7x2/touch        fast SIM_EXMEM=5120   touch
@@ -59,6 +62,7 @@ g7x/plain-4mb     fast SIM_EXMEM=4096   plain
 g5x/plain         fast SIM=             plain
 g5x/size-classic  fast SIM_EXMEM=4096   size-classic
 g16/san-plain     san  SIM_HEAP=pc      plain
+g16/heap-size     san  SIM_EXMEM=4096   size-lite
 g16/plain         fast SIM=             plain
 g16/classic       fast SIM=             classic
 g16/lite          fast SIM=             lite
@@ -69,6 +73,9 @@ g16/days          fast SIM=             days
 g15/san-plain     san  SIM_HEAP=pc      plain
 g15/san-classic   san  SIM_HEAP=pc      classic
 g15/san-size      san  SIM_HEAP=pc      size-classic
+g15/heap-size     san  SIM=             size-classic
+g15/heap-size2    san  SIM=             size-lite
+g15/heap-many     san  SIM=             many
 g15/plain         fast SIM=             plain
 g15/classic       fast SIM=             classic
 g15/lite          fast SIM=             lite

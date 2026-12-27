@@ -53,7 +53,7 @@ for s in chdk/core/mf_core chdk/core/mf_port chdk/core/mf_screen chdk/core/mf_ro
     cc1 "$REPO/$s.c" "$(basename "$s")" $CFLAGS $TOUCH
 done
 cc1 "$REPO/tests/core_sim_ck.c" sim_ck $CFLAGS
-cc1 "$CHDK_SRC/core/suba.c" suba $CFLAGS -w
+cc1 "$CHDK_SRC/core/suba.c" suba $CFLAGS -w $([ -z "${SIM_SAN-x}" ] || echo -fno-sanitize=all -Dsuba_init=real_suba_init -Dsuba_alloc=real_suba_alloc -Dsuba_free=real_suba_free)
 cc1 "$REPO/chdk/core/mf_libc.c" mf_libc $CFLAGS
 CK="$OBJS"
 for s in gfx film ui shelf spr pages hud print dark dev lab looks jpeg lang; do

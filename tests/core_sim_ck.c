@@ -27,6 +27,33 @@ extern int suba_free(void *heap, void *p);
 extern void suba_getmeminfo(void *heap, int *allocated_size, int *allocated_peak, int *allocated_count, int *free_size, int *free_block_max_size,
                             int *free_block_count);
 
+#ifdef __SANITIZE_ADDRESS__
+/* For AddressSanitizer CHDK's allocator is one block of memory that belongs to it. So it is told of every piece: what
+ * nobody has asked for, or has given back, is not to be touched, not even between two pieces. suba.c itself is built
+ * without the sanitizer, and its functions are called real_... (build_core_sim.sh). */
+extern void __asan_poison_memory_region(const volatile void *p, unsigned long size);
+extern void __asan_unpoison_memory_region(const volatile void *p, unsigned long size);
+extern void *real_suba_init(void *heap, unsigned size, unsigned mincell, char *name);
+extern void *real_suba_alloc(void *heap, unsigned size, unsigned zero);
+extern int real_suba_free(void *heap, void *p);
+void *suba_init(void *heap, unsigned size, unsigned mincell, char *name) {
+    void *h = real_suba_init(heap, size, mincell, name);
+    __asan_poison_memory_region(heap, size);
+    return h;
+}
+void *suba_alloc(void *heap, unsigned size, unsigned zero) {
+    void *p = real_suba_alloc(heap, size, zero);
+    if (p) __asan_unpoison_memory_region(p, size);
+    return p;
+}
+__attribute__((no_sanitize_address)) int suba_free(void *heap, void *p) {
+    unsigned size = ((unsigned *)p)[-1] - 8;    /* its size there is with these 8 bytes before it (cell_hdr) */
+    int r = real_suba_free(heap, p);
+    __asan_poison_memory_region(p, size);
+    return r;
+}
+#endif
+
 static struct { char *at; int size; void *heap; } area[2];
 
 void sim_heap(int i, void *mem, int size) {

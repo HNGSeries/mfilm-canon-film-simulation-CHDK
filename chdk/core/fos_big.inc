@@ -84,6 +84,14 @@ struct big
 /* the lab holds the screen's print, a byte a pixel, once that has its palette: the rest of it */
 #define LAB_LEFT (FOS_PRINT_W * FOS_PRINT_H * 5)
 
+/* the memory the RAW file is read into. In strips buf is the part of it that the strip read last has */
+static void big_buf_free(struct fos_dev *d)
+{
+    if (d->lb && d->lb->bufs) d->buf = d->lb->bufs;
+    fos_port_free(d->buf); d->buf = 0;
+    if (d->lb) d->lb->bufs = 0;
+}
+
 static void big_free(struct fos_dev *d)
 {
     if (d->lb)
@@ -403,7 +411,7 @@ static void big_end(struct fos_dev *d)
     }
     d->bjpeg = 0;
     fos_port_close(d->f); d->f = 0;
-    fos_port_free(d->lb->bufs ? d->lb->bufs : d->buf); d->buf = 0;
+    big_buf_free(d);
     fos_port_free(d->glow); d->glow = 0;
     d->warp = 0;
     int f = d->big, size = d->bsize;

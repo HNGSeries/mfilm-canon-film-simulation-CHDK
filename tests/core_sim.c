@@ -102,7 +102,13 @@ extern int sim_heap_free(void *p);
 int ck_CreateBinarySemaphore(char *name, int start) { (void)name; (void)start; return 1; }
 int ck_TakeSemaphore(int s, int ms) { (void)s; (void)ms; return 0; }
 void ck_GiveSemaphore(int s) { (void)s; }
-void ck_DebugAssert(char *file, int line) { CHECK(0, "the heap is damaged: %s:%d", file, line); abort(); }
+void ck_DebugAssert(char *file, int line) {
+    CHECK(0, "the heap is damaged: %s:%d", file, line);
+    void *who[16];
+    fflush(stdout);
+    backtrace_symbols_fd(who, backtrace(who, 16), 1);      /* for addr2line */
+    abort();
+}
 long ck_sprintf(char *o, const char *f, ...) { *o = 0; puts(f); return 0; }
 
 /* Memory: ARAM, then EXMEM, then Canon's. SIM_HEAP=pc: a malloc of the PC's for each piece, so that a
