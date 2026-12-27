@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Thank you for testing. Please follow the [testing guide](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/blob/main/docs/TESTING.md) (docs/TESTING.md) first, then fill in this form.
-        G7 X Mark II with M-Film 0.1.2 Full: the guide is [docs/G7XMARKII-TEST.md](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/blob/main/docs/G7XMARKII-TEST.md); there is no probe and no CHDK package, so write "Full" for the CHDK build and choose "Not run" for the probe.
+        If your zip has a DISKBOOT.BIN (M-Film starts with the camera, without a CHDK menu), the guide is [docs/G7XMARKII-TEST.md](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/blob/main/docs/G7XMARKII-TEST.md) for the G7 X Mark II and [docs/POWERSHOTS.md](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/blob/main/docs/POWERSHOTS.md) for the others; there is no probe and no CHDK package, so write "none" for the CHDK build and choose "Not run" for the probe.
         Attach MFILM/PROBE.LOG, MFILM/MFILM.LOG, the ROLL_nnn.TXT file(s) and photos of the screen.
         Do not attach .CR2 files unless you are happy to share those pictures publicly.
 

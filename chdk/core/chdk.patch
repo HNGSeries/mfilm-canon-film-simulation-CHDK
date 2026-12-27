@@ -14,25 +14,63 @@ index 08f16b0..a88139b 100644
  CFLAGS+=-DVER_$(VER) -DHDK_VERSION=\"$(VER)\" -DBUILD_NUMBER=\"$(BUILD_NUMBER)\" -DBUILD_SVNREV=\"$(BUILD_SVNREV)\"
  CFLAGS+=-Wall -Wno-unused -Wno-format
 diff --git a/core/memmgmt.c b/core/memmgmt.c
-index fe05fe9..1fb016d 100644
+index fe05fe9..8ed3222 100644
 --- a/core/memmgmt.c
 +++ b/core/memmgmt.c
-@@ -183,10 +183,17 @@ void exmem_malloc_init()
+@@ -164,6 +164,28 @@ static void chdk_testing(chdk_heap *h)
+ 
+ static chdk_heap exmem_heap;
+ 
++// M-Film
++#define MF_EXMEM_GUARD 1024
++#define MF_EXMEM_MARK 0x4D46494Cu
++void *mf_exmem_start, *mf_exmem_end;
++
++// how many words of the pattern at its ends are gone
++int mf_exmem_hurt()
++{
++    int n = 0;
++#ifdef OPT_EXMEM_MALLOC
++    if (!mf_exmem_start) return 0;
++    for (int i = 0; i < MF_EXMEM_GUARD / 4; ++i)
++    {
++#ifndef OPT_CHDK_IN_EXMEM
++        n += ((unsigned *)mf_exmem_start)[i] != MF_EXMEM_MARK;
++#endif
++        n += ((unsigned *)mf_exmem_end)[-1 - i] != MF_EXMEM_MARK;
++    }
++#endif
++    return n;
++}
++
+ #if defined(OPT_EXMEM_TESTING)
+ void exmem_testing()
+ {
+@@ -183,10 +205,26 @@ void exmem_malloc_init()
  #endif
  	// pool zero is EXMEM_RAMDISK on d10
  	extern void *exmem_alloc_cached(unsigned int pool_id,unsigned int size,int unk,int unk2);
 +	unsigned int size = EXMEM_BUFFER_SIZE;
  	void *mem = exmem_alloc_cached(0,EXMEM_HEAP_SIZE,0,0);
-+	// M-Film: more is asked for than the 4 MB CHDK takes on this camera. Those, if it is not given.
-+	if (!mem && size > 0x400000)
++	// M-Film: more is asked for than CHDK takes on this camera. A megabyte less each time, until it is given.
++	while (!mem && !OPT_CHDK_IN_EXMEM && size > 0x200000)
 +    {
-+        size = 0x400000;
++        size -= 0x100000;
 +        mem = exmem_alloc_cached(0,size+EXMEM_HEAP_SKIP,0,0);
 +    }
  	if (mem)
      {
 -        chdk_heap_create(&exmem_heap, mem, EXMEM_BUFFER_SIZE, OPT_CHDK_IN_EXMEM, OPT_EXMEM_TESTING, "exmem_suba");
-+        chdk_heap_create(&exmem_heap, mem, size, OPT_CHDK_IN_EXMEM, OPT_EXMEM_TESTING, "exmem_suba");
++        // M-Film: the ends of it hold a pattern, to see whether the camera writes there after all (mf_port.c)
++        mf_exmem_start = mem;
++        mf_exmem_end = mem + size;
++        for (int i = 0; i < MF_EXMEM_GUARD / 4; ++i)
++        {
++            if (!OPT_CHDK_IN_EXMEM) ((unsigned *)mem)[i] = MF_EXMEM_MARK;
++            ((unsigned *)mf_exmem_end)[-1 - i] = MF_EXMEM_MARK;
++        }
++        int front = OPT_CHDK_IN_EXMEM ? 0 : MF_EXMEM_GUARD;
++        chdk_heap_create(&exmem_heap, mem + front, size - front - MF_EXMEM_GUARD, OPT_CHDK_IN_EXMEM, OPT_EXMEM_TESTING, "exmem_suba");
  	}
  #endif
  }
@@ -181,10 +219,10 @@ index 7557b51..3ff1eed 100644
              //"    cmp     r0, R3\n"
              //"    itt     eq\n"
 diff --git a/platform/makefile_sub.inc b/platform/makefile_sub.inc
-index 82b0315..cb22117 100644
+index 82b0315..1d6fd87 100644
 --- a/platform/makefile_sub.inc
 +++ b/platform/makefile_sub.inc
-@@ -16,10 +16,26 @@ FWVERADDR=$(shell grep "Firmware Ver" stubs_entry.S | \
+@@ -16,10 +16,30 @@ FWVERADDR=$(shell grep "Firmware Ver" stubs_entry.S | \
  
  #OBJS= should be defined in */sub/*/Makefile for camera files
  #add platform dependent 'core' files (build as THUMB)
@@ -202,9 +240,13 @@ index 82b0315..cb22117 100644
 +OBJS+=$(MF_OBJS) $(FOS_OBJS)
 +vpath mf%.c $(MFILM_REPO)/chdk/core $(MFILM_REPO)/src
 +vpath fos_%.c $(MFILM_REPO)/chdk/core $(MFILM_FOS)
-+FOS_DEFS=-DFOS_POWERSHOT -DFOS_LOWMEM -Dsnprintf=mf_snprintf $(MF_DEFS)
++FOS_DEFS=-DFOS_POWERSHOT -DFOS_LOWMEM -DCAMERA_$(PLATFORM)=1 -Dsnprintf=mf_snprintf $(MF_DEFS)
++# DIGIC 4 and 5 have the short instructions of 2001: small, but slow where a picture is made. Those files in long ones.
++ifndef THUMB_FW
++MF_THUMB=$(if $(filter mf_screen.% fos_gfx.% fos_film.% fos_dev.% fos_lab.% fos_looks.% fos_jpeg.% fos_lens.%,$(notdir $@)),-marm,-mthumb)
++endif
 +MF_CFLAGS=$(filter-out -Os -fno-inline -Wno-unused -Wno-format,$(CFLAGS)) -O2 -std=gnu11 -Wextra -Wno-unused-parameter \
-+     -Wno-sign-compare -Werror=implicit-function-declaration -Wno-builtin-declaration-mismatch -mfloat-abi=soft -mgeneral-regs-only
++     -Wno-sign-compare -Werror=implicit-function-declaration -Wno-builtin-declaration-mismatch -mfloat-abi=soft -mgeneral-regs-only $(MF_THUMB)
 +%.mf.o: %.c
 +	@echo $< '->' $@
 +	$(CC) $(MF_CFLAGS) -nostdinc -DMF_TARGET_CHDK -DMF_ROLLS_IN_MFILM $(FOS_DEFS) -I$(MFILM_REPO)/chdk/core/inc \
@@ -215,7 +257,7 @@ index 82b0315..cb22117 100644
  
  gui_draw.thm.o: $(core)/gui_draw.c $(core)/gui_draw_shapes.c $(core)/gui_draw_text.c  $(core)/gui_draw_8bit.c $(core)/gui_draw_rgba.c $(core)/gui_draw_yuv.c $(lfont)/font_8x16_uni_packed.h
  	@echo $< '->' $@
-@@ -60,12 +76,12 @@ entry.o: $(core)/entry.S .FORCE
+@@ -60,12 +80,12 @@ entry.o: $(core)/entry.S .FORCE
  
  main.bin: main.elf
  
@@ -227,7 +269,7 @@ index 82b0315..cb22117 100644
 +          $(larmutil)/$Olibarmutil.a
  	@echo '->' $@
 -	$(CC) $(CFLAGS) -o $@ -Wl,--start-group $^ -lgcc -Wl,--end-group $(LDOPTS)
-+	$(CC) $(CFLAGS) -o $@ -Wl,--start-group $^ -lm -lgcc -Wl,--end-group $(LDOPTS)
++	$(CC) $(CFLAGS) -o $@ -Wl,--start-group $^ -Wl,--end-group -Wl,--start-group $^ -lm -lgcc -Wl,--end-group $(LDOPTS)
  	( $(NM) $@ | grep ' U ' > $@.syms ) && echo "error: unresolved symbols in $@ (see $@.syms)" && exit 1 || exit 0
  
  	$(SIZE) $@ | tee size.txt

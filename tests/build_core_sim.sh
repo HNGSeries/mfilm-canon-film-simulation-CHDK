@@ -4,8 +4,9 @@
 #   bash tests/build_core_sim.sh OUT_DIR CORE_DIR
 #
 # CORE_DIR is the folder chdk/build_core.sh built the core in: it leaves CHDK and the film OS there, both
-# with this repository's patches. -> OUT_DIR/core_sim, and OUT_DIR/a.CR2, b.CR2: made-up pictures, laid
-# out as this camera writes them. SIM_SAN= (empty) builds without the sanitizers, for the speed.
+# with this repository's patches. SIM_CAM is the camera (g7x2 without it), as in chdk/core/cameras.py.
+# -> OUT_DIR/core_sim, and OUT_DIR/a.CR2, b.CR2: made-up pictures, laid out as this camera writes them.
+# SIM_SAN= (empty) builds without the sanitizers, for the speed.
 set -euo pipefail
 CORE="$(cd "$2" && pwd)"
 CHDK_SRC="$CORE/chdk"
@@ -15,16 +16,37 @@ OUT="$1"
 rm -rf "$OUT/o" "$OUT/core_sim"
 mkdir -p "$OUT/o"
 TIMES="-DIDLE_CLOSE_MS=6000"
-SAN="-g ${SIM_SAN--O1 -fsanitize=address,undefined -fno-sanitize=alignment}"
+CAM="${SIM_CAM:-g7x2}"
+# its name in a RAW file, and its lens at the wide end and further in
+case $CAM in
+    g7x2) RAW="G7 X Mark II" LENS="8.8,1.8 11.3,4" ;;
+    g7x) RAW="G7 X" LENS="8.8,1.8 11.3,4" ;;
+    g5x) RAW="G5 X" LENS="8.8,1.8 11.3,4" ;;
+    g16) RAW=G16 LENS="6.1,1.8 12,4" ;;
+    g15) RAW=G15 LENS="6.1,1.8 12,4" ;;
+    s110) RAW=S110 LENS="5.2,2 10,4" ;;
+    g1x) RAW="G1 X" LENS="15.1,2.8 25,4" ;;
+    sx50hs) RAW="SX50 HS" LENS="4.3,3.4 200,6.5" ;;
+    g12) RAW=G12 LENS="6.1,2.8 12,4" ;;
+    s95) RAW=S95 LENS="6,2 12,4" ;;
+    *) echo "FAIL: no camera $CAM"; exit 1 ;;
+esac
+CAMERA="-DCAMERA_$CAM -DPLATFORM=\"$CAM\" -isystem $CHDK_SRC/platform/$CAM"
+FREE="$(sed -n 's/^ *#define *CHDK_COLOR_BASE *\(0x[0-9A-F]*\).*/\1/p' "$CHDK_SRC/platform/$CAM"/*.h)"
+# the processors of these do not read a word from an odd address, and do not say so
+case $CAM in g15|s110|g1x|sx50hs|g12|s95) ALIGN= ;; *) ALIGN=-fno-sanitize=alignment; CAMERA="$CAMERA -DCAM_DRAW_RGBA -DTHUMB_FW" ;; esac
+SAN="-g ${SIM_SAN--O1 -fsanitize=address,undefined $ALIGN}"
 [ -n "${SIM_SAN-x}" ] || SAN="-g -O2"
-FOS="-std=gnu11 -DFOS_POWERSHOT -DFOS_LOWMEM -DFOS_TEXT_TRACE -I$FOS_SRC -I$REPO/chdk/core"
+FOS="-std=gnu11 -DMF_STAGE=\"$(python3 "$REPO/chdk/core/cameras.py" "$CAM" stage)\" -DFOS_POWERSHOT -DFOS_LOWMEM -DFOS_TEXT_TRACE -I$FOS_SRC -I$REPO/chdk/core"
 CFLAGS="-nostdinc -std=gnu11 -fno-builtin $SAN $TIMES -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare -Wno-builtin-declaration-mismatch
- -Wno-pointer-to-int-cast -isystem $CHDK_SRC/include -isystem $CHDK_SRC/include/std -isystem $CHDK_SRC/core -isystem $CHDK_SRC/platform/g7x2
- -I$REPO/chdk/core/inc -I$REPO/src -I$REPO/chdk/core $FOS -DMF_TARGET_CHDK -DMF_ROLLS_IN_MFILM -DCAM_DRAW_RGBA -DTHUMB_FW -DLOW_LEVEL
+ -Wno-pointer-to-int-cast -isystem $CHDK_SRC/include -isystem $CHDK_SRC/include/std -isystem $CHDK_SRC/core $CAMERA
+ -I$REPO/chdk/core/inc -I$REPO/src -I$REPO/chdk/core $FOS -DMF_TARGET_CHDK -DMF_ROLLS_IN_MFILM -DLOW_LEVEL
  -DUNCACHED=sim_uncached -DMF_GIT_HASH=\"${MF_GIT_HASH:-sim}\"
- -DPLATFORM=\"g7x2\" -DPLATFORMSUB=\"101a\" -DPLATFORMID=12988 -DCAM_DRYOS_REL=58 -DBUILD_NUMBER=\"sim\" -DBUILD_SVNREV=\"0\""
-[ -z "${SIM_KIND:-}" ] || CFLAGS="$CFLAGS -DMF_CAMERA_KIND=$SIM_KIND"     # CAMERA_LOW_RAM: the looks of such a camera
+ -DPLATFORMSUB=\"101a\" -DPLATFORMID=12988 -DCAM_DRYOS_REL=58 -DBUILD_NUMBER=\"sim\" -DBUILD_SVNREV=\"0\""
+[ $CAM = g7x2 ] || FOS="$FOS -DCAMERA_$CAM"
 TOUCH="-include $REPO/tests/core_sim_touch.h"           # Canon's touch driver, for mf_touch.c
+[ $CAM = g7x2 ] || TOUCH="$TOUCH -DTP_NONE"
+[ -z "$FREE" ] || TOUCH="$TOUCH -DSIM_FREE=$FREE"
 OBJS=""
 cc1() { gcc "${@:3}" -c "$1" -o "$OUT/o/$2.o" & OBJS="$OBJS $OUT/o/$2.o"; }
 for s in chdk/core/mf_core chdk/core/mf_port chdk/core/mf_screen chdk/core/mf_rolls chdk/core/mf_touch src/mfilm_fmt src/mfilm_roll; do
@@ -52,5 +74,5 @@ nm $CK | awk '$1 == "U" {print $2}' | grep -v '^__\|^_GLOBAL' | sort -u | comm -
 for o in $CK; do objcopy --redefine-syms="$OUT/renames" "$o"; done
 gcc -std=gnu11 $SAN $TIMES $TOUCH -Wall -Wextra -Werror $FOS "$REPO/tests/core_sim.c" $OBJS -lpthread -lm -o "$OUT/core_sim"
 gcc -O2 -w -o "$OUT/mkcr2" "$FOS_SRC/sim/tools/mkcr2.c" -lm
-[ -s "$OUT/a.CR2" ] || "$OUT/mkcr2" "$OUT/a.CR2" --g7x2 --wb 2.0,1.6 --lens 8.8,1.8 --portrait --scene street
-[ -s "$OUT/b.CR2" ] || "$OUT/mkcr2" "$OUT/b.CR2" --g7x2 --wb 2.0,1.6 --lens 11.3,4 --scene street
+[ -s "$OUT/a.CR2" ] || "$OUT/mkcr2" "$OUT/a.CR2" --powershot "$RAW" --wb 2.0,1.6 --lens "${LENS% *}" --portrait --scene street
+[ -s "$OUT/b.CR2" ] || "$OUT/mkcr2" "$OUT/b.CR2" --powershot "$RAW" --wb 2.0,1.6 --lens "${LENS#* }" --scene street

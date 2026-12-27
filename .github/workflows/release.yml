@@ -7,8 +7,10 @@ name: M-Film builds and releases
 # docs/release-notes/v<version>.md and v<version>-beta.md, merge, then
 #   Actions > "M-Film builds and releases" > Run workflow, on main, with the version in the box (0.1.2).
 # It publishes two releases of that commit:
-#   v<version>        G7 X Mark II, the full version (chdk/build_core.sh); GitHub's "latest"
-#   v<version>-beta   the module for the other PowerShots (scripts/make_release.sh); a pre-release
+#   v<version>        G7 X Mark II, the full version; GitHub's "latest"
+#   v<version>-beta   the nine other PowerShots, a zip for each; a pre-release
+# Both are chdk/build_core.sh's. The module for CHDK's own menu (scripts/make_release.sh) is built and tested,
+# but not released any more: the last one is v0.1.2-beta's.
 # With the box empty it only tests and builds.
 on:
   workflow_dispatch:
@@ -41,7 +43,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,7 +83,7 @@ jobs:
           at eos https://github.com/HNGSeries/mfilm-canon-film-simulation.git "$EOS_REV"
           echo "$HOME/b/xpack-arm-none-eabi-gcc-10.3.1-2.3/bin" >> "$GITHUB_PATH"
           { echo "CHDK_SRC=$HOME/b/chdk"; echo "MFILM_EOS=$HOME/b/eos"; echo "MF_CARD_DIR=$HOME/b/eosm"; echo "MF_LUT_DIR=$HOME/b/tables"; } >> "$GITHUB_ENV"
-      # the module's tests, the core against a pretend camera in all its looks, and its prints
+      # the module's tests, the core of each camera against a pretend one in all its looks, and its prints
       - name: Tests
         run: python tests/run_pc_tests.py
       - name: Build what is released
@@ -90,12 +92,24 @@ jobs:
           V: ${{ steps.v.outputs.version }}
         run: |
           bash scripts/make_release.sh "$HOME/b/module"
-          bash chdk/build_core.sh "$HOME/b/core"
+          # every firmware of every camera, 31 in all: four builds side by side, each with its own copy of CHDK
+          i=0; pids=()
+          for cams in "g7x2 g7x g15 sx50hs" "g5x g16" "s110 g1x" "g12 s95"; do
+            i=$((i + 1))
+            bash chdk/build_core.sh "$HOME/b/core$i" $cams > "$HOME/b/core$i.txt" 2>&1 & pids+=($!)
+          done
+          ok=1; for p in "${pids[@]}"; do wait "$p" || ok=0; done
+          cat "$HOME"/b/core?.txt
+          [ $ok = 1 ]
           mkdir -p out/full out/beta
-          cp "$HOME/b/module/mfilm-chdk-$V-beta"{,-films}.zip{,.sha256} out/beta/
-          cp "$HOME/b/core/MFilm-G7X2-$V-Full-$MF_GIT_HASH.zip" "out/full/MFilm-G7X-Mark-II-$V-Full.zip"
-          (cd out/full && sha256sum "MFilm-G7X-Mark-II-$V-Full.zip" > "MFilm-G7X-Mark-II-$V-Full.zip.sha256")
+          for z in "$HOME"/b/core?/MFilm-*-"$MF_GIT_HASH.zip"; do
+            n="$(basename "$z" "-$MF_GIT_HASH.zip")"
+            case "$n" in *-Full) to=out/full ;; *) to=out/beta ;; esac
+            cp "$z" "$to/$n.zip"
+            (cd "$to" && sha256sum "$n.zip" > "$n.zip.sha256")
+          done
           ls -l out/*
+          [ "$(ls out/full/*.zip | wc -l) $(ls out/beta/*.zip | wc -l)" = "1 9" ]
       - uses: actions/upload-artifact@v4
         with:
           name: M-Film-release

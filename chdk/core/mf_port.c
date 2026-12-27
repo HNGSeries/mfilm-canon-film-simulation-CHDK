@@ -71,7 +71,8 @@ void fos_port_clock(char *buf, int size) {
  *
  * The sharp screen's 1.3 MB are taken next and kept, too, so that the darkroom is as sharp as the rest. That
  * asks for a fifth megabyte (chdk/core/chdk.patch, memmgmt.c). Should the camera give only four, the sharp
- * screen is in the lab, and off while a roll develops. */
+ * screen is in the lab, and off while a roll develops. The cameras with Canon's own screen of 8 bits a pixel
+ * have none (mf_screen8.inc), and 3 or 4 MB in all. */
 
 extern void *suba_init(void *heap, unsigned size, unsigned mincell, char *name);        /* core/suba.c */
 extern void *suba_alloc(void *heap, unsigned size, unsigned zero);
@@ -88,7 +89,19 @@ void mf_lab_init(void) {
     cam_meminfo ex;
     lab_mem = malloc(LAB_BYTES);
     if (lab_mem) lab = suba_init(lab_mem, LAB_BYTES, 8, "mf_lab");
-    if (GetExMemInfo(&ex) && ex.free_block_max_size >= MF_SHARP_BYTES + THE_REST) mf_sharp_home = malloc(MF_SHARP_BYTES);
+    if (!MF_PALETTE && GetExMemInfo(&ex) && ex.free_block_max_size >= MF_SHARP_BYTES + THE_REST) mf_sharp_home = malloc(MF_SHARP_BYTES);
+}
+
+/* core/memmgmt.c (chdk.patch): how many words of the pattern at the ends of the memory it took are gone. That memory
+ * is what the camera says is free, but on most of these cameras nobody has asked for so much of it before. */
+extern int mf_exmem_hurt(void);
+
+int mf_mem_hurt(void) {
+    static int hurt;
+    if (hurt) return 1;
+    hurt = mf_exmem_hurt();
+    if (hurt) mf_log("memory: the camera wrote %d words into M-Film's. M-Film stops until the camera is switched on again.", hurt);
+    return hurt != 0;
 }
 
 static int lab_used(void) {
@@ -110,10 +123,11 @@ void mf_mem_log(const char *when) {
 static void *get(int size) {
     cam_meminfo canon, ex;
     GetMemInfo(&canon);
-    void *p = canon.free_size - size >= CANON_KEEPS || (GetExMemInfo(&ex) && ex.free_block_max_size >= size + 32) ? malloc(size) : NULL;
+    int before = canon.free_size;
+    void *p = before - size >= CANON_KEEPS || (GetExMemInfo(&ex) && ex.free_block_max_size >= size + 32) ? malloc(size) : NULL;
     if (p) {
-        GetMemInfo(&canon);
-        if (canon.free_size >= CANON_KEEPS) return p;
+        GetMemInfo(&canon);             /* one that is not from there may be had where Canon has little itself */
+        if (canon.free_size >= CANON_KEEPS || before - canon.free_size < size) return p;
         free(p);
     }
     return NULL;
@@ -123,6 +137,10 @@ void *fos_port_alloc(int size) {
     void *p = get(size);
     if (!p && ui_plain_free()) p = get(size);
     if (p) return p;
+    static int no, at;                  /* what only saves time is asked for again with every picture drawn: said once */
+    int now = (int)get_tick_count();
+    if (size == no && now - at < 30000) return NULL;
+    no = size; at = now;
     mf_log("memory: no %d KB", size / 1024);
     mf_mem_log("then");
     return NULL;
@@ -326,10 +344,7 @@ void mf_card_init(void) {
 
 /* ---- settings ---- */
 
-#ifndef MF_CAMERA_KIND
-#define MF_CAMERA_KIND CAMERA_TOUCH     /* the G7 X Mark II */
-#endif
-int fos_port_kind(void) { return MF_CAMERA_KIND; }
+int fos_port_kind(void) { return MF_KIND; }
 
 int mf_last_roll;
 
@@ -401,9 +416,17 @@ int fos_port_get(int s) {
         /* what this camera has not, or Canon's own menu does: not shown */
         case FS_LENS_WIDE: case FS_SCR_STD: case FS_SCR_FLIP: case FS_EXPSIM: case FS_CANON_OFF: case FS_FLASH:
         case FS_CAM_LANG:
+#if !MF_PLAY_CLOSED
+        case FS_PLAYLOCK:
+#endif
+#if MF_PALETTE
+        case FS_SHARP:
+#endif
             return -1;
         case FS_CAF: return 0;
+#if !MF_PALETTE
         case FS_SHARP: return mf_screen_is_sharp();
+#endif
         case FS_FSTOP: return mf_fstop(mf_av96());
     }
     return s >= 0 && s < FS_COUNT ? set[s] : 0;
@@ -472,9 +495,9 @@ void fos_port_action(int action, int a, int b) {
 }
 
 int fos_port_lens_manual() { return 0; }
-const char *fos_port_lens_name() { return "8.8-36.8 mm f/1.8-2.8"; }
+const char *fos_port_lens_name() { return MF_LENS; }
 const char *fos_port_version() { return MF_VERSION_CORE; }
-const char *fos_port_model() { return "Canon PowerShot G7 X Mark II"; }
+const char *fos_port_model() { return MF_MODEL; }
 
 /* CHDK reads the battery's voltage: too coarse for a number */
 int fos_port_battery(int *exact) {

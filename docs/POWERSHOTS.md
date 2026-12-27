@@ -1,0 +1,92 @@
+# M-Film core on the G7 X, G5 X, G16, G15, S110, G1 X, SX50 HS, G12 and S95
+
+The [M-Film core](../chdk/core/README.md) that the [G7 X Mark II](G7XMARKII-TEST.md) has, for nine more PowerShots: turn the camera on, press one button, and M-Film is there. There is no CHDK menu and no module. Nothing is written into the camera itself; everything is on the SD card.
+
+> **A Beta that no real camera has tried yet.** It has run on a computer that plays the part of each camera. Use a spare SD card and copy your pictures off it first.
+
+## 1. Your camera
+
+| Camera | Firmware | Opens M-Film | Second button | Prints | Looks (the first one at first) | Card |
+|---|---|---|---|---|---|---|
+| **G7 X** | 1.00b, 1.00c, 1.00d | **Wi-Fi** | **RING FUNC.** | PLAYBACK | Classic, MLite | FAT32, 32 GB or less |
+| **G5 X** | 1.00c, 1.01a - 1.01e, 1.10a | **Wi-Fi** (on the side) | **DISP.** | PLAYBACK | Classic, MLite | FAT32, 32 GB or less |
+| **G16** | 1.00h, 1.01a, 1.01b, 1.01c | **S** (shortcut) | **\*** | PLAYBACK | Classic, MLite | FAT32, 32 GB or less |
+| **G15** | 1.00b, 1.00e | **S** | **\*** | PLAYBACK | MLite, Classic | FAT32, 32 GB or less |
+| **S110** | 1.01b, 1.02b, 1.03a | **RING FUNC.**, while shooting | **RING FUNC.** | PLAYBACK | MLite, Classic | FAT32, 32 GB or less |
+| **G1 X** | 1.00e, 1.00f, 1.00g, 1.01a | **S** | **\*** | PLAYBACK | MLite, Classic | FAT32, 32 GB or less |
+| **SX50 HS** | 1.00b, 1.00c | **S** | **DISP.** | PLAYBACK | MLite, Classic | FAT32, 32 GB or less |
+| **G12** | 1.00c, 1.00e, 1.00f, 1.00g | **S** | **DISP.** | **\*** | MLite, Classic | FAT16, 2 GB or less |
+| **S95** | 1.00e, 1.00h, 1.00i, 1.00k | **S** | **DISP.** | PLAYBACK | MLite, Classic | FAT16, 2 GB or less |
+
+Firmware version: take one **JPEG**, copy it to a computer unedited and read the Canon EXIF tag *Firmware Revision* (`exiftool -FirmwareRevision IMG_0001.JPG`). `1.00 rev 2.00` is 1.00b: the first number after *rev* is the letter's place in the alphabet, in hexadecimal (`b.00` is k). Do not update Canon's firmware for this.
+
+## 2. Install
+
+Each camera has a zip of its own, `MFilm-<camera>-<version>-Beta.zip`, and `INSTALL-MFILM.txt` in it has these steps in the camera's own words.
+
+1. **Let the card start the camera** (once per card, and again after a format). Copy your pictures off the card and format it in the camera.
+   - **G5 X, G15, S110, G1 X, SX50 HS, G12, S95**, as on the G7 X Mark II: copy `PS.FI2` from the CHDK 1.7.0 "full" package for your camera and firmware (<https://mighty-hoernsche.de/trunk/>) to the card. Card unlocked, turn the camera on with **PLAYBACK**, **MENU**, last item, *Firm Update...*, confirm. CHDK starts. Press its `<ALT>` button (**S**; G5 X: **Wi-Fi**; S110: **PLAYBACK**), **MENU**, *Miscellaneous Stuff* → *SD Card* → *Make Card Bootable...* → "Finished". Turn the camera off.
+   - **G7 X and G16** have no *Firm Update...* file for CHDK. On Windows [CHIMP](https://github.com/CHDKUtil/CHIMP/releases/) puts CHDK on the card and makes it start the camera; for a Mac or Linux see [the CHDK wiki](https://chdk.fandom.com/wiki/Prepare_your_SD_card).
+2. **Copy M-Film**: the `MFILM` folder of the zip, and the `DISKBOOT.BIN` out of the folder of your firmware, both to the top level of the card. To update: the same; rolls and prints stay.
+3. Slide the card's lock switch to **LOCK**. That is what makes the camera start from the card. M-Film and Canon still save to it.
+4. Canon's menu: image quality **RAW** or **RAW + JPEG**, *File Numbering* **Continuous**.
+5. Turn the camera on. "M·FILM" and the button that opens it show in the corner for 3 seconds. Press that button.
+
+**Back to a plain Canon camera:** unlock the card, or use another one.
+
+**Only a lamp blinks:** it is the `DISKBOOT.BIN` of another firmware. Take the battery out, unlock the card and copy the right one.
+
+**The camera starts as a plain Canon with the card locked:** step 1 did not finish, or the card is exFAT (or, for the G12 and the S95, FAT32).
+
+## 3. Keys
+
+Every button on the screen names its key. The amber one is always **SET**.
+
+| Key | In M-Film | While shooting |
+|---|---|---|
+| The one that opens it | Closes M-Film from any page (asks first during a develop). S110: it is the second button here | Opens M-Film |
+| **Half press**, **video** | Leaves for the camera at once | Canon |
+| **SET** | The amber button: load, shoot, develop, view, yes | Winds the film on after a frame; opens the page of a finished roll. Otherwise Canon |
+| **MENU** | Back; from the first page it closes M-Film | Canon |
+| The second button | Frames on a roll, finish the roll, develop the marked rolls, delete (press twice). On Home: Settings | Canon |
+| **PLAYBACK** (G12: **\***) | Prints; a sample of a film | M-Film's prints (Settings > Advanced > *PLAY shows prints only*, off: Canon's playback). The G12's is always Canon's |
+| Rear dial, left, right, up, down | Move; change a setting; up and down on the films: the kind of film. Hold **down** on a film: star it | Canon |
+
+Canon's playback: turn the camera on with the PLAYBACK button.
+
+Two looks: Settings > **Look**. *Classic* is M-Film as on Canon EOS, *MLite* the lightest: one film's label at a time on black. Films, rolls and prints are the same in both.
+
+## 4. Print size
+
+| | G7 X, G5 X | G1 X | G16, G15, S110, SX50 HS | G12, S95 |
+|---|---|---|---|---|
+| **Small** (at first) | 720 x 480 | 720 x 480 | 720 x 480 | 720 x 480 |
+| **Medium** | 1824 x 1216 | 1450 x 967 | 1333 x 888 | 1216 x 810 |
+| **Large** | 2736 x 1824 | 2176 x 1450 | 2000 x 1333 | 1824 x 1216 |
+
+How long a frame takes is a guess until the first one is done (10 to 15 s for a small one). Prints are 3:2 like film: a 4:3 camera's are the middle of its picture.
+
+## 5. What is not there
+
+- **G7 X, G5 X: the touch screen.** M-Film has its keys only, and without a finger there are no *Touchable* and *Dial* looks. **You can help:** open M-Film, draw a finger slowly from the top left to the bottom right corner three times, close M-Film and send us `MFILM/MFILM.LOG`. What we need is in its `touch:` lines.
+- **S95: colours in the viewfinder's strip.** The camera leaves no colours of its own free, so it is grey there. M-Film's pages are in full colour.
+- **G16, G15, SX50 HS, G12, S95: dark corners.** Bent lines are put right in every print, on all nine; the darker corners at the wide end only on the others, because nobody has measured them for these lenses.
+
+## 6. Test
+
+Do the steps in order and stop at the first failure. If the camera hangs, take the battery out.
+
+| # | Do | Pass |
+|---|---|---|
+| 1 | Turn the camera on | "M·FILM" and the button in the top left corner for 3 seconds; the camera works as usual |
+| 2 | Press the button | Home: right colours, nothing cut off |
+| 3 | **SET** (*Load film*), choose a film, **SET** | The film is loaded; `MFILM/ROLLS/ROLL_nnn.TXT` |
+| 4 | Take a picture, **SET** to wind on, take another | The viewfinder's strip under LiveView; the frame count goes up; the camera focuses and shoots as usual |
+| 5 | Open M-Film, **SET** (the roll), finish it, **SET** (*Develop now*) | The red light; the camera stays on; `MFILM/PRINTS/<day>/` holds JPEGs that open on a computer |
+| 6 | **PLAYBACK** (G12: **\***) | The prints |
+| 7 | Off, on, open M-Film | The same roll, frame count and settings |
+| 8 | Settings > *Look*: the other one, with steps 3 to 6 again | Everything is there; no "Not enough memory" |
+| 9 | Settings > *Print size*: *Medium*, then *Large*, a frame of each | JPEGs of the sizes in section 4; note how long a frame takes |
+| 10 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera, in Canon's own colours |
+
+Then send `MFILM/MFILM.LOG`, one print, and a photo of any screen that looks wrong: [camera test report](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml). In the log, `memory` lines say how much was left, `developed in` how long a frame took, and `the camera wrote` that Canon uses memory we thought was free: please send that one in any case.

@@ -1,0 +1,75 @@
+M-Film @VERSION@ @STAGE@ (build @GIT@) for the Canon @NAME@
+@LINE@
+@BETA@
+ONLY for the @NAME@@ONLY@
+It does not start on any other camera or firmware.@OTHERS@
+
+Nothing is written into the camera. Everything is on the SD card.
+
+
+1. What you need
+----------------
+
+@CARD@
+- Copy your pictures off the card first.
+@FIRMWARE@
+
+
+2. Let the card start the camera (once, and again after a format)
+-----------------------------------------------------------------
+
+@BOOT@
+
+
+3. Copy M-Film
+--------------
+
+@COPY@
+c) Slide the card's lock switch to LOCK. That makes the camera start from
+   it. M-Film and Canon still save to it.
+d) Canon's menu: image quality RAW or RAW + JPEG, File Numbering
+   Continuous@CANON@. Shoot in P, Tv, Av or M.
+@START@
+@BLINKS@
+
+4. Use it
+---------
+
+- Load a film, shoot, then Darkroom > develop. Prints are JPEG files in
+  MFILM/PRINTS/<day>/ on the card. Your RAW files are only read.
+- Every button on the screen names its key@FINGER@.
+@KEYS@
+- Settings > Look: @LOOKS@.
+- Settings > Print size: Small (about @SECONDS@ s a frame), Medium, Large.
+- If the camera hangs, take the battery out.
+
+@GUIDE@
+
+
+5. A plain Canon camera again
+-----------------------------
+
+- For now: slide the card's switch back to UNLOCKED, or use another card.
+- For good: copy DCIM and MFILM/PRINTS to a computer, unlock the card and
+  format it in the camera.
+
+
+6. Tell us
+----------
+
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml
+
+Attach MFILM/MFILM.LOG from the card, and a photo of the screen when it looks
+wrong.@REPORT@
+
+
+7. Licence
+----------
+
+Free software under the GNU General Public License, version 2, without any
+warranty: MFILM/LICENSES/LICENSE.txt. CORE-NOTICE.txt there says what it is
+made of; most film tables are under CC BY-SA 4.0 (THIRD_PARTY.txt). Source:
+
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/tree/v@TAG@
+
+M-Film is not made or approved by Canon.

@@ -1,8 +1,8 @@
-# The M-Film core (G7 X Mark II)
+# The M-Film core
 
-`chdk/build_core.sh` makes a `DISKBOOT.BIN` with two things in it: the parts of CHDK that start the camera's own code and read its keys, screen and card, and the **film OS** of [M-Film for Canon](https://github.com/HNGSeries/mfilm-canon-film-simulation) (EOS), version 0.3.0. So the darkroom, the prints, the films' colours, the canisters, 79 films and 25 languages are the same program as on an EOS camera. There are four looks to choose from (below): the EOS camera's own pages, and three made for this kind of camera. With the card set up once, the camera starts it by itself: turn the camera on, press **Wi-Fi**, and M-Film is there. There is no CHDK menu, `<ALT>` mode, script, module or settings file. The module for the other cameras (`chdk/build_flt.sh`, `MFILM.FLT`) is not changed by any of this.
+`chdk/build_core.sh` makes a `DISKBOOT.BIN` with two things in it: the parts of CHDK that start the camera's own code and read its keys, screen and card, and the **film OS** of [M-Film for Canon](https://github.com/HNGSeries/mfilm-canon-film-simulation) (EOS), version 0.3.0. So the darkroom, the prints, the films' colours, the canisters, 79 films and 25 languages are the same program as on an EOS camera. There are four looks to choose from (below): the EOS camera's own pages, and three made for this kind of camera. With the card set up once, the camera starts it by itself: turn the camera on, press **Wi-Fi**, and M-Film is there. There is no CHDK menu, `<ALT>` mode, script, module or settings file. The module for CHDK's own menu (`chdk/build_flt.sh`, `MFILM.FLT`) is not changed by any of this.
 
-Built for the PowerShot G7 X Mark II with firmware 1.01a / 1.01b (CHDK port `g7x2`, `101a`) only. How to put it on a card, the keys and the camera test: [docs/G7XMARKII-TEST.md](../../docs/G7XMARKII-TEST.md).
+Built for ten PowerShots. It was made on the **G7 X Mark II** (firmware 1.01a / 1.01b, CHDK port `g7x2`, `101a`), and most of this page is about that camera: how to put it on a card, the keys and the camera test are in [docs/G7XMARKII-TEST.md](../../docs/G7XMARKII-TEST.md). The other nine are the G7 X, G5 X, G16, G15, S110, G1 X, SX50 HS, G12 and S95: [what is different on them](#the-other-nine), and [their guide](../../docs/POWERSHOTS.md). **Nobody has tried it on one of those nine yet.**
 
 ## What is in it
 
@@ -17,13 +17,15 @@ Canon's CaptSeq, ExpDrv and FileWrite tasks run as Canon made them: CHDK replace
 |---|---|
 | `mf_core.c` | Stands in for CHDK's main task and GUI: keys, when M-Film opens and closes, the viewfinder over LiveView |
 | `mf_port.c` | What the film OS asks of a camera (`fos_port_*`): memory, files, settings, sound, log |
-| `mf_screen.c` | The film OS's 720 x 480 picture onto Canon's screen |
+| `mf_screen.c` | The film OS's 720 x 480 picture onto Canon's screen: `mf_screen32.inc` where CHDK has a layer in true colours (DIGIC 6 and 7), `mf_screen8.inc` where there is Canon's own screen only, 8 bits a pixel (DIGIC 4 and 5) |
+| `mf_camera.h`, `cameras.py` | The ten cameras: what the code has to know of each (keys, looks, screen), and what the build has to |
+| `port.py` | The changes in CHDK's port of a camera, by rules, for the nine that `chdk.patch` says nothing of |
 | `mf_rolls.c` | The roll in the camera: frames counted from new `.CR2` files, roll logs in `MFILM/ROLLS` |
 | `mf_libc.c` | The few C library functions neither Canon nor CHDK has |
 | `fos_home.inc`, `fos_room.inc` | The look *Touchable*: Home, the roll, settings (in `fos_pages.c`) and the darkroom (in `fos_dark.c`) with large rows and buttons. The shelf's layout is in `filmos.patch`. *MLite*'s developing and prints are here too |
 | `fos_eos.h`, `fos_eos_pages.c`, `fos_eos_dark.c` | The look *Classic*: the film OS's own pages, compiled a second time under other names as they are on an EOS camera, and what a finger does on them |
 | `fos_big.inc` | In the darkroom (`fos_dev.c`): the lens put right in the prints, and prints bigger than the screen's from a second reading of the RAW file |
-| `fos_lens.h`, `fos_lens.c` | The camera's lens: how it bends and darkens a picture, and a picture put right as its rows come |
+| `fos_lens.h`, `fos_lens.c`, `fos_lenses.h` | The camera's lens: how it bends and darkens a picture, and a picture put right as its rows come. The figures of all ten lenses are Lensfun's (`tools/gen_lens.py`) |
 | `fos_dial.c` | The look *Dial*: films, darkroom, prints, settings and developing around one large dial |
 | `fos_lite.c` | The look *MLite*: the film's label, Home, the roll, the darkroom's list, the settings |
 | `covers/FOSCOVER.BIN`, `mkcovers.py` | The 79 labels *MLite* shows, 230 x 136 with 32 colours each, and the script that makes them from M-Film's drawings of the canisters |
@@ -41,7 +43,7 @@ Settings > **Look** changes between them at once, and it is remembered. All use 
 - **Dial**: what is chosen is on the left, and a large dial on the right goes through the films, the rolls, the prints and the settings.
 - **MLite**: plain black. A film is its label, lying flat in the middle of the screen as in the window of a film camera's back; sideways is the next one, and the kinds of film are along the top. No canisters, no second screen for backgrounds, no fades: it needs one label (81 KB) beside the picture itself. The row the keys are on is amber all over with black letters (a thin line beside it was not seen on the camera). When a film is loaded its label moves aside and the strip is pulled out of it, tongue first, until frame 1 is in place: 1.3 s of filled rectangles, and **SET** or **MENU** skips it.
 
-Which are there and which comes first is the camera's (`fos_port_kind`, `ui_look_at` in `fos_touch.c`): one with a touch screen has *Touchable*, Classic, Dial, MLite; one with very little memory, built with `-DMF_CAMERA_KIND=CAMERA_LOW_RAM`, has *MLite*, Classic, Dial. The numbers the settings file keeps are not the places in that order and never change. **MLite is not enough for M-Film on a camera with little memory:** such a camera still needs a core of its own, and a darkroom that fits.
+Which are there and which comes first is the camera's (`MF_KIND` in `mf_camera.h`, `ui_look_at` in `fos_touch.c`): one whose touch screen M-Film can read has *Touchable*, Classic, Dial, MLite. All others have two: *Classic* and MLite, or, on an old and slow one, *MLite* and Classic; Touchable and Dial are not even in their program, which is 77 KB smaller for it. The numbers the settings file keeps are not the places in that order and never change.
 
 Rules *Touchable*, *Dial* and *MLite* were checked against (2026-12-23, with the ui-ux-pro-max checklist): no text under 20 px but in pictures, no English text cut short, targets of at least 78 px with 14 px between the main ones, contrast of at least 4.5:1, one amber button to a page, which is always **SET**, the key's name on every button, nothing that only a swipe can do, and what cannot be undone asked a second time. `tests/core_sim.c` checks the first two on every page it goes through.
 
@@ -61,15 +63,39 @@ Rules *Touchable*, *Dial* and *MLite* were checked against (2026-12-23, with the
 - **ISO.** Loading a film does not change the camera's ISO. Settings > *Film ISO: Locked* does; that call has not been tried on this camera, so it is off.
 - **Not there**, because the camera has nothing to match: lens profiles of adapted lenses, orientation, exposure simulation, flash, the camera's language, hiding Canon's graphics.
 
+## The other nine
+
+| | G7 X | G5 X | G16 | G15 | S110 | G1 X | SX50 HS | G12 | S95 |
+|---|---|---|---|---|---|---|---|---|---|
+| Processor, DryOS | DIGIC 6, r55 | DIGIC 6, r58 | DIGIC 6, r52 | DIGIC 5, r51 | DIGIC 5, r51 | DIGIC 5, r49 | DIGIC 5, r51 | DIGIC 4, r45 | DIGIC 4, r45 |
+| Screen | layer | layer | layer | palette | palette | palette | palette | palette | palette |
+| Asked for beside Canon's memory | 5 MB | 5 MB | 5 MB | 3 MB | 3 MB | 3 MB | 3 MB | 4 MB, the core in it | 4 MB, the core in it |
+| Looks, the first one first | Classic, MLite | Classic, MLite | Classic, MLite | MLite, Classic | MLite, Classic | MLite, Classic | MLite, Classic | MLite, Classic | MLite, Classic |
+| RAW: bits, picture (3:2) | 12, 5472 x 3648 | 14, 5472 x 3648 | 12, 4000 x 2666 | 12, 4000 x 2666 | 12, 4000 x 2666 | 14, 4352 x 2902 | 12, 4000 x 2666 | 12, 3648 x 2432 | 12, 3648 x 2432 |
+| Medium, Large | 1824 x 1216, 2736 x 1824 | the same | 1333 x 888, 2000 x 1333 | the same | the same | 1450 x 967, 2176 x 1450 | as the G16 | 1216 x 810, 1824 x 1216 | the same |
+| Dark corners put right | yes | yes | no | no | yes | yes | no | no | no |
+
+- **Canon's screen of 8 bits a pixel** (`mf_screen8.inc`). While M-Film is open it takes Canon's palette for its own colours, and gives it back at the end. Two of the picture's rows make one of the screen's 240. The viewfinder is drawn among Canon's signs with the 14 numbers Canon leaves free, those CHDK uses for its menus. The S95 has none, as far as anybody knows: there it is drawn in the nearest of Canon's own colours, so its figures are grey and not amber. Canon draws over it when something of its own changes; a few pixels are looked at all the time, and the rows drawn again.
+- **3 or 4 MB in all.** On these six the picture is drawn straight on the copy of the screen, so that there are not two of them (337 KB); the shelf's canisters are in the lab; and in the *Classic* darkroom the background is not kept but drawn where it is wanted. The most that a develop takes is 3.4 MB. At its upper end Canon's film buffers are left alone (`skip` in `cameras.py`, from CHDK's own ports). M-Film marks both ends of the memory it takes, and stops with a line in the log if the camera has written into it.
+- **The G12's and the S95's own heap** is too small for the core: it is loaded into the 4 MB itself.
+- **A 4:3 sensor** gives 3:2 prints, like film: the middle of the picture.
+- **RAW files in strips** (G15, S110, G12, S95): Canon writes the picture in two or three upright strips, one after the other. For the bigger prints, which are made 16 rows at a time, each strip is read with a buffer of its own.
+- **ARMv5** (DIGIC 4 and 5) does not read a word from an odd address and does not say so. `tests/core_sim.c` has the sanitizer look for it.
+- **Touch: G7 X and G5 X.** Where the driver keeps the fingers is not known there, so they have their keys only. CHDK knows where the driver is; M-Film reads the addresses of its variables there, looks at them while it is open and writes in the log which of them change (`mf_touch.c`). One log of a finger drawn across the screen is enough to fill in the rest, and then both can have all four looks. The S110 has a touch screen, too, and is not looked at: it is one of the slow ones.
+- **The keys** are in `mf_camera.h`. The S110 has no button to spare, so **RING FUNC.** opens M-Film, but only while the camera is ready to shoot: in Canon's playback it is the trash button.
+- **Firmware.** One `DISKBOOT.BIN` for each that CHDK has a port of, 30 in all. The wrong one only blinks.
+
 ## Build and check
 
 ```bash
 export CHDK_SRC=/path/to/chdk MFILM_EOS=/path/to/mfilm-canon-film-simulation
 export MF_CARD_DIR=/path/to/unpacked/M-Film-EOSM-release     # film tables and sample photographs
-bash chdk/build_core.sh          # build/core/card and the zip
-python tests/run_pc_tests.py     # that, and the core against a pretend camera
+bash chdk/build_core.sh          # the G7 X Mark II: build/core/cards/g7x2 and the zip
+bash chdk/build_core.sh build/core all         # all ten, a zip for each
+bash chdk/build_core.sh build/core g15:100b    # one firmware of one camera
+python tests/run_pc_tests.py     # all ten, one firmware of each, and the core against pretend cameras
 ```
 
-`tests/core_sim.c` runs this core on a PC against a pretend camera: a folder as the card, a scripted keyboard, CHDK's allocator in heaps as large as the camera's (5 MB, and 4 MB for a camera that gives no more), and the screen saved as pictures. It shoots, develops and deletes a whole roll in each look, by keys and by finger, goes from look to look, turns the camera off and on, develops medium and large prints and stops one half way, opens cards whose RAW files have been deleted or moved, that hold 70 rolls or are full, and fails when a key goes to the wrong side, a print is wrong, memory runs out, or the core renames or deletes a file or writes in `A/DCIM`. `tests/core_prints.py` compares the prints with those of the EOS darkroom, and a chart taken through the lens with the chart itself.
+`tests/core_sim.c` runs this core on a PC against a pretend camera, any of the ten: a folder as the card, a scripted keyboard, CHDK's allocator in heaps as large as the camera's (5 MB, and 4 MB for a camera that gives no more; 3 or 4 MB for the six with Canon's screen), Canon's palettes and signs, and the screen saved as pictures. It shoots, develops and deletes a whole roll in each look, by keys and by finger, goes from look to look, turns the camera off and on, develops medium and large prints and stops one half way, opens cards whose RAW files have been deleted or moved, that hold 70 rolls or are full, and fails when a key goes to the wrong side, a print is wrong, memory runs out, or the core renames or deletes a file or writes in `A/DCIM`. `tests/core_prints.py` compares the prints with those of the EOS darkroom, and a chart taken through the lens with the chart itself.
 
 **On a camera** (2026-12-23, firmware 1.01b, build `cefd35a`): starts from the card, ready 1.7 s after power-on, 34 frames a second, a roll of 8 frames shot and developed in 14 to 20 s each. The sharp screen works there since build `d8f1347`, a little slower. Build `4088756`: two more rolls developed, 12 to 15 s a frame, 32 to 39 frames a second. Build `03c548b` (2026-12-27): prints with the lens put right, no black corners any more. **Not reported from there yet:** how long medium and large prints take, every look with a finger, *Film ISO: Locked*, video.

@@ -1,5 +1,5 @@
 /* The parts of the pretend camera (tests/core_sim.c) that need CHDK's own headers: camera_info, and
- * CHDK's memory allocator, which the G7 X Mark II's 4 MB of EXMEM and 136 KB of ARAM are handed out by. */
+ * CHDK's memory allocator, which its EXMEM and ARAM are handed out by. */
 
 #include "platform.h"
 #include "camera_info.h"
@@ -7,7 +7,7 @@
 #include "stdlib.h"
 #include "string.h"
 
-_cam_info camera_info = { .platform = "g7x2", .platformsub = "101a", .build_number = "sim", .build_svnrev = "0" };
+_cam_info camera_info = { .platform = PLATFORM, .platformsub = "101a", .build_number = "sim", .build_svnrev = "0" };
 
 static int mode_rec = 1, mode_video, mode_m;
 void sim_set_mode(int rec, int video, int manual) { mode_rec = rec; mode_video = video; mode_m = manual; }

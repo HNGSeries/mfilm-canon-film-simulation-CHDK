@@ -14,11 +14,11 @@
    real MFILM.FLT for each family into build/chdk/<family> and fails on any symbol CHDK does not
    export, any 64-bit helper, soft-float, libm or VFP instruction. Without CHDK_SRC this prints SKIP.
    With MFILM_EOS set to a clone of mfilm-canon-film-simulation as well, chdk/build_core.sh builds the
-   G7 X Mark II core into build/core, and tests/core_sim.c runs that core here against a pretend camera
-   (keys, touch screen, screen, card, memory; tests/run_core_sim.sh): each of the four looks, with CHDK's
-   allocator in the camera's 5 MB and in 4, turned on a second time on the same card, with another firmware,
-   and under the sanitizers. tests/core_prints.py then compares its prints with those of the EOS darkroom
-   (numpy and Pillow).
+   core of all ten cameras into build/core, for the newest firmware of each, and tests/core_sim.c runs it
+   here against a pretend camera (keys, touch screen, screen, card, memory; tests/run_core_sim.sh): each of
+   the camera's looks, with CHDK's allocator in as much memory as the camera gives, turned on a second time
+   on the same card, with another firmware, and under the sanitizers. tests/core_prints.py then compares its
+   prints with those of the EOS darkroom (numpy and Pillow).
 5. Optional real CR2 files (CC0 samples, never committed): set MF_CR2_DIR to a folder with any of
    G7X, G5X, G7X2, G16, G15, S110, G1X, SX50, G12, S95 (.CR2), and MF_LUT_PATH to a LOOKnn.LUT. Each
    is developed in Mode B and Mode C by tests/mf_dev_cli.c; results go to
@@ -173,12 +173,13 @@ def chdk_module():
     print("=== CHDK 1.7.0 module: chdk/build_flt.sh -> build/chdk/{d45,d6,d7}/MFILM.FLT ===")
     sh(f"CHDK_SRC='{chdk_src}' bash chdk/build_flt.sh build/chdk")
     if not os.environ.get("MFILM_EOS"):
-        print("SKIP: the G7 X Mark II core (set MFILM_EOS to a clone of mfilm-canon-film-simulation, as a WSL path on Windows)")
+        print("SKIP: the core (set MFILM_EOS to a clone of mfilm-canon-film-simulation, as a WSL path on Windows)")
         return
-    print("=== G7 X Mark II core: chdk/build_core.sh -> build/core/card ===")
+    print("=== The core of all ten cameras: chdk/build_core.sh -> build/core/cards ===")
+    newest = sh(f"{'python3' if use_wsl() else sys.executable} chdk/core/cameras.py all newest", capture=True).stdout.strip()
     sh(f"CHDK_SRC='{chdk_src}' MFILM_EOS='{os.environ['MFILM_EOS']}' MF_CARD_DIR='{os.environ.get('MF_CARD_DIR', '')}' "
-       "bash chdk/build_core.sh build/core")
-    print("=== The core against a pretend camera (tests/core_sim.c) ===")
+       f"bash chdk/build_core.sh build/core {newest}")
+    print("=== It, against pretend cameras (tests/core_sim.c) ===")
     sh("bash tests/run_core_sim.sh build/core_sim build/core")
     print("=== Its prints: each size and the lens put right, against the EOS darkroom's (tests/core_prints.py) ===")
     sh(f"{'python3' if use_wsl() else python_for_tests()} tests/core_prints.py build/core_prints build/core")

@@ -1,7 +1,7 @@
 /* The lens of the camera put right in the darkroom's prints (fos_lens.h).
  *
- * The figures are those of the Lensfun database for this lens (data/db/compact-canon.xml, "Canon G7 X &
- * compatibles"), measured by its contributors and published under CC BY-SA 3.0: https://lensfun.github.io.
+ * The figures are those of the Lensfun database for these cameras (data/db/compact-canon.xml), measured by its
+ * contributors and published under CC BY-SA 3.0: https://lensfun.github.io. Not all have some for the vignetting.
  *
  *   distortion  "ptlens": a point at r in the print is at r (a r^3 + b r^2 + c r + 1 - a - b - c) in the RAW,
  *               with r = 1 at the middle of the long sides
@@ -16,32 +16,15 @@
 struct bend { float focal, a, b, c; };
 struct dark { float focal, fstop, k1, k2, k3; };
 
-static const struct bend g7x_bend[] = {
-    { 8.8f, 0.03872f, -0.15563f, 0.02544f }, { 10.2f, 0.02069f, -0.08948f, -0.00758f },
-    { 12.8f, 0.00157f, -0.01787f, -0.04424f }, { 18.1f, 0, -0.01038f, 0 },
-    { 31.0f, 0, 0.00302f, 0 }, { 36.8f, 0, 0.00625f, 0 },
-};
-static const struct dark g7x_dark[] = {
-    { 8.8f, 1.8f, -0.2553f, -0.1170f, -0.7056f }, { 8.8f, 2.5f, 0.0116f, -0.3654f, -0.7260f },
-    { 8.8f, 3.5f, -0.0396f, -0.0536f, -0.9917f }, { 8.8f, 5.0f, -0.2345f, 0.8117f, -1.6607f },
-    { 8.8f, 11.0f, -0.3502f, 1.3201f, -2.0550f },
-    { 12.2f, 2.2f, -0.9433f, 1.5959f, -1.1783f }, { 12.2f, 3.2f, -0.0705f, -0.0631f, -0.2402f },
-    { 12.2f, 4.5f, -0.3210f, 0.6479f, -0.6690f }, { 12.2f, 6.3f, -0.3130f, 0.5326f, -0.4661f },
-    { 12.2f, 9.0f, -0.2301f, 0.2070f, -0.1677f }, { 12.2f, 11.0f, -0.2130f, 0.1342f, -0.0993f },
-    { 16.8f, 2.5f, -0.5504f, 0.5311f, -0.3166f }, { 16.8f, 3.5f, -0.0703f, -0.1104f, -0.1004f },
-    { 16.8f, 5.0f, -0.2687f, 0.5568f, -0.4949f }, { 16.8f, 7.1f, -0.2001f, 0.2552f, -0.1775f },
-    { 16.8f, 10.0f, -0.1708f, 0.1409f, -0.0725f }, { 16.8f, 11.0f, -0.1797f, 0.1623f, -0.0873f },
-    { 23.4f, 2.8f, -0.3289f, 0.9280f, -0.8241f }, { 23.4f, 4.0f, -0.1598f, 0.2689f, -0.2806f },
-    { 23.4f, 5.6f, -0.1551f, 0.1893f, -0.1145f }, { 23.4f, 8.0f, -0.1492f, 0.1581f, -0.0767f },
-    { 23.4f, 11.0f, -0.1533f, 0.1661f, -0.0794f },
-    { 36.8f, 2.8f, -0.1704f, -0.2258f, 0.0705f }, { 36.8f, 4.0f, -0.1958f, 0.4549f, -0.4959f },
-    { 36.8f, 5.6f, -0.2475f, 0.3334f, -0.2460f }, { 36.8f, 8.0f, -0.1842f, 0.0868f, -0.0198f },
-    { 36.8f, 11.0f, -0.1869f, 0.0890f, -0.0178f },
-};
-#define N_BEND ((int)(sizeof(g7x_bend) / sizeof(g7x_bend[0])))
-#define N_DARK ((int)(sizeof(g7x_dark) / sizeof(g7x_dark[0])))
+/* a camera's: its shortest and longest focal length; whether its sensor is 4:3, and the figures so too */
+struct lens { const char *model; float near, far; int narrow; const struct bend *bend; int nbend; const struct dark *dark; int ndark; };
+#include "fos_lenses.h"
 
 #define CORNER2 3.25f                   /* a 3:2 frame's corner: 1.5^2 + 1^2, in half short sides */
+/* A print is the middle of a 4:3 sensor, 8/9 of its height: the figures have r = 1 at the sensor's edge, and
+ * the sensor's corner, 5/3 from the middle, is further out than the print's */
+#define NARROW (8 / 9.f)
+#define NARROW_CORNER2 (CORNER2 * NARROW * NARROW / (25 / 9.f))
 #define MOST_GAIN 2.5f                  /* noise is brightened, too */
 
 static float mix(float a, float b, float t) { return a + (b - a) * t; }
@@ -51,41 +34,47 @@ static float bent(const struct bend *m, float r) {
 }
 
 /* the light left at r2 (of the RAW's corner) at one of the focal lengths measured, from line i of its table on */
-static float light_at(int i, float fstop, float r2) {
+static float light_at(const struct lens *s, int i, float fstop, float r2) {
+    const struct dark *d = s->dark;
     int j = i;
-    while (j + 1 < N_DARK && g7x_dark[j + 1].focal == g7x_dark[i].focal && g7x_dark[j].fstop < fstop) ++j;
+    while (j + 1 < s->ndark && d[j + 1].focal == d[i].focal && d[j].fstop < fstop) ++j;
     float v[2], t = 1;
-    if (j > i) t = (fstop - g7x_dark[j - 1].fstop) / (g7x_dark[j].fstop - g7x_dark[j - 1].fstop);
+    if (j > i) t = (fstop - d[j - 1].fstop) / (d[j].fstop - d[j - 1].fstop);
     if (t > 1) t = 1;
     for (int k = 0; k < 2; ++k) {
-        const struct dark *m = &g7x_dark[k || j == i ? j : j - 1];
+        const struct dark *m = &d[k || j == i ? j : j - 1];
         v[k] = 1 + ((m->k3 * r2 + m->k2) * r2 + m->k1) * r2;
     }
     return mix(v[0], v[1], t);
 }
 
-static float light(float focal, float fstop, float r2) {
+static float light(const struct lens *s, float focal, float fstop, float r2) {
+    const struct dark *d = s->dark;
     int lo = 0, hi = 0;
-    for (int i = 0; i < N_DARK; ++i)
-        if (!i || g7x_dark[i].focal != g7x_dark[i - 1].focal) {
+    if (!d) return 1;
+    for (int i = 0; i < s->ndark; ++i)
+        if (!i || d[i].focal != d[i - 1].focal) {
             hi = i;
-            if (g7x_dark[i].focal >= focal) break;
+            if (d[i].focal >= focal) break;
             lo = i;
         }
-    if (hi == lo) return light_at(lo, fstop, r2);
-    float t = (focal - g7x_dark[lo].focal) / (g7x_dark[hi].focal - g7x_dark[lo].focal);
-    return t <= 0 ? light_at(lo, fstop, r2) : mix(light_at(lo, fstop, r2), light_at(hi, fstop, r2), t);
+    if (hi == lo) return light_at(s, lo, fstop, r2);
+    float t = (focal - d[lo].focal) / (d[hi].focal - d[lo].focal);
+    return t <= 0 ? light_at(s, lo, fstop, r2) : mix(light_at(s, lo, fstop, r2), light_at(s, hi, fstop, r2), t);
 }
 
 int fos_lens_set(struct fos_lens *l, const char *model, float focal, float fstop) {
     memset(l, 0, sizeof(*l));
-    if (!model || strcmp(model, "Canon PowerShot G7 X Mark II") != 0) return 0;
-    if (!(focal > 8 && focal < 38) || !(fstop > 1 && fstop < 23)) return 0;
-    struct bend m = g7x_bend[0];
-    if (focal >= g7x_bend[N_BEND - 1].focal) m = g7x_bend[N_BEND - 1];
+    const struct lens *s = NULL;
+    for (size_t i = 0; model && i < sizeof(LENSES) / sizeof(LENSES[0]); ++i)
+        if (strcmp(model, LENSES[i].model) == 0) s = &LENSES[i];
+    if (!s || !(focal > s->near * 0.9f && focal < s->far * 1.03f) || !(fstop > 1 && fstop < 23)) return 0;
+    const float half = s->narrow ? NARROW : 1;
+    struct bend m = s->bend[0];
+    if (focal >= s->bend[s->nbend - 1].focal) m = s->bend[s->nbend - 1];
     else
-        for (int i = 1; i < N_BEND; ++i) {
-            const struct bend *p = &g7x_bend[i - 1], *q = &g7x_bend[i];
+        for (int i = 1; i < s->nbend; ++i) {
+            const struct bend *p = &s->bend[i - 1], *q = &s->bend[i];
             if (focal < p->focal || focal >= q->focal) continue;
             float t = (focal - p->focal) / (q->focal - p->focal);
             m.a = mix(p->a, q->a, t);
@@ -99,15 +88,15 @@ int fos_lens_set(struct fos_lens *l, const char *model, float focal, float fstop
         float most = 0;
         for (int i = 0; i <= 16; ++i) {
             float along = scale * sqrtf(1 + i * i * (2.25f / 256)), side = scale * sqrtf(2.25f + i * i * (1.0f / 256));
-            float a = bent(&m, along), b = bent(&m, side);
+            float a = bent(&m, half * along), b = bent(&m, half * side);
             if (a > most) most = a;
             if (b > most) most = b;
         }
         scale /= scale * most;
     }
     for (int i = 0; i < LENS_STEPS + 2; ++i) {
-        float r2 = i * (1.0f / LENS_STEPS), k = scale * bent(&m, scale * sqrtf(r2 * CORNER2));
-        float g = light(focal, fstop, r2 * k * k);
+        float r2 = i * (1.0f / LENS_STEPS), k = scale * bent(&m, half * scale * sqrtf(r2 * CORNER2));
+        float g = light(s, focal, fstop, r2 * k * k * (s->narrow ? NARROW_CORNER2 : 1));
         g = g > 1 / MOST_GAIN ? 1 / g : MOST_GAIN;
         if (g < 1) g = 1;
         l->warp[i] = (uint16_t)(k * 32768 + 0.5f);

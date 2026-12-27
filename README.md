@@ -145,9 +145,10 @@ Ten Canon PowerShot models: the G7 X Mark II with its own version, the others wi
 | Size S pipeline, RAM formula, PC results on all ten models | [docs/architecture-s-prototype.md](docs/architecture-s-prototype.md) |
 | Step-by-step tester guide and firmware table | [docs/TESTING.md](docs/TESTING.md) |
 | G7 X Mark II: install the M-Film core and test it | [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md) |
+| The same core on the nine others, not released yet | [docs/POWERSHOTS.md](docs/POWERSHOTS.md) |
 | Release notes | [0.1.2 Full](docs/release-notes/v0.1.2.md), [0.1.2 Beta](docs/release-notes/v0.1.2-beta.md), [0.1.0-alpha.1](docs/release-notes/v0.1.0-alpha.1.md) |
 | Making a release | [.github/workflows/release.yml](.github/workflows/release.yml) |
-| Install instructions in the zips | [Full](scripts/release/INSTALL-G7X2.txt), [Beta](scripts/release/INSTALL.txt) |
+| Install instructions in the zips | [The core](scripts/release/INSTALL-CORE.txt), [the module](scripts/release/INSTALL.txt) |
 
 <details>
 <summary><strong>Memory thresholds & PC measurements</strong></summary>
@@ -174,12 +175,13 @@ Anything below Mode C borrows memory from Canon for one develop, or is refused w
 .
 ├── chdk/
 │   ├── mfilm_mod.c                   # CHDK 1.7.0 module glue: GUI mode, keys, card scans, develop task, module info
-│   ├── core/                         # The M-Film core (G7 X Mark II): the film OS of M-Film for Canon on this camera, how it works
-│   ├── build_core.sh                 # Builds the core: DISKBOOT.BIN, card folder and zip
+│   ├── core/                         # The M-Film core: the film OS of M-Film for Canon on ten PowerShots, how it works
+│   ├── build_core.sh                 # Builds the core: DISKBOOT.BIN, card folder and zip of each camera
 │   └── build_flt.sh                  # Builds the three MFILM.FLT builds (d45, d6, d7) against a CHDK source tree (CHDK_SRC) and checks its symbols
 ├── docs/
 │   ├── architecture-s-prototype.md   # S development pipeline, the single RAM budget formula, target cameras, PC results on all ten
 │   ├── G7XMARKII-TEST.md             # G7 X Mark II: install the core, camera test
+│   ├── POWERSHOTS.md                 # The nine others: the same
 │   ├── chdk-module.md                # MFILM.FLT: build, size, symbols, card layout, screens, release zips, camera checks still open
 │   ├── TESTING.md                    # Step-by-step guide for outside testers
 │   ├── images/                       # README logo, menu simulation GIFs (EN/TH), and static UI preview strips (EN/TH)
@@ -188,7 +190,8 @@ Anything below Mode C borrows memory from Canon for one develop, or is refused w
 │   ├── mfilm_probe.lua               # First CHDK Lua script (shipped as MFILMPRB.LUA): model / firmware / RAM / ARAM / EXMEM probe + optional ROLL_001.TXT test
 │   ├── make_release.sh               # Builds the release zips (never committed): main zip and optional film looks zip
 │   └── release/
-│       ├── INSTALL-G7X2.txt          # Install guide in the G7 X Mark II zip (template, filled in by build_core.sh)
+│       ├── INSTALL-CORE.txt          # Install guide in the core's zips (template) ...
+│       ├── install_text.py           # ... and what is different on each camera; build_core.sh calls it
 │       ├── INSTALL.txt               # Install and report guide for testers (template, filled in by make_release.sh)
 │       ├── INSTALL-FILMS.txt         # How to add and remove the film looks (template for the films zip)
 │       └── LUT-NOTICE.txt            # Origin, licence and SHA-256 of each film look table
@@ -206,12 +209,14 @@ Anything below Mode C borrows memory from Canon for one develop, or is refused w
 │   └── mfilm_roll.h / .c             # ROLL_nnn.TXT writer (stat() check; O_EXCL where available) and reader
 ├── tests/
 │   ├── test_mfilm_core.c             # C tests: screens vs wireframes, RAM, leaks, CR2 decoder (predictors 1..7), CFA colour, LUT, .OLD recovery, O_EXCL
-│   ├── core_sim.c, core_sim_ck.c, build_core_sim.sh, run_core_sim.sh  # The whole core against a pretend camera
+│   ├── core_sim.c, core_sim_ck.c, build_core_sim.sh, run_core_sim.sh  # The whole core against a pretend camera, each of the ten
+│   ├── core_prints.py                # The core's prints against the EOS darkroom's, and against a chart taken through each lens
 │   ├── mf_dev_cli.c                  # PC command line: develop a real CR2 with a LOOKnn.LUT in Mode B or C and print the numbers
 │   ├── test_pc_integration.py        # JPEG check, real CR2 check, optional Darkrooms roll log read-back, CHDK Lua check (no math.floor)
 │   └── run_pc_tests.py               # Table check, WSL GCC without -lm, ASan/UBSan, no-float + ARM checks, optional .flt build, optional real CR2
 ├── licenses/                         # The notice that goes with the core
 ├── tools/
+│   ├── gen_lens.py                   # Writes chdk/core/fos_lenses.h from Lensfun's compact-canon.xml
 │   └── gen_tables.py                 # Writes src/mfilm_tables.h (stdlib only); --check is part of the tests
 ├── .github/
 │   ├── ISSUE_TEMPLATE/camera-test-report.yml  # GitHub issue form for camera test reports

@@ -17,7 +17,8 @@ static float exif_number(struct fos_dev *d, unsigned exif, int tag)
 static void lens_find(struct fos_dev *d, const char *model, unsigned exif)
 {
     const float focal = exif_number(d, exif, 0x920A), fstop = exif_number(d, exif, 0x829D);
-    const int known = d->crop_l >= 0 && d->crop_w * 2 == d->crop_h * 3 && fos_lens_set(&d->lens, model, focal, fstop);
+    const int off = d->crop_w * 2 - d->crop_h * 3;      /* 3:2, or as near to it as whole rows come */
+    const int known = d->crop_l >= 0 && off > -6 && off < 6 && fos_lens_set(&d->lens, model, focal, fstop);
     char msg[120];
     snprintf(msg, sizeof(msg), "dev: lens at %d.%d mm, f/%d.%d: %s", (int) focal, (int) (focal * 10) % 10, (int) fstop,
              (int) (fstop * 10) % 10, known ? "put right" : "not known, left as it is");
@@ -74,6 +75,8 @@ struct big
     int filled;
     uint32_t share[2][2][3];    /* a sum to its mean: by the first row and column of a print pixel, 65536 / samples */
     int sx, sy;                 /* the RAW's next sample */
+    int to;                     /* where its strip of the sensor ends */
+    uint8_t *bufs;              /* a RAW in strips: the memory each strip's cursor reads into */
     uint8_t *mask;              /* the date, as the sensor lies */
     int mw, mh, mx, my;
 };
@@ -99,7 +102,7 @@ static int big_setup(struct fos_dev *d, int size)
 {
     const int f = big_bin(size), w = d->crop_w / f, h = d->crop_h / f;
     char msg[160];
-    if ((w <= FOS_PRINT_W && h <= FOS_PRINT_H) || d->bits > 14) return 0;
+    if ((w <= FOS_PRINT_W && h <= FOS_PRINT_H) || d->bits > 14 || d->slices[0] >= STRIPS) return 0;
     struct big *b = d->lb = fos_port_alloc(sizeof(struct big));
     if (!b) return 0;
     memset(b, 0, sizeof(*b));
@@ -161,6 +164,33 @@ static void big_stamp(struct fos_dev *d, struct big *b)
     fos_port_free(up);
 }
 
+/* ---- a RAW in strips: a row of the sensor is a piece of each */
+
+static void strip_leave(struct fos_dev *d)
+{
+    struct cursor *c = &d->cursors[d->strip];
+    c->bp = d->bp; c->be = d->be; c->ff = d->ff; c->safe = d->safe;
+    c->bitbuf = d->bitbuf; c->vbits = d->vbits;
+    c->file_pos = d->file_pos;
+    c->jcol = d->jcol; c->comp = d->comp;
+    memcpy(c->vpred, d->vpred, sizeof(c->vpred));
+    memcpy(c->last, d->samples + 4 - d->clrs, d->clrs * 2);
+}
+
+static void strip_enter(struct fos_dev *d, int i)
+{
+    const struct cursor *c = &d->cursors[i];
+    d->strip = i;
+    d->buf = c->buf;
+    d->bp = c->bp; d->be = c->be; d->ff = c->ff; d->safe = c->safe;
+    d->bitbuf = c->bitbuf; d->vbits = c->vbits;
+    d->file_pos = c->file_pos;
+    d->jcol = c->jcol; d->comp = c->comp;
+    memcpy(d->vpred, c->vpred, sizeof(c->vpred));
+    memcpy(d->samples + 4 - d->clrs, c->last, d->clrs * 2);
+    d->lb->to = i < d->slices[0] ? (i + 1) * d->slices[1] : d->raw_w;
+}
+
 /* back to the start of the RAW, and the JPEG begun. 0 when the frame has failed */
 static int big_begin(struct fos_dev *d)
 {
@@ -182,6 +212,21 @@ static int big_begin(struct fos_dev *d)
     d->jcol = d->comp = 0;
     for (int c = 0; c < 4; c++) d->vpred[c] = 1 << (d->bits - 1);
     d->done = 0;
+    b->to = d->raw_w;
+    if (d->slices[0])
+    {
+        /* the reading buffer shared out among the strips */
+        const int n = d->slices[0] + 1;
+        b->bufs = d->buf;
+        d->chunk = (CHUNK / n - 16) & ~3;
+        for (int i = 0; i < n; i++)
+        {
+            struct cursor *c = &d->cursors[i];
+            c->bp = c->be = c->safe = c->buf = b->bufs + i * (d->chunk + 16);
+            c->ff = 0;
+        }
+        strip_enter(d, 0);
+    }
 
     uint8_t *lab = d->idx + FOS_PRINT_W * FOS_PRINT_H;
     b->ring = (uint32_t *) lab;
@@ -325,7 +370,7 @@ static void big_rows(struct fos_dev *d, long n)
     uint16_t *s = d->samples + 4;
     while (n > 0 && d->done < d->total && d->row < b->h)
     {
-        int k = d->raw_w - b->sx;
+        int k = b->to - b->sx;
         if (k > UNPACK) k = UNPACK;
         unpack(d, s, k);
         const int a = b->sy - d->crop_t;
@@ -334,6 +379,12 @@ static void big_rows(struct fos_dev *d, long n)
         d->done += k;
         n -= k;
         b->sx += k;
+        if (b->sx < b->to) continue;
+        if (d->slices[0])
+        {
+            strip_leave(d);
+            strip_enter(d, b->sx < d->raw_w ? d->strip + 1 : 0);
+        }
         if (b->sx < d->raw_w) continue;
         b->sx = 0;
         big_row_in(d, b, b->sy++);
@@ -352,7 +403,7 @@ static void big_end(struct fos_dev *d)
     }
     d->bjpeg = 0;
     fos_port_close(d->f); d->f = 0;
-    fos_port_free(d->buf); d->buf = 0;
+    fos_port_free(d->lb->bufs ? d->lb->bufs : d->buf); d->buf = 0;
     fos_port_free(d->glow); d->glow = 0;
     d->warp = 0;
     int f = d->big, size = d->bsize;

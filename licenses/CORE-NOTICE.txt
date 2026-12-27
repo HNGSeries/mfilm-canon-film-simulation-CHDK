@@ -1,5 +1,5 @@
-M-Film core for the Canon PowerShot G7 X Mark II
-================================================
+M-Film core for Canon PowerShot cameras
+=======================================
 
 DISKBOOT.BIN is free software under the GNU General Public License, version 2
 (LICENSE.txt). It comes with ABSOLUTELY NO WARRANTY.
@@ -7,7 +7,7 @@ DISKBOOT.BIN is free software under the GNU General Public License, version 2
 It is made of
   - CHDK 1.7.0, https://chdk.fandom.com, (c) the CHDK developers, GPL-2.0,
     source revision 3d8aa10 of https://github.com/eoschdk/trunk, changed by
-    chdk/core/chdk.patch of the M-Film CHDK repository
+    chdk/core/chdk.patch and chdk/core/port.py of the M-Film CHDK repository
   - the film OS of M-Film for Canon 0.3.0, GPL-2.0, source revision 47b0a57 of
     https://github.com/HNGSeries/mfilm-canon-film-simulation, changed by
     chdk/core/filmos.patch of the M-Film CHDK repository
@@ -15,7 +15,7 @@ It is made of
     https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK
   - parts of newlib's libm (float functions), https://sourceware.org/newlib,
     under its permissive licences (COPYING.NEWLIB there)
-  - the measurements of the camera's lens (tables in chdk/core/fos_lens.c),
+  - the measurements of the cameras' lenses (tables in chdk/core/fos_lenses.h),
     by the contributors of Lensfun, https://lensfun.github.io,
     data/db/compact-canon.xml, under CC BY-SA 3.0
 
