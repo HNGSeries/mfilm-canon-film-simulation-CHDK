@@ -68,7 +68,7 @@ def values(cam, version, git):
     lite_first, touch = h["MF_KIND"] == "CAMERA_LOW_RAM", h["MF_TOUCH"] == "1"
     v = {"VERSION": version, "STAGE": stage, "GIT": git, "NAME": c["name"],
          "START": item(f'Turn the camera on. "M-FILM {c["key"][0]}" shows for 3 seconds. Press {c["key"][1].rstrip(".")}.', "e) "),
-         "SECONDS": str(c["secs"]), "TAG": version if stage == "Full" else version + "-beta"}
+         "SECONDS": str(c["secs"]), "SOURCE": git if re.fullmatch("[0-9a-f]{7,40}", git) else "main"}      # as it was when this was built
     v["LINE"] = "=" * len(f"M-Film {version} {stage} (build {git}) for the Canon {c['name']}")
 
     v["BETA"] = "" if stage == "Full" else "\n" + fill(
@@ -132,7 +132,7 @@ def values(cam, version, git):
     v["LOOKS"] = "Touchable, Classic, Dial, MLite" if touch else "MLite (the lightest) or Classic" if lite_first else "Classic or MLite (the lightest)"
     guide = "G7XMARKII-TEST.md" if cam == "g7x2" else "POWERSHOTS.md"
     v["GUIDE"] = ("All keys and gestures, and what to do when something does not work:" if touch else "All keys, and what to do when something does not work:"
-                  ) + f"\n    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/blob/v{v['TAG']}/docs/{guide}"
+                  ) + f"\n    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/blob/{v['SOURCE']}/docs/{guide}"
     v["REPORT"] = ""
     if "MF_TP_CODE" in h:
         v["REPORT"] = "\n\n" + fill("M-Film can not feel the touch screen of this camera yet. You can help: open M-Film, draw a finger slowly from the top left "

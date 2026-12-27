@@ -70,6 +70,6 @@ Free software under the GNU General Public License, version 2, without any
 warranty: MFILM/LICENSES/LICENSE.txt. CORE-NOTICE.txt there says what it is
 made of; most film tables are under CC BY-SA 4.0 (THIRD_PARTY.txt). Source:
 
-    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/tree/v@TAG@
+    https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/tree/@SOURCE@
 
 M-Film is not made or approved by Canon.
