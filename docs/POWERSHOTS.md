@@ -83,7 +83,7 @@ Do the steps in order and stop at the first failure. If the camera hangs, take t
 | 3 | **SET** (*Load film*), choose a film, **SET** | The film is loaded; `MFILM/ROLLS/ROLL_nnn.TXT` |
 | 4 | Take a picture, **SET** to wind on, take another | The viewfinder's strip under LiveView; the frame count goes up; the camera focuses and shoots as usual |
 | 5 | Open M-Film, **SET** (the roll), finish it, **SET** (*Develop now*) | The red light; the camera stays on; `MFILM/PRINTS/<day>/` holds JPEGs that open on a computer |
-| 6 | **PLAYBACK** (G12: **\***) | The prints |
+| 6 | Open M-Film, **PLAYBACK** (G12: **\***) | The prints |
 | 7 | Off, on, open M-Film | The same roll, frame count and settings |
 | 8 | Settings > *Look*: the other one, with steps 3 to 6 again | Everything is there; no "Not enough memory" |
 | 9 | Settings > *Print size*: *Medium*, then *Large*, a frame of each | JPEGs of the sizes in section 4; note how long a frame takes |

@@ -153,7 +153,10 @@ static void blocks(const char *what) {
 }
 
 void *ck_malloc(long n) {
-    if (on_pc && n > 720 * 480 * 6) return lab_size = (int)n, NULL;        /* not the lab's heap: each piece of it from the PC, for AddressSanitizer */
+    if (on_pc && n > 720 * 480 * 6) {       /* not the lab's heap: each piece of it from the PC, for AddressSanitizer */
+        lab_size = MF_PALETTE ? 0 : (int)n; /* what the core then asks is if the sharp screen fits beside it, where there is one */
+        return NULL;
+    }
     pthread_mutex_lock(&mem_lock);
     void *p = on_pc ? NULL : sim_heap_alloc((int)n);
     if (!p) {
@@ -253,7 +256,11 @@ FILE *ck_fopen(const char *p, const char *m) {
     return f;
 }
 long ck_fclose(FILE *f) { --open_files; return fclose(f); }
-long ck_fread(void *b, long s, long n, FILE *f) { return (long)fread(b, (size_t)s, (size_t)n, f); }
+static volatile int card_ms;            /* how much longer a piece of a RAW file takes: a PC has a small camera's frame done before a key is pressed */
+long ck_fread(void *b, long s, long n, FILE *f) {
+    if (card_ms && s * n >= 16384) usleep((unsigned)card_ms * 1000);
+    return (long)fread(b, (size_t)s, (size_t)n, f);
+}
 long ck_fseek(FILE *f, long o, long w) { return fseek(f, o, (int)w); }
 char *ck_fgets(char *b, int n, FILE *f) { return fgets(b, n, f); }
 int ck_open(const char *p, int fl, int mode) {
@@ -1941,7 +1948,7 @@ static int classic_look(void) {
     usleep(400000);
     CHECK(fos_port_get(FS_STAMP) == !stamp, "the date stamp does not change");
     shot("classic-stamp");
-    press(WIFI);
+    leave();
     check_screen_gone("Classic");
     CHECK(!canon_felt, "Canon's screens felt a finger that was M-Film's");
     memory("at the end");
@@ -2343,7 +2350,13 @@ static int plain_camera(void) {
 
     /* Canon plays pictures: then the key that opens M-Film may be Canon's */
     hush();
-    press_ours(PLAYBACK);
+    if (MF_PLAY_CLOSED) press_ours(PLAYBACK);
+    else {                              /* another button is for the prints: while shooting it is Canon's */
+        press_canons(PLAYBACK);
+        press_ours(WIFI);
+        usleep(900000);
+        press_ours(PLAYBACK);
+    }
     CHECK(wait_for("No prints", 3000) || heard("prints"), "the prints");
     shot("no-prints");
     leave();
@@ -2484,7 +2497,7 @@ static int bigger_prints(int look) {
     CHECK(saved_setting(FS_SIZE) == (large ? FOS_SIZE_L : FOS_SIZE_M), "not kept: %d", saved_setting(FS_SIZE));
 
     /* the darkroom says how long it takes at that size */
-    press_ours(WIFI);
+    leave();
     check_screen_gone("the settings");
     hush();
     press_ours(WIFI);
@@ -2514,6 +2527,7 @@ static int bigger_prints(int look) {
     press(MENU);
     usleep(1500000);
     hush();
+    card_ms = 10;
     if (look == LOOK_DIAL) { press(SET); usleep(400000); CHECK(heard("Press again"), "no question"); press(SET); }
     else if (look == LOOK_LITE) { press(RING); usleep(400000); CHECK(heard("Press again"), "no question"); press(RING); }
     else { press(RIGHT); usleep(700000); CHECK(heard("again?"), "no question"); shot("size-again"); press(SET); }
@@ -2523,6 +2537,7 @@ static int bigger_prints(int look) {
     shot("size-stop");
     press(SET);
     usleep(1500000);
+    card_ms = 0;
     CHECK(developed_times() == before + 1, "not stopped");
     char *b = file_text(jpeg[0], &n);
     CHECK(b && !n, "%d bytes of a print that was stopped", (int)n);
@@ -2542,7 +2557,7 @@ static int bigger_prints(int look) {
     usleep(1300000);
     if (look == LOOK_CLASSIC) { turn(101); usleep(500000); CHECK(heard("NO ZOOM ON THIS CAMERA"), "a zoom"); }
     shot("size-print");
-    press_ours(WIFI);
+    leave();
     check_screen_gone("at the end");
     memory("at the end");
     return done();

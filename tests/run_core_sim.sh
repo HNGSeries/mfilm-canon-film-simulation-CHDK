@@ -97,7 +97,7 @@ s95/size-lite     fast SIM=             size-lite"
 for p in $(awk '{split($1, a, "/"); print a[1] "/" $2}' <<< "$RUNS" | sort -u); do
     export SIM_CAM="${p%/*}"
     if [ "${p#*/}" = fast ]; then SIM_SAN= bash "$HERE/build_core_sim.sh" "$OUT/$p" "$CORE"
-    else bash "$HERE/build_core_sim.sh" "$OUT/$p" "$CORE"; fi | grep -v "\.CR2: " || true
+    else bash "$HERE/build_core_sim.sh" "$OUT/$p" "$CORE"; fi 2>&1 | grep -v "\.CR2: " || true
     [ -x "$OUT/$p/core_sim" ] || { echo "FAIL: $p was not built"; exit 1; }
 done
 
