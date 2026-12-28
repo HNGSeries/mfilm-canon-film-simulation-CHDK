@@ -104,6 +104,37 @@ int mf_mem_hurt(void) {
     return hurt != 0;
 }
 
+/* core/memmgmt.c (chdk.patch): how many KB of that memory M-Film has, and how many it asked for */
+extern int mf_exmem_kb(int *asked);
+
+/* At start: whether the camera gave too little to develop with, a megabyte less than asked for or more (CHDK #10).
+ * The lab is 2 MB of it, and the rest of the film OS needs about one more: with 2 MB in all nothing is developed,
+ * and on the S110 not even the shelf opens. Said in the log whenever it is less than asked for. */
+int mf_mem_short(void) {
+    int asked, given = mf_exmem_kb(&asked), least = LAB_BYTES / 1024 + 1024;
+    if (given >= asked) return 0;
+    if (given >= least) {
+        mf_log("memory: the camera gave M-Film %d KB of the %d it asks for", given, asked);
+        return 0;
+    }
+    mf_log("memory: the camera gave M-Film %d KB of the %d it asks for, too little to develop (%d at least). Switch the camera "
+           "off and on to try again.", given, asked, least);
+    return 1;
+}
+
+/* At developing: Canon's own memory. CANON_KEEPS of it stays Canon's; above that the RAW is read 192 KB at a time, or
+ * in smaller pieces down to 24 KB (fos_dev.c, read_buf) */
+#define READ_FULL       (192 * 1024)
+#define READ_LEAST      (24 * 1024)
+static void mem_low_say(void) {
+    cam_meminfo canon;
+    GetMemInfo(&canon);
+    if (canon.free_size >= CANON_KEEPS + READ_FULL + 1024) return;
+    mf_log("memory: Canon's own has %d KB free to develop with, %d KB of it kept for the camera: the RAW is read in smaller "
+           "pieces%s", canon.free_size / 1024, CANON_KEEPS / 1024,
+           canon.free_size < CANON_KEEPS + READ_LEAST + 1024 ? ", and not even the least fits: the frames fail. Switch the camera off and on, then develop" : "");
+}
+
 static int lab_used(void) {
     int used = 0, peak, count, avail, largest, blocks;
     if (lab) suba_getmeminfo(lab, &used, &peak, &count, &avail, &largest, &blocks);
@@ -137,10 +168,14 @@ void *fos_port_alloc(int size) {
     void *p = get(size);
     if (!p && ui_plain_free()) p = get(size);
     if (p) return p;
-    static int no, at;                  /* what only saves time is asked for again with every picture drawn: said once */
+    /* what only saves time is asked for again with every picture drawn: said once. The last few sizes, as
+     * the RAW's buffer is asked for at several (fos_dev.c, read_buf) */
+    static int no[4], at[4], next;
     int now = (int)get_tick_count();
-    if (size == no && now - at < 30000) return NULL;
-    no = size; at = now;
+    for (int i = 0; i < 4; ++i)
+        if (size == no[i] && now - at[i] < 30000) return NULL;
+    no[next] = size; at[next] = now;
+    next = (next + 1) & 3;
     mf_log("memory: no %d KB", size / 1024);
     mf_mem_log("then");
     return NULL;
@@ -489,6 +524,7 @@ void fos_port_action(int action, int a, int b) {
                 sharp_on();
             }
             mf_mem_log(a ? "at developing" : "after developing");
+            if (a) mem_low_say();
             break;
         }
     }

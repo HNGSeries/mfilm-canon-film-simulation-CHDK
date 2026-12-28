@@ -114,21 +114,25 @@ long ck_sprintf(char *o, const char *f, ...) { *o = 0; puts(f); return 0; }
 
 /* Memory: ARAM, then EXMEM, then Canon's. SIM_HEAP=pc: a malloc of the PC's for each piece, so that a
  * sanitizer sees a write past the end of one; else CHDK's allocator in two blocks of the camera's size.
- * SIM_EXMEM=4096: the camera gives only 4 MB of the 5 that are asked for. */
+ * SIM_EXMEM=4096: the camera gives only 4 MB of the 5 that are asked for. SIM_CANON=600: Canon's own has 600 KB
+ * free, not what it has below (CHDK #10: the S110 had too little to develop with). */
 #define EXMEM_MAX (5120 * 1024)
 #if defined(CAMERA_g12) || defined(CAMERA_s95)
 #define ARAM 1024                       /* none */
-#define CANON (400 * 1024)              /* the S95 had 378 KB with CHDK in it (issue 2) */
+static int canon_size = 400 * 1024;     /* the S95 had 378 KB with CHDK in it (issue 2) */
 static int exmem_size = (4096 - 440) * 1024;            /* the core is in there, too */
 #elif MF_PALETTE
 #define ARAM 1024
-#define CANON (900 * 1024)              /* the G15 had 2.4 MB with CHDK in it (issue 5); the others are not known */
+static int canon_size = 900 * 1024;     /* the G15 had 2.4 MB with CHDK in it (issue 5); the others are not known */
 static int exmem_size = 3072 * 1024;
 #else
 #define ARAM (136 * 1024)
-#define CANON (1100 * 1024)             /* 1206 KB on the camera with a DISKBOOT.BIN of 307 KB (1ef7419): what that grows by comes off it */
+static int canon_size = 1100 * 1024;    /* 1206 KB on the camera with a DISKBOOT.BIN of 307 KB (1ef7419): what that grows by comes off it */
 static int exmem_size = EXMEM_MAX;
 #endif
+#define CANON canon_size
+static int exmem_asked;                 /* what the core asked for: exmem_size, before SIM_EXMEM */
+int ck_mf_exmem_kb(int *asked) { *asked = exmem_asked / 1024; return exmem_size / 1024; }
 static int lab_size;
 static int on_pc, canon_used, canon_peak, pc_used, pc_peak;
 static pthread_mutex_t mem_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -2321,6 +2325,8 @@ static int two_days(void) {
  * Canon's signs, which are whole again whenever M-Film is not there */
 static int plain_camera(void) {
     int classic = MF_KIND != CAMERA_LOW_RAM;
+    /* with SIM_CANON, so little of Canon's that the RAW's buffer is had only smaller: it is asked for at its full size first */
+    allowed_oom = getenv("SIM_CANON") != NULL;
     put_picture(100, "CR2");
 #ifdef MF_TP_CODE
     tp_program();
@@ -2438,6 +2444,9 @@ static int plain_camera(void) {
     CHECK(prints_of(1) == 2, "%d prints, not 2", prints_of(1));
     char jpeg[3][200];
     CHECK(list_jpegs(jpeg) == 2 && is_jpeg(jpeg[0]) && is_jpeg(jpeg[1]), "JPEGs: %s %s", jpeg[0], jpeg[1]);
+    if (getenv("SIM_CANON") && canon_size < 700 * 1024)
+        CHECK(file_has("MFILM/MFILM.LOG", "dev: the RAW is read") && file_has("MFILM/MFILM.LOG", "read in smaller pieces"),
+              "the log does not say that the RAW was read in smaller pieces");
     press(SET);
     usleep(1800000);
     if (classic) { shot("prints"); press(SET); usleep(1300000); }
@@ -2488,6 +2497,32 @@ static int plain_camera(void) {
     usleep(900000);
     press_canons(WIFI);
     CHECK(!shutdown_held && file_has("MFILM/MFILM.LOG", "wrote 3 words"), "it goes on with memory that is not its own");
+    return done();
+}
+
+/* A camera that gives a megabyte less than M-Film asks for (SIM_EXMEM=2048 on the S110, CHDK #10): too little to
+ * develop with, and before this nothing said so. The log and Canon's screen do, and M-Film does not open by itself */
+#define LOW_MEMORY_NOTE "Low memory: turn camera off/on"
+static int short_memory(void) {
+    allowed_oom = 1;
+    put_picture(100, "CR2");
+    start();
+    core_spytask_can_start();
+    for (int i = 0; i < 400 && !file_has("MFILM/MFILM.LOG", "READY"); ++i) usleep(10000);
+    CHECK(file_has("MFILM/MFILM.LOG", "READY"), "not ready");
+    if (failed) return done();
+    CHECK(file_has("MFILM/MFILM.LOG", "too little to develop"), "the log does not say the memory is too little");
+    hush();
+    canon_on();
+    CHECK(soon(LOW_MEMORY_NOTE, 3000), "Canon's screen does not say the memory is too little");
+    shot("short");
+    CHECK(!shutdown_held, "it opened by itself");
+    usleep(IDLE_CLOSE_MS * 1000);       /* the note goes, and comes back after M-Film was opened and has closed */
+    hush();
+    press(WIFI);
+    usleep(IDLE_CLOSE_MS * 1000 + 1500000);
+    if (shutdown_held) press_ours(WIFI);
+    CHECK(soon(LOW_MEMORY_NOTE, 3000), "not said again after M-Film was opened");
     return done();
 }
 
@@ -2617,7 +2652,10 @@ int main(int argc, char **argv) {
     sample[0] = realpath(argv[3], NULL);
     sample[1] = realpath(argv[4], NULL);
     if (!card || !shots || !sample[0] || !sample[1]) { fprintf(stderr, "no such file or folder\n"); return 2; }
+    exmem_asked = exmem_size;
     if (getenv("SIM_EXMEM")) exmem_size = atoi(getenv("SIM_EXMEM")) * 1024;
+    if (getenv("SIM_CANON")) canon_size = atoi(getenv("SIM_CANON")) * 1024;
+    if (argc > 5 && !strcmp(argv[5], "short")) return short_memory();
     on_pc = getenv("SIM_HEAP") && !strcmp(getenv("SIM_HEAP"), "pc");
     if (argc > 5 && !strcmp(argv[5], "touch")) return touch_dial();
     if (argc > 5 && !strcmp(argv[5], "touch2")) return touch_buttons();

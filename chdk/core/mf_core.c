@@ -309,6 +309,10 @@ static void shutter_text(char *buf, int size, int tv96) {
     else mf_snprintf(buf, size, "%d", fast[i - n >= 28 ? 27 : i - n]);
 }
 
+/* the camera gave too little memory to develop with (mf_mem_short): said instead of the greeting, and after the film OS */
+static int mem_short;
+#define LOW_MEMORY "Low memory: turn camera off/on"
+
 static void say(const char *text, const char *key) {
     note = text;
     note_key = key;
@@ -491,6 +495,7 @@ static int core_init(void) {
     hud_init();
     mf_rolls_init();
     mf_mem_log("at start");
+    mem_short = mf_mem_short();
     return 1;
 }
 
@@ -533,6 +538,7 @@ void core_spytask(void) {
             /* easy to miss, and then a whole roll cannot be developed */
             if (mf_roll.loaded && !k_open && shooting_get_canon_image_format() == SHOOTING_CANON_FMT_JPG)
                 say("Set Canon's image quality to RAW", NULL);
+            if (mem_short && !k_open) say(LOW_MEMORY, NULL);
             continue;
         }
         static int next;
@@ -550,6 +556,10 @@ void core_spytask(void) {
 
         if (!greeted && mf_screen_ready()) {
             greeted = 1;
+            if (mem_short) {            /* not opened by itself, where it cannot work */
+                say(LOW_MEMORY, NULL);
+                continue;
+            }
             /* the film OS as the camera's start screen, where Settings has it so */
             int start = fos_port_get(FS_STARTUP);
             if (camera_info.state.mode_rec && (start == 2 || (start == 1 && !mf_roll.loaded))) {
