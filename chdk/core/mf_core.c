@@ -309,7 +309,8 @@ static void shutter_text(char *buf, int size, int tv96) {
     else mf_snprintf(buf, size, "%d", fast[i - n >= 28 ? 27 : i - n]);
 }
 
-/* the camera gave too little memory to develop with (mf_mem_short): said instead of the greeting, and after the film OS */
+/* the camera gave too little memory to develop with (mf_mem_short): said instead of the greeting and of the roll's
+ * end, which are not opened by themselves, and after the film OS */
 static int mem_short;
 #define LOW_MEMORY "Low memory: turn camera off/on"
 
@@ -484,6 +485,7 @@ static int core_init(void) {
     mf_card_init();
     mf_log("START M-Film %s, core %s, %s %s, CHDK %s-%s", fos_port_version(), MF_GIT_HASH, camera_info.platform, camera_info.platformsub,
            camera_info.build_number, camera_info.build_svnrev);
+    mem_short = mf_mem_short();
     mf_settings_load();
     if (!mf_screen_init()) {
         mf_log("no memory for the screen");
@@ -495,7 +497,6 @@ static int core_init(void) {
     hud_init();
     mf_rolls_init();
     mf_mem_log("at start");
-    mem_short = mf_mem_short();
     return 1;
 }
 
@@ -556,17 +557,14 @@ void core_spytask(void) {
 
         if (!greeted && mf_screen_ready()) {
             greeted = 1;
-            if (mem_short) {            /* not opened by itself, where it cannot work */
-                say(LOW_MEMORY, NULL);
-                continue;
-            }
-            /* the film OS as the camera's start screen, where Settings has it so */
+            /* the film OS as the camera's start screen, where Settings has it so; not where it cannot work */
             int start = fos_port_get(FS_STARTUP);
-            if (camera_info.state.mode_rec && (start == 2 || (start == 1 && !mf_roll.loaded))) {
+            if (mem_short) say(LOW_MEMORY, NULL);
+            else if (camera_info.state.mode_rec && (start == 2 || (start == 1 && !mf_roll.loaded))) {
                 open_on(FOS_OPEN_HOME);
                 continue;
             }
-            say(FOS_NAME, FOS_KEY_TRASH);
+            else say(FOS_NAME, FOS_KEY_TRASH);
         }
         int n = mf_rolls_poll();
         if (n) {
@@ -576,8 +574,11 @@ void core_spytask(void) {
         /* the roll has just been finished: once the camera is quiet, ask what to do with it */
         if (end_due && now - end_due > 0 && !k_half && viewfinder_free() && !shooting_in_progress()) {
             end_due = 0;
-            open_on(FOS_OPEN_END);
-            continue;
+            if (mem_short) say(LOW_MEMORY, NULL);
+            else {
+                open_on(FOS_OPEN_END);
+                continue;
+            }
         }
         iso_step();
         hud_step();

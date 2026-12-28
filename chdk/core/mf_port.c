@@ -109,7 +109,8 @@ extern int mf_exmem_kb(int *asked);
 
 /* At start: whether the camera gave too little to develop with, a megabyte less than asked for or more (CHDK #10).
  * The lab is 2 MB of it, and the rest of the film OS needs about one more: with 2 MB in all nothing is developed,
- * and on the S110 not even the shelf opens. Said in the log whenever it is less than asked for. */
+ * and on the S110 not even the shelf opens. Said in the log whenever it is less than asked for. The G12 and the S95
+ * have CHDK itself in it, which is not tried a megabyte smaller: they have all they ask for. */
 int mf_mem_short(void) {
     int asked, given = mf_exmem_kb(&asked), least = LAB_BYTES / 1024 + 1024;
     if (given >= asked) return 0;
@@ -120,19 +121,6 @@ int mf_mem_short(void) {
     mf_log("memory: the camera gave M-Film %d KB of the %d it asks for, too little to develop (%d at least). Switch the camera "
            "off and on to try again.", given, asked, least);
     return 1;
-}
-
-/* At developing: Canon's own memory. CANON_KEEPS of it stays Canon's; above that the RAW is read 192 KB at a time, or
- * in smaller pieces down to 24 KB (fos_dev.c, read_buf) */
-#define READ_FULL       (192 * 1024)
-#define READ_LEAST      (24 * 1024)
-static void mem_low_say(void) {
-    cam_meminfo canon;
-    GetMemInfo(&canon);
-    if (canon.free_size >= CANON_KEEPS + READ_FULL + 1024) return;
-    mf_log("memory: Canon's own has %d KB free to develop with, %d KB of it kept for the camera: the RAW is read in smaller "
-           "pieces%s", canon.free_size / 1024, CANON_KEEPS / 1024,
-           canon.free_size < CANON_KEEPS + READ_LEAST + 1024 ? ", and not even the least fits: the frames fail. Switch the camera off and on, then develop" : "");
 }
 
 static int lab_used(void) {
@@ -524,7 +512,6 @@ void fos_port_action(int action, int a, int b) {
                 sharp_on();
             }
             mf_mem_log(a ? "at developing" : "after developing");
-            if (a) mem_low_say();
             break;
         }
     }

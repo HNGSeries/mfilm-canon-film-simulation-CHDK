@@ -2445,7 +2445,7 @@ static int plain_camera(void) {
     char jpeg[3][200];
     CHECK(list_jpegs(jpeg) == 2 && is_jpeg(jpeg[0]) && is_jpeg(jpeg[1]), "JPEGs: %s %s", jpeg[0], jpeg[1]);
     if (getenv("SIM_CANON") && canon_size < 700 * 1024)
-        CHECK(file_has("MFILM/MFILM.LOG", "dev: the RAW is read") && file_has("MFILM/MFILM.LOG", "read in smaller pieces"),
+        CHECK(file_has("MFILM/MFILM.LOG", "dev: the RAW is read"),
               "the log does not say that the RAW was read in smaller pieces");
     press(SET);
     usleep(1800000);
