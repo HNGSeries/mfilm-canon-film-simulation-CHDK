@@ -1990,9 +1990,18 @@ index 020d33a..73479fd 100644
  
  /* Canon's own lossless JPEG decoder, for a port that has one (M-Film Core on the EOS M, a test):
 diff --git a/filmos/fos_film.c b/filmos/fos_film.c
-index 16f6a3d..d3dea0b 100644
+index 16f6a3d..21d61e4 100644
 --- a/filmos/fos_film.c
 +++ b/filmos/fos_film.c
+@@ -531,7 +531,7 @@ static int paint_drawn(struct fos_can *c, const struct fos_film *f)
+     if (!e) return 0;
+     int size = (int) le32(e->size), n = cans_w * TH;
+     if (size < 2 || size > 2 * n || (size & 1) || le32(e->off) > 0x7FFFFFFF) return 0;
+-    uint8_t *w = fos_port_alloc(size);
++    uint8_t *w = fos_port_spare(size);
+     if (!w) return 0;
+     void *fp = cans_open();
+     int ok = fp && fos_port_seek(fp, (int) le32(e->off)) >= 0 && fos_port_read(fp, w, size) == size;
 @@ -707,7 +707,11 @@ struct fos_can *fos_can_new(int film, int exposures)
      struct fos_can *c = fos_port_alloc(sizeof(struct fos_can));
      if (!c) return 0;
@@ -3178,7 +3187,7 @@ index ae13f3c..e5910bc 100644
      }
      fos_port_close(f);
 diff --git a/filmos/fos_shelf.c b/filmos/fos_shelf.c
-index ed6f9d3..398f4bf 100644
+index ed6f9d3..c63d4b2 100644
 --- a/filmos/fos_shelf.c
 +++ b/filmos/fos_shelf.c
 @@ -21,16 +21,35 @@
@@ -3253,7 +3262,28 @@ index ed6f9d3..398f4bf 100644
  
  static void sample_path(char *buf, int size, int film)
  {
-@@ -181,6 +205,13 @@ struct fos_can *ui_can(int film)
+@@ -159,6 +183,20 @@ struct fos_can *ui_can(int film)
+     }
+     fos_can_free(cans[slot].c);
+     cans[slot].c = can_painted(0, film);
++#ifdef FOS_LOWMEM
++    /* No room: a quick run along the shelf leaves labels of films that are out of sight by now, and nothing
++     * else ever gave them back (every canister was gone until M-Film was closed). The oldest go first */
++    while (!cans[slot].c)
++    {
++        int old = -1;
++        for (int i = 0; i < MAX_CANS; i++)
++            if (cans[i].c && (old < 0 || cans[i].used < cans[old].used)) old = i;
++        if (old < 0) break;
++        fos_can_free(cans[old].c);
++        cans[old].c = 0;
++        cans[slot].c = can_painted(0, film);
++    }
++#endif
+     cans[slot].film = film;
+     cans[slot].used = ++can_clock;
+     return cans[slot].c;
+@@ -181,6 +219,13 @@ struct fos_can *ui_can(int film)
  #define SPR_BOX_W   300             /* the scratch box a sprite is drawn in */
  #define SPR_BOX_X   110             /* the canister's centre in it */
  #define SPR_BOX_H   300
@@ -3267,7 +3297,7 @@ index ed6f9d3..398f4bf 100644
  #define SPR_TOP     (FLOOR_Y - 230) /* the scratch box's top row on screen */
  #define MAX_SPR     12
  
-@@ -188,6 +219,7 @@ static struct { int film, exposures; struct fos_spr *lit, *dim; unsigned used; }
+@@ -188,6 +233,7 @@ static struct { int film, exposures; struct fos_spr *lit, *dim; unsigned used; }
  static unsigned spr_clock;
  static uint8_t *spr_scratch;        /* two SPR_BOX_W x SPR_BOX_H boxes, while the shelf is up */
  static uint8_t remap[16][256];      /* k / 16 of the light, k = 0..15 */
@@ -3275,7 +3305,7 @@ index ed6f9d3..398f4bf 100644
  static int remap_ready;
  static void contact_shadow(int cx, int y, int rx, int ry, int strength);
  static uint8_t *stage_kept;
-@@ -201,6 +233,8 @@ static void remap_init()
+@@ -201,6 +247,8 @@ static void remap_init()
              int r = fos_rev_ramp[ix];
              remap[k][ix] = ix == IX_CLEAR || ix == 255 ? ix : fos_ixd(r, fos_ramp_pos(r, (fos_rev_lv[ix] * k) >> 4), 1, 1);
          }
@@ -3284,7 +3314,7 @@ index ed6f9d3..398f4bf 100644
      remap_ready = 1;
  }
  
-@@ -224,14 +258,18 @@ static struct fos_spr *spr_draw(struct fos_can *c, int scale, int light, int ref
+@@ -224,14 +272,18 @@ static struct fos_spr *spr_draw(struct fos_can *c, int scale, int light, int ref
      const int x0 = 360 - SPR_BOX_X;
      for (int j = 0; j < SPR_BOX_H; j++)
      {
@@ -3306,7 +3336,7 @@ index ed6f9d3..398f4bf 100644
      cv = &box;
      struct fos_can_pose p = { .cx8 = SPR_BOX_X << 8, .floor_y = FLOOR_Y - SPR_TOP, .scale = scale,
                                .rot = 0, .light = light, .leader = 256, .reflect = reflect };
-@@ -279,7 +317,7 @@ static int spr_step(int film)
+@@ -279,7 +331,7 @@ static int spr_step(int film)
      int k = can_kept(film);
      if (k < 0 || (cans_exposures && fos_can_exposures(cans[k].c) != cans_exposures))
          return ui_can(film) ? 0 : -1;
@@ -3315,7 +3345,7 @@ index ed6f9d3..398f4bf 100644
      remap_init();
      spr_drop(slot);
      struct fos_can *c = cans[k].c;
-@@ -302,6 +340,15 @@ static int spr_step(int film)
+@@ -302,6 +354,15 @@ static int spr_step(int film)
      return 1;
  }
  
@@ -3331,15 +3361,15 @@ index ed6f9d3..398f4bf 100644
  static int spr_kept(int film)
  {
      for (int i = 0; i < MAX_SPR; i++)
-@@ -321,8 +368,24 @@ void ui_cans_free()
+@@ -321,8 +382,24 @@ void ui_cans_free()
          cans[i].c = 0;
      }
      spr_free_all();
 +#ifdef FOS_POWERSHOT
 +    ui_can_sprites_free();
 +#endif
- }
- 
++}
++
 +#ifdef FOS_POWERSHOT
 +/* a label isn't needed once its canister is a sprite: its memory back, but for the film Home shows turning */
 +void ui_can_done(int film)
@@ -3348,15 +3378,15 @@ index ed6f9d3..398f4bf 100644
 +    if (k < 0 || (ui_roll.loaded && film == ui_roll.film)) return;
 +    fos_can_free(cans[k].c);
 +    cans[k].c = 0;
-+}
-+
+ }
+ 
 +void ui_can_shadow(int cx, int y, int rx, int ry, int strength) { contact_shadow(cx, y, rx, ry, strength); }
 +#endif
 +
  /* the roll's length on every label: each is painted again when it is next shown, not all of them
   * now (INFO on the shelf painted up to ten labels before its next frame) */
  void ui_cans_exposures(int exposures)
-@@ -542,7 +605,7 @@ static void stage_bg(int y0, int y1)
+@@ -542,7 +619,7 @@ static void stage_bg(int y0, int y1)
      }
      stage_work(y0, y1);
      if (y0 != 0 || y1 != FOS_H || stage_no_room) return;
@@ -3365,7 +3395,7 @@ index ed6f9d3..398f4bf 100644
      if (stage_kept) memcpy(stage_kept, ui_bg, FOS_W * FOS_H);
      else stage_no_room = 1;
  }
-@@ -642,24 +705,30 @@ static int roll_in_progress()
+@@ -642,24 +719,30 @@ static int roll_in_progress()
      return ui_roll.loaded && ui_roll.shot < ui_roll.exposures;
  }
  
@@ -3406,7 +3436,7 @@ index ed6f9d3..398f4bf 100644
  /* what the next frame changes: the whole screen while the sheet or the
   * loading animation is up, else the band between status bar and hints */
  static void shelf_damage()
-@@ -677,6 +746,10 @@ static void sm_load()
+@@ -677,6 +760,10 @@ static void sm_load()
      sm_have = 0;
      sample_path(path, sizeof(path), list[target]);
      sm_have = fos_print_load(path, &sm_print);
@@ -3417,7 +3447,7 @@ index ed6f9d3..398f4bf 100644
      /* made with another set of films: not this one's */
      if (sm_have && sm_print.film != list[target]) { fos_print_free(&sm_print); sm_have = 0; }
      if (!sm_have)
-@@ -794,6 +867,9 @@ static void sample_draw()
+@@ -794,6 +881,9 @@ static void sample_draw()
      if (!sm_dirty && !ui_clobbered) return;
      sm_dirty = 0;
      ui_clobbered = 0;
@@ -3427,7 +3457,7 @@ index ed6f9d3..398f4bf 100644
      const struct fos_film *f = &fos_films[list[target]];
      if (sm_have) memcpy(cv->px, sm_print.px, FOS_W * FOS_H);
      else
-@@ -806,11 +882,35 @@ static void sample_draw()
+@@ -806,11 +896,35 @@ static void sample_draw()
          char b[96];
          int y = FOS_H - SM_INFO_H;
          memset(&cv->px[y * cv->pitch], PX_PANEL, FOS_W * SM_INFO_H);
@@ -3464,7 +3494,7 @@ index ed6f9d3..398f4bf 100644
      }
      ui_damage_all();
  }
-@@ -853,7 +953,21 @@ static void star_key()
+@@ -853,7 +967,21 @@ static void star_key()
      ui_clobbered = 1;
  }
  
@@ -3487,7 +3517,7 @@ index ed6f9d3..398f4bf 100644
  static void next_shelf(int dir)
  {
      int from = group, g = group, at = 0;
-@@ -866,15 +980,7 @@ static void next_shelf(int dir)
+@@ -866,15 +994,7 @@ static void next_shelf(int dir)
          shelf_list(g, -1);
      }
      while (!nlist && g != from);
@@ -3504,7 +3534,7 @@ index ed6f9d3..398f4bf 100644
  }
  
  /* a press of the rear dial ended. Where the star is DOWN held, DOWN let go before its first repeat
-@@ -889,9 +995,84 @@ void shelf_released(int k)
+@@ -889,9 +1009,84 @@ void shelf_released(int k)
      shelf_damage();
  }
  
@@ -3589,7 +3619,7 @@ index ed6f9d3..398f4bf 100644
      /* the top dial: the shelves while browsing, the wheel in the sample and the question */
      if ((sm_state != SM_OFF || asking) && (k == FK_DIAL_L || k == FK_DIAL_R))
          k = k == FK_DIAL_L ? FK_WHEEL_L : FK_WHEEL_R;
-@@ -952,6 +1133,7 @@ void shelf_key(int k)
+@@ -952,6 +1147,7 @@ void shelf_key(int k)
                  /* the canisters settle where they are going first */
                  pos.x = target; pos.v = 0;
                  sm_state = SM_WAIT;
@@ -3597,7 +3627,7 @@ index ed6f9d3..398f4bf 100644
                  sm_t = 0;
                  sm_black = 0;
                  break;
-@@ -959,7 +1141,11 @@ void shelf_key(int k)
+@@ -959,7 +1155,11 @@ void shelf_key(int k)
              ui_go(SCR_HOME, 0, GO_POP);
              break;
          case FK_HOME:
@@ -3609,7 +3639,7 @@ index ed6f9d3..398f4bf 100644
              break;
      }
      shelf_damage();
-@@ -973,6 +1159,10 @@ int shelf_update(int dt)
+@@ -973,6 +1173,10 @@ int shelf_update(int dt)
      fos_port_clock(clock, sizeof(clock));
      if (strcmp(clock, baked_clock))
      {
@@ -3620,7 +3650,7 @@ index ed6f9d3..398f4bf 100644
          /* a new minute: only the status bar changes */
          stage_bg(0, STATUS_H);
          ui_to_bg(1);
-@@ -980,10 +1170,17 @@ int shelf_update(int dt)
+@@ -980,10 +1184,17 @@ int shelf_update(int dt)
          ui_to_bg(0);
          memcpy(baked_clock, clock, sizeof(baked_clock));
          ui_damage(0, STATUS_H);
@@ -3638,7 +3668,7 @@ index ed6f9d3..398f4bf 100644
      if (nudge && absf(pos.x - goal) < 0.05f) nudge = 0;
      moving |= spring_step(&exp_roll, 1, dt, 3.2f, 0.9f);
      moving |= spring_step(&sheet, asking ? 1 : 0, dt, 3.0f, 0.95f);
-@@ -1000,9 +1197,21 @@ int shelf_update(int dt)
+@@ -1000,9 +1211,21 @@ int shelf_update(int dt)
           * last frames are slower than COARSE_V). Drawn once more, whole */
          moving = 1;
      }
@@ -3661,7 +3691,7 @@ index ed6f9d3..398f4bf 100644
          paint_ahead();
      return moving;
  }
-@@ -1083,6 +1292,10 @@ static void draw_canisters(float lift_mid, float spread, float fade_sides, int l
+@@ -1083,6 +1306,10 @@ static void draw_canisters(float lift_mid, float spread, float fade_sides, int l
      if (mid >= 0) order[n++] = mid;
  
      ui_coarse = 0;
@@ -3672,7 +3702,7 @@ index ed6f9d3..398f4bf 100644
      for (int k = 0; k < n; k++)
      {
          int i = list[order[k]];
-@@ -1104,7 +1317,7 @@ static void draw_canisters(float lift_mid, float spread, float fade_sides, int l
+@@ -1104,7 +1331,7 @@ static void draw_canisters(float lift_mid, float spread, float fade_sides, int l
          if (is_mid && leader_mid)
          {
              /* loading: the leader is pulled out of this one, so it is drawn whole */
@@ -3681,7 +3711,7 @@ index ed6f9d3..398f4bf 100644
                                        .leader = leader_mid, .reflect = 48 };
              contact_shadow(cx, p.floor_y, fos_can_width(scale) * 6 / 10, 7 * scale / 256 + 2, 150);
              fos_can_draw(cv, ui_can(i), &p);
-@@ -1117,8 +1330,19 @@ static void draw_canisters(float lift_mid, float spread, float fade_sides, int l
+@@ -1117,8 +1344,19 @@ static void draw_canisters(float lift_mid, float spread, float fade_sides, int l
              {
                  /* its sprites not made yet (or no room for them): drawn whole, as the shelf before
                   * Film OS 2 drew every canister; they are made when the shelf next rests */
@@ -3702,7 +3732,7 @@ index ed6f9d3..398f4bf 100644
                  fos_can_draw(cv, ui_can(i), &p);
              }
              else if (scale == CAN_SCALE)
-@@ -1143,6 +1367,15 @@ static void draw_canisters(float lift_mid, float spread, float fade_sides, int l
+@@ -1143,6 +1381,15 @@ static void draw_canisters(float lift_mid, float spread, float fade_sides, int l
          if (roll_in_progress() && i == ui_roll.film && !loading)
          {
              const char *t = T("IN CAMERA");
@@ -3718,7 +3748,7 @@ index ed6f9d3..398f4bf 100644
              int tw = fos_text_w(&fos_font_xs, t, 24);
              int tag = FLOOR_Y + dy - fos_can_height(CAN_SCALE) - 14;
              fos_rrect(cv, cx - tw / 2 - 10, tag - 13, tw + 20, 20, 10, FC(RAMP_AMBER, 186 * light / 256), OPAQUE);
-@@ -1201,13 +1434,69 @@ static int shelf_shown(int g, int recent)
+@@ -1201,13 +1448,69 @@ static int shelf_shown(int g, int recent)
      return 0;
  }
  
@@ -3789,7 +3819,7 @@ index ed6f9d3..398f4bf 100644
      if (alpha >= OPAQUE) ui_hints(h, 6);
      /* the shelves, this one lit; the starred films' and the last loaded only once there are some */
      const struct fos_font *tf = &fos_font_xs;
-@@ -1231,6 +1520,9 @@ static void draw_static(int alpha)
+@@ -1231,6 +1534,9 @@ static void draw_static(int alpha)
          if (!shelf_shown(g, recent)) continue;
          int w = fos_text_w(tf, shelf_name(g), 64);
          fos_text(cv, tf, tx, TABS_Y, shelf_name(g), g == group ? C_ACCENT : C_TEXT3, alpha, 64);
@@ -3799,7 +3829,7 @@ index ed6f9d3..398f4bf 100644
          if (g == group) fos_rrect(cv, tx + w / 2 - 8, TABS_Y + 6, 16, 3, 1, C_ACCENT, alpha);
          tx += w + 30;
      }
-@@ -1250,10 +1542,23 @@ static void draw_static(int alpha)
+@@ -1250,10 +1556,23 @@ static void draw_static(int alpha)
   * loads, only the stage stays */
  static void bake()
  {
@@ -3825,7 +3855,7 @@ index ed6f9d3..398f4bf 100644
      if (!loading) draw_static(OPAQUE);
      ui_to_bg(0);
      fos_port_clock(baked_clock, sizeof(baked_clock));
-@@ -1262,26 +1567,39 @@ static void bake()
+@@ -1262,26 +1581,39 @@ static void bake()
  static void draw_dot_marker()
  {
      /* the current film: a short amber bar sliding with the carousel */
@@ -3870,7 +3900,7 @@ index ed6f9d3..398f4bf 100644
      };
      memset(info_mask, 0, FOS_W * INFO_H);
      info_x0 = FOS_W; info_x1 = 0;
-@@ -1382,10 +1700,16 @@ static void draw_info()
+@@ -1382,10 +1714,16 @@ static void draw_info()
          }
          else
          {
@@ -3889,7 +3919,7 @@ index ed6f9d3..398f4bf 100644
          /* a starred film: a star before its brand */
          if (is_fav(ni))
              draw_star((360 + xo - fos_text_w(&fos_font_xs, f->brand, 64) / 2 - 16) * 256, (BRAND_Y - 5) * 256, 7 * 256,
-@@ -1438,10 +1762,10 @@ static void draw_loading()
+@@ -1438,10 +1776,10 @@ static void draw_loading()
          int a = (int) (ta * 256);
          char b[200];
          snprintf(b, sizeof(b), T("ROLL %03d"), ui_roll.number);

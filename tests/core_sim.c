@@ -3,7 +3,7 @@
  * scripted keyboard, CHDK's RGBA layer or Canon's screen of 8 bits a pixel, and the camera's memory, handed out by
  * CHDK's own allocator.
  *
- *   core_sim CARD_DIR SHOTS_DIR A.CR2 B.CR2 [again | sharp | dial | touch | touch2 | other | plain | keys "W .40 !films ..."]
+ *   core_sim CARD_DIR SHOTS_DIR A.CR2 B.CR2 [again | sharp | dial | touch | touch2 | other | plain | quick | keys "W .40 !films ..."]
  *
  * tests/build_core_sim.sh compiles the core against CHDK's headers and renames every CHDK function it
  * calls to ck_...; those are defined here and in core_sim_ck.c. The run goes through a whole roll the
@@ -13,7 +13,8 @@
  * memory. Those three are in the Classic look. "dial" is a roll of 12 in the look with the dial, from
  * the film to its prints. "touch" is a roll by finger alone in the look with the dial and "touch2" in the
  * Classic look, "other" a firmware M-Film does not know the touch screen of, "plain" the first day of a camera
- * without a touch screen, in its own first look, and "keys" presses and touches what it is given, to look at a page. It fails when a key goes to the wrong side, the wrong screen shows (every
+ * without a touch screen, in its own first look, "quick" a run along the shelf faster than its canisters can be
+ * drawn, and "keys" presses and touches what it is given, to look at a page. It fails when a key goes to the wrong side, the wrong screen shows (every
  * text drawn is listed), a text is too small or cut short, a file is wrong, memory runs out, or the core
  * calls rename() or remove() (Canon's rename crashes the G7 X Mark II) or writes into A/DCIM. */
 
@@ -2220,6 +2221,46 @@ static int many_rolls(void) {
     return done();
 }
 
+/* the canister in the middle of the shelf is there: nothing else in that place is brighter than the stage */
+static int canister(void) {
+    static uint8_t rgb[720 * 480 * 3];
+    int n = 0;
+    shown(rgb);
+    for (int y = 90; y < 230; ++y)
+        for (int x = 310; x < 410; ++x) {
+            const uint8_t *p = &rgb[(y * 720 + x) * 3];
+            n += p[0] > 90 || p[1] > 90 || p[2] > 90;
+        }
+    return n > 1000;
+}
+
+/* Quickly along the shelf, in Thai, with what Canon had left on a customer's camera (1023 KB, MFILM.LOG of
+ * 2026-12-28). The labels of the films gone by took all the memory there was, and no canister was seen again until
+ * M-Film was closed. Fewer may be kept now, but the one in the middle is always there */
+static int quick_shelf(void) {
+    setenv("SIM_LANG", "21", 1);
+    allowed_oom = 1;
+    if (!MF_PALETTE) canon_used = CANON - 1023 * 1024;
+    set_look(MF_TOUCH ? LOOK_TOUCHABLE : LOOK_CLASSIC);
+    power_on();
+    press_ours(WIFI);
+    usleep(2500000);
+    press(SET);
+    usleep(1500000);
+    CHECK(canister(), "no canister on the shelf");
+    for (int round = 0; round < 3; ++round) {
+        for (int i = 0; i < 26; ++i) press(round == 1 ? LEFT : RIGHT);
+        usleep(2000000);
+        shot("quick");
+        CHECK(canister(), "no canister after a quick run along the shelf, %d", round);
+        press(RIGHT);
+        usleep(1500000);
+        CHECK(canister(), "no canister one film on, %d", round);
+    }
+    memory("the shelf");
+    return done();
+}
+
 /* A roll over two days, with Canon's File Numbering on Auto Reset: the second day's folder begins at IMG_0001 again.
  * Then a card that is full for the last bytes of each file */
 static int two_days(void) {
@@ -2598,6 +2639,7 @@ int main(int argc, char **argv) {
     if (argc > 5 && !strcmp(argv[5], "many")) return many_rolls();
     if (argc > 5 && !strcmp(argv[5], "days")) return two_days();
     if (argc > 5 && !strcmp(argv[5], "plain")) return plain_camera();
+    if (argc > 5 && !strcmp(argv[5], "quick")) return quick_shelf();
     if (argc > 5) return !strcmp(argv[5], "sharp") ? sharp_after_shelf() : again();
     libc_parts();
 
