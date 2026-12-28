@@ -52,7 +52,7 @@ body:
     attributes:
       label: M-Film build line
       description: "Settings > About, or the first line of MFILM.LOG. With the old module it is at the bottom of the Home screen."
-      placeholder: "M-Film 0.1.3 Beta <build id>"
+      placeholder: "M-Film 0.1.4 Beta <build id>"
     validations:
       required: true
 

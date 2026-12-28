@@ -8,8 +8,8 @@
 
 M-Film on **Canon PowerShot** cameras: pick a film stock, shoot the roll, develop the prints on the camera, and keep every `.CR2` RAW untouched.
 
-[![Download for G7 X Mark II: 0.1.2 Full](https://img.shields.io/badge/G7%20X%20Mark%20II-Download%200.1.2%20Full-eca834?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2)
-[![Download for other PowerShots: 0.1.3 Beta](https://img.shields.io/badge/Other%20PowerShots-0.1.3%20Beta-181614?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.3-beta)
+[![Download for G7 X Mark II: 0.1.4 Full](https://img.shields.io/badge/G7%20X%20Mark%20II-Download%200.1.4%20Full-eca834?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4)
+[![Download for other PowerShots: 0.1.4 Beta](https://img.shields.io/badge/Other%20PowerShots-0.1.4%20Beta-181614?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4-beta)
 
 [![Send a test report](https://img.shields.io/badge/send-test%20report-3b352f?logo=github&logoColor=eca834)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml)
 [![CHDK 1.7.0](https://img.shields.io/badge/CHDK-1.7.0%20required-3b352f)](https://mighty-hoernsche.de/trunk/)
@@ -17,7 +17,7 @@ M-Film on **Canon PowerShot** cameras: pick a film stock, shoot the roll, develo
 [![Films: 79](https://img.shields.io/badge/films-79-3b352f)](https://github.com/HNGSeries/mfilm-canon-film-simulation/blob/main/FILMS.md)
 [![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-3b352f)](LICENSE)
 
-**English** · [ภาษาไทย](README.th.md) · [Which one?](#which-one-is-for-my-camera) · [G7 X Mark II](#g7-x-mark-ii-012-full) · [Other PowerShots](#other-powershots-013-beta) · [Cameras](#cameras) · [The old module](#the-old-module) · [For Developers](#for-developers)
+**English** · [ภาษาไทย](README.th.md) · [Which one?](#which-one-is-for-my-camera) · [G7 X Mark II](#g7-x-mark-ii-014-full) · [Other PowerShots](#other-powershots-014-beta) · [Cameras](#cameras) · [The old module](#the-old-module) · [For Developers](#for-developers)
 
 <br>
 
@@ -29,15 +29,15 @@ M-Film on **Canon PowerShot** cameras: pick a film stock, shoot the roll, develo
 
 | Camera | Version | What you get |
 |---|---|---|
-| **G7 X Mark II**, firmware 1.01 | [**0.1.2 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2) | Turn on, press Wi-Fi, M-Film is there. 79 films, touch, four looks, prints up to 2736 x 1824. Tried on a camera |
-| **G7 X, G5 X, G16, G15, S110, G1 X, SX50 HS, G12, S95** | [**0.1.3 Beta**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.3-beta) | The same M-Film: turn on, press one button. 79 films, two looks, three print sizes. For testers: no real camera has run it yet |
+| **G7 X Mark II**, firmware 1.01 | [**0.1.4 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4) | Turn on, press Wi-Fi, M-Film is there. 79 films, touch, four looks, prints up to 2736 x 1824. Tried on a camera |
+| **G7 X, G5 X, G16, G15, S110, G1 X, SX50 HS, G12, S95** | [**0.1.4 Beta**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4-beta) | The same M-Film: turn on, press one button. 79 films, two looks, three print sizes. For testers: it has worked on a G7 X and a G16, the other seven wait for a camera |
 | G7 X Mark II, firmware 1.10 or 1.20 | [0.1.2 Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2-beta) | [The old module](#the-old-module) in CHDK's menu, not tried on a camera with this firmware |
 
 Each camera has a zip of its own, and it starts on that camera only. Whichever you use, copy your pictures off the card first.
 
 ---
 
-## G7 X Mark II: 0.1.2 Full
+## G7 X Mark II: 0.1.4 Full
 
 The [M-Film core](chdk/core/README.md) turns a card into M-Film alone. It is the M-Film of [Canon's EOS cameras](https://github.com/HNGSeries/mfilm-canon-film-simulation) (0.3.0): its darkroom, prints, animations, 79 films and 25 languages.
 
@@ -49,10 +49,10 @@ The [M-Film core](chdk/core/README.md) turns a card into M-Film alone. It is the
 
 ---
 
-## Other PowerShots: 0.1.3 Beta
+## Other PowerShots: 0.1.4 Beta
 
 > [!WARNING]
-> **For testers. No real camera has run this version yet:** it has been tested on a computer that plays the part of each of the nine. Use a spare SD card and copy your pictures off it first. M-Film only reads your `.CR2` files.
+> **For testers.** 0.1.3 Beta has worked for one tester each on the G7 X ([#11](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/11)) and the G16 ([#9](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/9)); on an S110 the develop stopped with "Not enough memory" ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)). The others have only been tested on a computer that plays the part of the camera. Use a spare SD card and copy your pictures off it first. M-Film only reads your `.CR2` files.
 
 <img src="docs/images/core-nine.png" width="100%" alt="M-Film on the nine other PowerShots, drawn on a PC: home, the films, the darkroom and the settings. Above in the look Classic, below in MLite">
 
@@ -78,11 +78,11 @@ Look up your **exact model and firmware**; each `DISKBOOT.BIN` is for the firmwa
 | Camera | Firmware | Opens with | Looks | Largest print | Tried on a camera |
 |---|---|---|---|---|---|
 | **G7 X Mark II** | 1.01a, 1.01b | Wi-Fi | Touchable, Classic, Dial, MLite | 2736 x 1824 | ✅ **Yes** (1.01b) |
-| **G7 X** | 1.00b, 1.00c, 1.00d | Wi-Fi | Classic, MLite | 2736 x 1824 | 🧪 Needs a tester |
+| **G7 X** | 1.00b, 1.00c, 1.00d | Wi-Fi | Classic, MLite | 2736 x 1824 | ✅ By one tester (1.00d, [#11](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/11)) |
 | **G5 X** | 1.00c, 1.01a - 1.01e, 1.10a | Wi-Fi | Classic, MLite | 2736 x 1824 | 🧪 Needs a tester |
-| **G16** | 1.00h, 1.01a, 1.01b, 1.01c | S | Classic, MLite | 2000 x 1333 | 🧪 Needs a tester |
+| **G16** | 1.00h, 1.01a, 1.01b, 1.01c | S | Classic, MLite | 2000 x 1333 | ✅ By one tester (1.01c, [#9](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/9)) |
 | **G15** | 1.00b, 1.00e | S | MLite, Classic | 2000 x 1333 | 🧪 Old module only: saving failed ([#5](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/5)) |
-| **S110** | 1.01b, 1.02b, 1.03a | RING FUNC. | MLite, Classic | 2000 x 1333 | 🧪 Needs a tester |
+| **S110** | 1.01b, 1.02b, 1.03a | RING FUNC. | MLite, Classic | 2000 x 1333 | 🧪 Opens; "Not enough memory" to develop ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)) |
 | **G1 X** | 1.00e, 1.00f, 1.00g, 1.01a | S | MLite, Classic | 2176 x 1450 | 🧪 Needs a tester |
 | **SX50 HS** | 1.00b, 1.00c | S | MLite, Classic | 2000 x 1333 | 🧪 Needs a tester |
 | **G12** | 1.00c, 1.00e, 1.00f, 1.00g | S | MLite, Classic | 1824 x 1216 | 🧪 Needs a tester |
@@ -110,7 +110,7 @@ No camera has finished a develop with it: with `v0.1.0-alpha.1`, testers on the 
 | The M-Film core: what is in it, how it is built | [chdk/core/README.md](chdk/core/README.md) |
 | G7 X Mark II: install the M-Film core and test it | [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md) |
 | The same core on the nine others: install and test | [docs/POWERSHOTS.md](docs/POWERSHOTS.md) |
-| Release notes | [0.1.3 Beta](docs/release-notes/v0.1.3-beta.md), [0.1.2 Full](docs/release-notes/v0.1.2.md), [0.1.2 Beta](docs/release-notes/v0.1.2-beta.md), [0.1.0-alpha.1](docs/release-notes/v0.1.0-alpha.1.md) |
+| Release notes | [0.1.4 Full](docs/release-notes/v0.1.4.md), [0.1.4 Beta](docs/release-notes/v0.1.4-beta.md), [0.1.3 Beta](docs/release-notes/v0.1.3-beta.md), [0.1.2 Full](docs/release-notes/v0.1.2.md), [0.1.2 Beta](docs/release-notes/v0.1.2-beta.md), [0.1.0-alpha.1](docs/release-notes/v0.1.0-alpha.1.md) |
 | Making a release | [.github/workflows/release.yml](.github/workflows/release.yml) |
 | Install instructions in the zips | [The core](scripts/release/INSTALL-CORE.txt), [the module](scripts/release/INSTALL.txt) |
 

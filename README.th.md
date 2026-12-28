@@ -8,8 +8,8 @@
 
 M-Film บนกล้อง **Canon PowerShot**: เลือกฟิล์ม ถ่ายให้หมดม้วน ล้างรูปในกล้อง และเก็บไฟล์ `.CR2` RAW ไว้ครบเหมือนเดิม
 
-[![ดาวน์โหลดสำหรับ G7 X Mark II: 0.1.2 Full](https://img.shields.io/badge/G7%20X%20Mark%20II-0.1.2%20Full-eca834?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2)
-[![ดาวน์โหลดสำหรับ PowerShot รุ่นอื่น: 0.1.3 Beta](https://img.shields.io/badge/PowerShot%20%E0%B8%A3%E0%B8%B8%E0%B9%88%E0%B8%99%E0%B8%AD%E0%B8%B7%E0%B9%88%E0%B8%99-0.1.3%20Beta-181614?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.3-beta)
+[![ดาวน์โหลดสำหรับ G7 X Mark II: 0.1.4 Full](https://img.shields.io/badge/G7%20X%20Mark%20II-0.1.4%20Full-eca834?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4)
+[![ดาวน์โหลดสำหรับ PowerShot รุ่นอื่น: 0.1.4 Beta](https://img.shields.io/badge/PowerShot%20%E0%B8%A3%E0%B8%B8%E0%B9%88%E0%B8%99%E0%B8%AD%E0%B8%B7%E0%B9%88%E0%B8%99-0.1.4%20Beta-181614?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4-beta)
 
 [![ส่งรายงานผลทดสอบ](https://img.shields.io/badge/%E0%B8%AA%E0%B9%88%E0%B8%87-Test%20Report-3b352f?logo=github&logoColor=eca834)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml)
 [![CHDK 1.7.0](https://img.shields.io/badge/CHDK-1.7.0%20%E0%B9%80%E0%B8%97%E0%B9%88%E0%B8%B2%E0%B8%99%E0%B8%B1%E0%B9%89%E0%B8%99-3b352f)](https://mighty-hoernsche.de/trunk/)
@@ -17,7 +17,7 @@ M-Film บนกล้อง **Canon PowerShot**: เลือกฟิล์ม
 [![ฟิล์ม: 79 แบบ](https://img.shields.io/badge/%E0%B8%9F%E0%B8%B4%E0%B8%A5%E0%B9%8C%E0%B8%A1-79-3b352f)](https://github.com/HNGSeries/mfilm-canon-film-simulation/blob/main/FILMS.md)
 [![สัญญาอนุญาต: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-3b352f)](LICENSE)
 
-[English](README.md) · **ภาษาไทย** · [กล้องของฉันใช้ตัวไหน](#กล้องของฉันใช้ตัวไหน) · [G7 X Mark II](#g7-x-mark-ii-012-full) · [รุ่นอื่น](#powershot-รุ่นอื่น-013-beta) · [กล้องที่รองรับ](#กล้องที่รองรับ) · [โมดูลตัวเก่า](#โมดูลตัวเก่า) · [สำหรับนักพัฒนา](#สำหรับนักพัฒนา)
+[English](README.md) · **ภาษาไทย** · [กล้องของฉันใช้ตัวไหน](#กล้องของฉันใช้ตัวไหน) · [G7 X Mark II](#g7-x-mark-ii-014-full) · [รุ่นอื่น](#powershot-รุ่นอื่น-014-beta) · [กล้องที่รองรับ](#กล้องที่รองรับ) · [โมดูลตัวเก่า](#โมดูลตัวเก่า) · [สำหรับนักพัฒนา](#สำหรับนักพัฒนา)
 
 <br>
 
@@ -29,15 +29,15 @@ M-Film บนกล้อง **Canon PowerShot**: เลือกฟิล์ม
 
 | กล้อง | เวอร์ชัน | ได้อะไร |
 |---|---|---|
-| **G7 X Mark II** เฟิร์มแวร์ 1.01 | [**0.1.2 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2) | เปิดกล้อง กด Wi-Fi เข้า M-Film ได้เลย ฟิล์ม 79 แบบ แตะจอได้ เลือกหน้าตาได้ 4 แบบ ล้างรูปได้ถึง 2736 x 1824 ลองบนกล้องจริงแล้ว |
-| **G7 X, G5 X, G16, G15, S110, G1 X, SX50 HS, G12, S95** | [**0.1.3 Beta**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.3-beta) | M-Film ตัวเดียวกัน เปิดกล้อง กดปุ่มเดียวก็เข้า ฟิล์ม 79 แบบ หน้าตา 2 แบบ ล้างรูปได้ 3 ขนาด สำหรับผู้ทดสอบ ยังไม่มีใครลองบนกล้องจริง |
+| **G7 X Mark II** เฟิร์มแวร์ 1.01 | [**0.1.4 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4) | เปิดกล้อง กด Wi-Fi เข้า M-Film ได้เลย ฟิล์ม 79 แบบ แตะจอได้ เลือกหน้าตาได้ 4 แบบ ล้างรูปได้ถึง 2736 x 1824 ลองบนกล้องจริงแล้ว |
+| **G7 X, G5 X, G16, G15, S110, G1 X, SX50 HS, G12, S95** | [**0.1.4 Beta**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4-beta) | M-Film ตัวเดียวกัน เปิดกล้อง กดปุ่มเดียวก็เข้า ฟิล์ม 79 แบบ หน้าตา 2 แบบ ล้างรูปได้ 3 ขนาด สำหรับผู้ทดสอบ ใช้ได้แล้วบน G7 X และ G16 อีก 7 รุ่นยังรอกล้องจริง |
 | G7 X Mark II เฟิร์มแวร์ 1.10 หรือ 1.20 | [0.1.2 Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2-beta) | [โมดูลตัวเก่า](#โมดูลตัวเก่า)ในเมนู CHDK ยังไม่ได้ลองบนกล้องที่ใช้เฟิร์มแวร์นี้ |
 
 กล้องแต่ละรุ่นมี zip ของตัวเอง และใช้ข้ามรุ่นไม่ได้ ไม่ว่าใช้ตัวไหน ให้ก๊อปรูปออกจากการ์ดก่อนเสมอ
 
 ---
 
-## G7 X Mark II: 0.1.2 Full
+## G7 X Mark II: 0.1.4 Full
 
 [M-Film core](chdk/core/README.md) ทำให้การ์ดใบนั้นเป็น M-Film อย่างเดียว เป็นตัวเดียวกับบน[กล้อง Canon EOS](https://github.com/HNGSeries/mfilm-canon-film-simulation) (0.3.0) ทั้งห้องมืด หน้าดูรูป อนิเมชั่น ฟิล์ม 79 แบบ และ 25 ภาษา
 
@@ -56,10 +56,10 @@ M-Film บนกล้อง **Canon PowerShot**: เลือกฟิล์ม
 
 ---
 
-## PowerShot รุ่นอื่น: 0.1.3 Beta
+## PowerShot รุ่นอื่น: 0.1.4 Beta
 
 > [!WARNING]
-> **สำหรับผู้ทดสอบ ยังไม่มีใครลองเวอร์ชันนี้บนกล้องจริง** ทดสอบกับกล้องจำลองบนคอมครบทั้ง 9 รุ่นแล้วเท่านั้น ใช้การ์ด SD สำรอง และก๊อปรูปออกก่อนเสมอ M-Film เปิดไฟล์ `.CR2` แบบอ่านอย่างเดียว
+> **สำหรับผู้ทดสอบ** 0.1.3 Beta ใช้ได้แล้วบน G7 X ([#11](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/11)) และ G16 ([#9](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/9)) รุ่นละหนึ่งคน ส่วน S110 ล้างรูปแล้วขึ้นว่าแรมไม่พอ ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)) รุ่นที่เหลือทดสอบกับกล้องจำลองบนคอมเท่านั้น ใช้การ์ด SD สำรอง และก๊อปรูปออกก่อนเสมอ M-Film เปิดไฟล์ `.CR2` แบบอ่านอย่างเดียว
 
 <img src="docs/images/core-nine.png" width="100%" alt="M-Film บน PowerShot อีก 9 รุ่น (ภาพจาก PC): หน้าแรก เลือกฟิล์ม ห้องมืด และตั้งค่า แถวบนคือ Classic แถวล่างคือ MLite">
 
@@ -93,11 +93,11 @@ M-Film บนกล้อง **Canon PowerShot**: เลือกฟิล์ม
 | กล้อง | เฟิร์มแวร์ | ปุ่มเข้า M-Film | หน้าตา | รูปใหญ่สุด | ลองบนกล้องจริง |
 |---|---|---|---|---|---|
 | **G7 X Mark II** | 1.01a, 1.01b | Wi-Fi | Touchable, Classic, Dial, MLite | 2736 x 1824 | ✅ **แล้ว** (1.01b) |
-| **G7 X** | 1.00b, 1.00c, 1.00d | Wi-Fi | Classic, MLite | 2736 x 1824 | 🧪 รอผู้ทดสอบ |
+| **G7 X** | 1.00b, 1.00c, 1.00d | Wi-Fi | Classic, MLite | 2736 x 1824 | ✅ ผู้ทดสอบหนึ่งคน (1.00d, [#11](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/11)) |
 | **G5 X** | 1.00c, 1.01a - 1.01e, 1.10a | Wi-Fi | Classic, MLite | 2736 x 1824 | 🧪 รอผู้ทดสอบ |
-| **G16** | 1.00h, 1.01a, 1.01b, 1.01c | S | Classic, MLite | 2000 x 1333 | 🧪 รอผู้ทดสอบ |
+| **G16** | 1.00h, 1.01a, 1.01b, 1.01c | S | Classic, MLite | 2000 x 1333 | ✅ ผู้ทดสอบหนึ่งคน (1.01c, [#9](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/9)) |
 | **G15** | 1.00b, 1.00e | S | MLite, Classic | 2000 x 1333 | 🧪 เคยลองแค่โมดูลตัวเก่า บันทึกรูปไม่ได้ ([#5](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/5)) |
-| **S110** | 1.01b, 1.02b, 1.03a | RING FUNC. | MLite, Classic | 2000 x 1333 | 🧪 รอผู้ทดสอบ |
+| **S110** | 1.01b, 1.02b, 1.03a | RING FUNC. | MLite, Classic | 2000 x 1333 | 🧪 เปิดได้ แต่แรมไม่พอล้างรูป ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)) |
 | **G1 X** | 1.00e, 1.00f, 1.00g, 1.01a | S | MLite, Classic | 2176 x 1450 | 🧪 รอผู้ทดสอบ |
 | **SX50 HS** | 1.00b, 1.00c | S | MLite, Classic | 2000 x 1333 | 🧪 รอผู้ทดสอบ |
 | **G12** | 1.00c, 1.00e, 1.00f, 1.00g | S | MLite, Classic | 1824 x 1216 | 🧪 รอผู้ทดสอบ |
@@ -122,7 +122,7 @@ M-Film บนกล้อง **Canon PowerShot**: เลือกฟิล์ม
 | M-Film core: มีอะไรข้างใน และวิธีบิลด์ | [chdk/core/README.md](chdk/core/README.md) |
 | โมดูลตัวเก่า: การบิลด์ โครงสร้างการ์ด และหน้าจอเมนู | [docs/chdk-module.md](docs/chdk-module.md) |
 | โมดูลตัวเก่า: กระบวนการล้างภาพขนาด S เกณฑ์ RAM และผลวัดบน PC | [docs/architecture-s-prototype.md](docs/architecture-s-prototype.md) |
-| บันทึกแต่ละรุ่น | [0.1.3 Beta](docs/release-notes/v0.1.3-beta.md), [0.1.2 Full](docs/release-notes/v0.1.2.md), [0.1.2 Beta](docs/release-notes/v0.1.2-beta.md), [0.1.0-alpha.1](docs/release-notes/v0.1.0-alpha.1.md) |
+| บันทึกแต่ละรุ่น | [0.1.4 Full](docs/release-notes/v0.1.4.md), [0.1.4 Beta](docs/release-notes/v0.1.4-beta.md), [0.1.3 Beta](docs/release-notes/v0.1.3-beta.md), [0.1.2 Full](docs/release-notes/v0.1.2.md), [0.1.2 Beta](docs/release-notes/v0.1.2-beta.md), [0.1.0-alpha.1](docs/release-notes/v0.1.0-alpha.1.md) |
 
 <details>
 <summary><strong>โมดูลตัวเก่า: เกณฑ์หน่วยความจำ (Mode B / Mode C) และผลวัดบน PC</strong></summary>

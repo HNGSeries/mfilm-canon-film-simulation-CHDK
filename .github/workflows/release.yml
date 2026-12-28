@@ -4,7 +4,7 @@ name: M-Film builds and releases
 # as the artifact "M-Film-release".
 #
 # To release: set the version in src/mfilm_config.h and scripts/mfilm_probe.lua, write its notes, merge, then
-#   Actions > "M-Film builds and releases" > Run workflow, on main, with the version in the box (0.1.3).
+#   Actions > "M-Film builds and releases" > Run workflow, on main, with the version in the box (0.1.4).
 # It publishes what there are notes for, one release or both, of that commit:
 #   docs/release-notes/v<version>.md        v<version>: G7 X Mark II, the full version; GitHub's "latest"
 #   docs/release-notes/v<version>-beta.md   v<version>-beta: the nine other PowerShots, a zip for each; a pre-release

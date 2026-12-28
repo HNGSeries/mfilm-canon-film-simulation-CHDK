@@ -23,12 +23,13 @@ RING = "RING FUNC."
 # second    the button that does the second thing of every page; prints: the one for the prints, if not PLAYBACK
 # fat16     it is from before 2011, and starts from FAT16 cards only
 # fi2       CHDK's build of it has a PS.FI2, for Canon's "Firm Update..."
+# tried     the firmware a tester has said M-Film works with on a real one
 # secs      a small print: measured on the G7 X Mark II, a guess for the others (MF_MS_S in mf_camera.h)
 CAMERA = {
     "g7x2": dict(name="PowerShot G7 X Mark II", key=("WI-FI", "Wi-Fi"), alt="Wi-Fi", second="the button beside the lens ring (\"RING\" on the screen)", secs=15),
-    "g7x": dict(name="PowerShot G7 X", key=("WI-FI", "the Wi-Fi button"), second=f"{RING} (\"RING\" on the screen)", secs=15, fi2=False),
+    "g7x": dict(name="PowerShot G7 X", key=("WI-FI", "the Wi-Fi button"), second=f"{RING} (\"RING\" on the screen)", secs=15, fi2=False, tried="100d"),
     "g5x": dict(name="PowerShot G5 X", key=("WI-FI", "the Wi-Fi button, on the side below HDMI"), alt="the Wi-Fi button", second="DISP.", secs=15),
-    "g16": dict(name="PowerShot G16", key=("S", S_KEY), second="*", secs=11, fi2=False),
+    "g16": dict(name="PowerShot G16", key=("S", S_KEY), second="*", secs=11, fi2=False, tried="101c"),
     "g15": dict(name="PowerShot G15", key=("S", S_KEY), alt=S_KEY, second="*", secs=11),
     "s110": dict(name="PowerShot S110", key=("RING", RING), alt="the PLAYBACK button", second=f"{RING} (\"RING\" on the screen)", secs=11),
     "g1x": dict(name="PowerShot G1 X", key=("S", S_KEY), alt=S_KEY, second="*", secs=12),
@@ -72,7 +73,8 @@ def values(cam, version, git):
     v["LINE"] = "=" * len(f"M-Film {version} {stage} (build {git}) for the Canon {c['name']}")
 
     v["BETA"] = "" if stage == "Full" else "\n" + fill(
-        f"THIS IS A BETA. It has run on a computer that plays the part of the {c['name'].replace('PowerShot ', '')}, NOT YET ON A REAL ONE. "
+        (f"THIS IS A BETA. The version before it has worked for one tester (firmware {written(c['tried'])}). " if "tried" in c else
+         f"THIS IS A BETA. It has run on a computer that plays the part of the {c['name'].replace('PowerShot ', '')}; nobody has said yet that it works on a real one. ") +
         "Use a spare SD card, copy your pictures off it first, and use it at your own risk. The log file below is how we see what happened.") + "\n"
     v["ONLY"] = {"g7x2": " with firmware 1.01 (1.01a or 1.01b)."}.get(cam, " with firmware " + ", ".join(written(f) for f in all_fw[:-1]) + f" or {written(all_fw[-1])}.")
     v["OTHERS"] = " Other PowerShots have\na zip of their own:\n\n    " + RELEASES if cam != "g7x2" else (
