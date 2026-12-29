@@ -72,7 +72,7 @@ M-Film บนกล้อง **Canon PowerShot**: เลือกฟิล์ม
 ## PowerShot รุ่นอื่น: 0.1.4 Beta
 
 > [!WARNING]
-> **สำหรับผู้ทดสอบ: G5 X, G15, S110, G1 X, SX50 HS, G12 และ S95** บน S110 ตัว 0.1.3 Beta ล้างรูปแล้วขึ้นว่าแรมไม่พอ ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)) รุ่นที่เหลือทดสอบกับกล้องจำลองบนคอมเท่านั้น ใช้การ์ด SD สำรอง และก๊อปรูปออกก่อนเสมอ M-Film เปิดไฟล์ `.CR2` แบบอ่านอย่างเดียว
+> **สำหรับผู้ทดสอบ: G5 X, G15, S110, G1 X, SX50 HS, G12 และ S95** บน S110 ตัว 0.1.3 Beta ล้างรูปแล้วขึ้นว่าแรมไม่พอ ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)) ตัว 0.1.4 มีตัวแก้แล้ว แต่ยังไม่มีใครยืนยันบน S110 จริง รุ่นที่เหลือทดสอบกับกล้องจำลองบนคอมเท่านั้น ใช้การ์ด SD สำรอง และก๊อปรูปออกก่อนเสมอ M-Film เปิดไฟล์ `.CR2` แบบอ่านอย่างเดียว
 
 <img src="docs/images/core-nine.png" width="100%" alt="M-Film บน PowerShot อีก 9 รุ่น (ภาพจาก PC): หน้าแรก เลือกฟิล์ม ห้องมืด และตั้งค่า แถวบนคือ Classic แถวล่างคือ MLite">
 
@@ -109,7 +109,7 @@ M-Film บนกล้อง **Canon PowerShot**: เลือกฟิล์ม
 | **G5 X** | 1.00c, 1.01a - 1.01e, 1.10a | Wi-Fi | Classic, MLite | 2736 x 1824 | Beta | 🧪 รอผู้ทดสอบ |
 | **G16** | 1.00h, 1.01a, 1.01b, 1.01c | S | Classic, MLite | 2000 x 1333 | **Full** | ✅ **แล้ว** (1.01c, [#9](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/9)) |
 | **G15** | 1.00b, 1.00e | S | MLite, Classic | 2000 x 1333 | Beta | 🧪 เคยลองแค่โมดูลตัวเก่า บันทึกรูปไม่ได้ ([#5](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/5)) |
-| **S110** | 1.01b, 1.02b, 1.03a | RING FUNC. | MLite, Classic | 2000 x 1333 | Beta | 🧪 เปิดได้ แต่แรมไม่พอล้างรูป ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)) |
+| **S110** | 1.01b, 1.02b, 1.03a | RING FUNC. | MLite, Classic | 2000 x 1333 | Beta | 🧪 ตัว 0.1.3 แรมไม่พอล้างรูป แก้ใน 0.1.4 แล้ว รอคนยืนยัน ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)) |
 | **G1 X** | 1.00e, 1.00f, 1.00g, 1.01a | S | MLite, Classic | 2176 x 1450 | Beta | 🧪 รอผู้ทดสอบ |
 | **SX50 HS** | 1.00b, 1.00c | S | MLite, Classic | 2000 x 1333 | Beta | 🧪 รอผู้ทดสอบ |
 | **G12** | 1.00c, 1.00e, 1.00f, 1.00g | S | MLite, Classic | 1824 x 1216 | Beta | 🧪 รอผู้ทดสอบ |

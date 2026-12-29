@@ -4,7 +4,7 @@
 
 > **G7 X and G16: Full.** 0.1.3 Beta has worked for one owner each, on a G7 X with firmware 1.00d ([#11](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/11)) and on a G16 with 1.01c ([#9](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/9)).
 >
-> **The other seven: Beta.** On an S110 the develop stopped with "Not enough memory" ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)). The others have only run on a computer that plays the part of the camera. Use a spare SD card and copy your pictures off it first.
+> **The other seven: Beta.** On an S110 the develop stopped with "Not enough memory" ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)); 0.1.4 has a fix that no real S110 has confirmed yet. The others have only run on a computer that plays the part of the camera. Use a spare SD card and copy your pictures off it first.
 
 ## 1. Your camera
 

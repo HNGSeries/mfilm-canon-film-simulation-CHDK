@@ -65,7 +65,7 @@ Tried by one owner each: the G7 X with firmware 1.00d ([#11](https://github.com/
 ## Other PowerShots: 0.1.4 Beta
 
 > [!WARNING]
-> **For testers: G5 X, G15, S110, G1 X, SX50 HS, G12 and S95.** On an S110 the develop of 0.1.3 Beta stopped with "Not enough memory" ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)). The others have only been tested on a computer that plays the part of the camera. Use a spare SD card and copy your pictures off it first. M-Film only reads your `.CR2` files.
+> **For testers: G5 X, G15, S110, G1 X, SX50 HS, G12 and S95.** On an S110 the develop of 0.1.3 Beta stopped with "Not enough memory" ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)); 0.1.4 has a fix that no real S110 has confirmed yet. The others have only been tested on a computer that plays the part of the camera. Use a spare SD card and copy your pictures off it first. M-Film only reads your `.CR2` files.
 
 <img src="docs/images/core-nine.png" width="100%" alt="M-Film on the nine other PowerShots, drawn on a PC: home, the films, the darkroom and the settings. Above in the look Classic, below in MLite">
 
@@ -95,7 +95,7 @@ Look up your **exact model and firmware**; each `DISKBOOT.BIN` is for the firmwa
 | **G5 X** | 1.00c, 1.01a - 1.01e, 1.10a | Wi-Fi | Classic, MLite | 2736 x 1824 | Beta | 🧪 Needs a tester |
 | **G16** | 1.00h, 1.01a, 1.01b, 1.01c | S | Classic, MLite | 2000 x 1333 | **Full** | ✅ **Yes** (1.01c, [#9](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/9)) |
 | **G15** | 1.00b, 1.00e | S | MLite, Classic | 2000 x 1333 | Beta | 🧪 Old module only: saving failed ([#5](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/5)) |
-| **S110** | 1.01b, 1.02b, 1.03a | RING FUNC. | MLite, Classic | 2000 x 1333 | Beta | 🧪 Opens; "Not enough memory" to develop ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)) |
+| **S110** | 1.01b, 1.02b, 1.03a | RING FUNC. | MLite, Classic | 2000 x 1333 | Beta | 🧪 "Not enough memory" to develop in 0.1.3; fix in 0.1.4, not confirmed ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)) |
 | **G1 X** | 1.00e, 1.00f, 1.00g, 1.01a | S | MLite, Classic | 2176 x 1450 | Beta | 🧪 Needs a tester |
 | **SX50 HS** | 1.00b, 1.00c | S | MLite, Classic | 2000 x 1333 | Beta | 🧪 Needs a tester |
 | **G12** | 1.00c, 1.00e, 1.00f, 1.00g | S | MLite, Classic | 1824 x 1216 | Beta | 🧪 Needs a tester |
