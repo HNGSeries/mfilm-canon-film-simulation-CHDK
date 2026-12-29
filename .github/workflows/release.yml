@@ -4,10 +4,10 @@ name: M-Film builds and releases
 # as the artifact "M-Film-release".
 #
 # To release: set the version in src/mfilm_config.h and scripts/mfilm_probe.lua, write its notes, merge, then
-#   Actions > "M-Film builds and releases" > Run workflow, on main, with the version in the box (0.1.3).
+#   Actions > "M-Film builds and releases" > Run workflow, on main, with the version in the box (0.1.4).
 # It publishes what there are notes for, one release or both, of that commit:
-#   docs/release-notes/v<version>.md        v<version>: G7 X Mark II, the full version; GitHub's "latest"
-#   docs/release-notes/v<version>-beta.md   v<version>-beta: the nine other PowerShots, a zip for each; a pre-release
+#   docs/release-notes/v<version>.md        v<version>: the cameras that are Full in chdk/core/cameras.py; GitHub's "latest"
+#   docs/release-notes/v<version>-beta.md   v<version>-beta: the others, a zip for each too; a pre-release
 # Both are chdk/build_core.sh's. The module for CHDK's own menu (scripts/make_release.sh) is built and tested,
 # but not released any more: the last one is v0.1.2-beta's.
 # With the box empty it only tests and builds.
@@ -108,7 +108,7 @@ jobs:
             (cd "$to" && sha256sum "$n.zip" > "$n.zip.sha256")
           done
           ls -l out/*
-          [ "$(ls out/full/*.zip | wc -l) $(ls out/beta/*.zip | wc -l)" = "1 9" ]
+          [ "$(ls out/full/*.zip | wc -l) $(ls out/beta/*.zip | wc -l)" = "3 7" ]   # chdk/core/cameras.py: stage
       - uses: actions/upload-artifact@v4
         with:
           name: M-Film-release
@@ -137,11 +137,11 @@ jobs:
         run: |
           if [ -s "docs/release-notes/v$V-beta.md" ]; then
             gh release create "v$V-beta" out/beta/* --target "$GITHUB_SHA" --prerelease \
-              --title "M-Film $V Beta: G7 X, G5 X, G16, G15, S110, G1 X, SX50 HS, G12, S95" \
+              --title "M-Film $V Beta: G5 X, G15, S110, G1 X, SX50 HS, G12, S95" \
               --notes-file "docs/release-notes/v$V-beta.md"
           fi
           if [ -s "docs/release-notes/v$V.md" ]; then
             gh release create "v$V" out/full/* --target "$GITHUB_SHA" --latest \
-              --title "M-Film $V Full: PowerShot G7 X Mark II" \
+              --title "M-Film $V Full: PowerShot G7 X Mark II, G7 X, G16" \
               --notes-file "docs/release-notes/v$V.md"
           fi

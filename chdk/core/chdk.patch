@@ -14,10 +14,10 @@ index 08f16b0..a88139b 100644
  CFLAGS+=-DVER_$(VER) -DHDK_VERSION=\"$(VER)\" -DBUILD_NUMBER=\"$(BUILD_NUMBER)\" -DBUILD_SVNREV=\"$(BUILD_SVNREV)\"
  CFLAGS+=-Wall -Wno-unused -Wno-format
 diff --git a/core/memmgmt.c b/core/memmgmt.c
-index fe05fe9..8ed3222 100644
+index fe05fe9..76ba391 100644
 --- a/core/memmgmt.c
 +++ b/core/memmgmt.c
-@@ -164,6 +164,28 @@ static void chdk_testing(chdk_heap *h)
+@@ -164,6 +164,40 @@ static void chdk_testing(chdk_heap *h)
  
  static chdk_heap exmem_heap;
  
@@ -43,10 +43,22 @@ index fe05fe9..8ed3222 100644
 +    return n;
 +}
 +
++// how many KB of it there are, and how many were asked for (CHDK #10: a megabyte less may be all it gets)
++int mf_exmem_kb(int *asked)
++{
++#ifdef OPT_EXMEM_MALLOC
++    *asked = EXMEM_BUFFER_SIZE / 1024;
++    return ((char *)mf_exmem_end - (char *)mf_exmem_start) / 1024;
++#else
++    *asked = 0;
++    return 0;
++#endif
++}
++
  #if defined(OPT_EXMEM_TESTING)
  void exmem_testing()
  {
-@@ -183,10 +205,26 @@ void exmem_malloc_init()
+@@ -183,10 +217,26 @@ void exmem_malloc_init()
  #endif
  	// pool zero is EXMEM_RAMDISK on d10
  	extern void *exmem_alloc_cached(unsigned int pool_id,unsigned int size,int unk,int unk2);

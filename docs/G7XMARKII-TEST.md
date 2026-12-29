@@ -1,6 +1,6 @@
 # G7 X Mark II: M-Film core, install and camera test
 
-**M-Film 0.1.2 Full** ([download](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2)), the [M-Film core](../chdk/core/README.md) for the **Canon PowerShot G7 X Mark II**: turn the camera on, press **Wi-Fi**, and M-Film is there. It replaces the CHDK package and `MFILM.FLT` on this camera. Nothing is written into the camera itself; everything is on the SD card.
+**M-Film 0.1.4 Full** ([download](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4)), the [M-Film core](../chdk/core/README.md) for the **Canon PowerShot G7 X Mark II**: turn the camera on, press **Wi-Fi**, and M-Film is there. It replaces the CHDK package and `MFILM.FLT` on this camera. Nothing is written into the camera itself; everything is on the SD card.
 
 ## What we know about the camera
 
@@ -25,7 +25,7 @@ Needed again only after the card is formatted. Use a card of **32 GB or less**, 
 
 ## 2. Put M-Film on the card
 
-1. Copy everything in `MFilm-G7X-Mark-II-0.1.2-Full.zip` (about 40 MB unpacked) to the card root. Replace `DISKBOOT.BIN` and let the `MFILM` folder merge with the one that is there: rolls and prints in it stay. From a core before the four looks it is enough to copy `DISKBOOT.BIN` and `MFILM/DATA/FOSCOVER.BIN`, the films' labels (without that file *MLite* writes the names on plain labels).
+1. Copy everything in `MFilm-G7X-Mark-II-0.1.4-Full.zip` (about 40 MB unpacked) to the card root. Replace `DISKBOOT.BIN` and let the `MFILM` folder merge with the one that is there: rolls and prints in it stay. From a core before the four looks it is enough to copy `DISKBOOT.BIN` and `MFILM/DATA/FOSCOVER.BIN`, the films' labels (without that file *MLite* writes the names on plain labels).
 2. From an older core, `MFILM/ART.BIN` and `MFILM/LUT` can be deleted; so can a `CHDK` folder and CHDK's text files. `PS.FI2` may stay: it is what section 1 needs after a format.
 3. Slide the card's lock switch to **LOCK**. That is what makes the camera start from the card. M-Film and Canon can still save to it; a computer cannot until it is unlocked.
 
@@ -105,7 +105,7 @@ Canon menu: image quality **RAW** or **RAW + JPEG**, *File Numbering* **Continuo
 | 9 | Look at the left edge of the screen in M-Film | Nothing of the right edge there. *Sharp screen* is on by itself; Settings > Advanced > *Screen colour* turns it off |
 | 10 | Look along the shelf, change the language, shoot and develop | The prints come out, whatever was open before |
 | 11 | A finger: push the shelf, tap a canister beside, tap **Load**; in the darkroom tap a print, swipe to the next, swipe down | What is under the finger moves with it, a tap hits what it points at, also at the edges; after M-Film has closed, Canon's touch focus works as before |
-| 12 | Settings > *Look*: *Classic*, *Dial* and *MLite*, each with steps 3 to 6 and 11 again (in *MLite* **SET** finishes the roll) | Everything loaded, shot and developed before is there; no "Not enough memory"; in *MLite* the right label with each film, and the strip that comes out of it when it is loaded. Settings > *About* says 0.1.2 Full in every look |
+| 12 | Settings > *Look*: *Classic*, *Dial* and *MLite*, each with steps 3 to 6 and 11 again (in *MLite* **SET** finishes the roll) | Everything loaded, shot and developed before is there; no "Not enough memory"; in *MLite* the right label with each film, and the strip that comes out of it when it is loaded. Settings > *About* says 0.1.4 Full in every look |
 | 13 | Delete one picture of a roll in Canon's playback, then develop the roll | *1 frame could not be developed*; afterwards the roll is with the prints and does not wait any more |
 | 14 | A picture with the lens at its widest, with straight lines near the edges; develop it | No black corners, straight lines, the corners about as light as the middle |
 | 15 | Settings > *Print size*: *Medium*, then *Large*, a frame or two of each, one of them held upright | The JPEGs are 1824 x 1216 and 2736 x 1824, upright on a computer; note how long a frame takes |
