@@ -718,12 +718,15 @@ static void memory(const char *what) {
     printf(" Canon's %d KB, %d at most\n", canon_used / 1024, canon_peak / 1024);
 }
 static int allowed_oom;                 /* the sharp screen leaves less: the shelf then keeps fewer canisters */
+static int expect_short;                /* the run is one with too little memory to develop */
 static int done(void) {
     printf("stack of the screen task: %d bytes at most, the C library's here included\n", stack_used());
     size_t n = 0;
     char *log = file_text("MFILM/MFILM.LOG", &n);
     CHECK(log, "no log");
     if (!allowed_oom) CHECK(!strstr(log, "memory: no "), "memory ran out");
+    /* the same answer puts "Low memory" on Canon's screen: 4 MB of 5, or all a small camera asks for, is enough */
+    if (!expect_short) CHECK(!strstr(log, "too little to develop"), "it says the memory is too little, and it is not");
     free(log);
     CHECK(open_files == 0, "%d files left open", open_files);
     CHECK(!wrong[0], "texts:\n%s", wrong);
@@ -2504,7 +2507,7 @@ static int plain_camera(void) {
  * develop with, and before this nothing said so. The log and Canon's screen do, and M-Film does not open by itself */
 #define LOW_MEMORY_NOTE "Low memory: turn camera off/on"
 static int short_memory(void) {
-    allowed_oom = 1;
+    allowed_oom = expect_short = 1;
     put_picture(100, "CR2");
     start();
     core_spytask_can_start();

@@ -29,8 +29,8 @@ M-Film on **Canon PowerShot** cameras: pick a film stock, shoot the roll, develo
 
 | Camera | Version | What you get |
 |---|---|---|
-| **G7 X Mark II**, firmware 1.01 | [**0.1.4 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4) | Turn on, press Wi-Fi, M-Film is there. 79 films, touch, four looks, prints up to 2736 x 1824. Tried on a camera |
-| **G7 X** and **G16** | [**0.1.4 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4) | The same M-Film, with the buttons: 79 films, two looks, three print sizes. Tried on a camera |
+| **G7 X Mark II**, firmware 1.01 | [**0.1.4 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4) | Turn on, press Wi-Fi, M-Film is there. 79 films, touch, four looks, prints up to 2736 x 1824. Tried on a camera (0.1.2 Full) |
+| **G7 X** and **G16** | [**0.1.4 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4) | The same M-Film, with the buttons: 79 films, two looks, three print sizes. Tried on a camera (0.1.3 Beta) |
 | **G5 X, G15, S110, G1 X, SX50 HS, G12, S95** | [**0.1.4 Beta**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4-beta) | The same M-Film: turn on, press one button. 79 films, two looks, three print sizes. For testers: these seven wait for a camera it works on |
 | G7 X Mark II, firmware 1.10 or 1.20 | [0.1.2 Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2-beta) | [The old module](#the-old-module) in CHDK's menu, not tried on a camera with this firmware |
 

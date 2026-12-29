@@ -29,8 +29,8 @@ M-Film บนกล้อง **Canon PowerShot**: เลือกฟิล์ม
 
 | กล้อง | เวอร์ชัน | ได้อะไร |
 |---|---|---|
-| **G7 X Mark II** เฟิร์มแวร์ 1.01 | [**0.1.4 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4) | เปิดกล้อง กด Wi-Fi เข้า M-Film ได้เลย ฟิล์ม 79 แบบ แตะจอได้ เลือกหน้าตาได้ 4 แบบ ล้างรูปได้ถึง 2736 x 1824 ลองบนกล้องจริงแล้ว |
-| **G7 X** และ **G16** | [**0.1.4 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4) | M-Film ตัวเดียวกัน ใช้ปุ่มกด ฟิล์ม 79 แบบ หน้าตา 2 แบบ ล้างรูปได้ 3 ขนาด ลองบนกล้องจริงแล้ว |
+| **G7 X Mark II** เฟิร์มแวร์ 1.01 | [**0.1.4 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4) | เปิดกล้อง กด Wi-Fi เข้า M-Film ได้เลย ฟิล์ม 79 แบบ แตะจอได้ เลือกหน้าตาได้ 4 แบบ ล้างรูปได้ถึง 2736 x 1824 ลองบนกล้องจริงแล้ว (0.1.2 Full) |
+| **G7 X** และ **G16** | [**0.1.4 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4) | M-Film ตัวเดียวกัน ใช้ปุ่มกด ฟิล์ม 79 แบบ หน้าตา 2 แบบ ล้างรูปได้ 3 ขนาด ลองบนกล้องจริงแล้ว (0.1.3 Beta) |
 | **G5 X, G15, S110, G1 X, SX50 HS, G12, S95** | [**0.1.4 Beta**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4-beta) | M-Film ตัวเดียวกัน เปิดกล้อง กดปุ่มเดียวก็เข้า ฟิล์ม 79 แบบ หน้าตา 2 แบบ ล้างรูปได้ 3 ขนาด สำหรับผู้ทดสอบ 7 รุ่นนี้ยังรอคนยืนยันบนกล้องจริง |
 | G7 X Mark II เฟิร์มแวร์ 1.10 หรือ 1.20 | [0.1.2 Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2-beta) | [โมดูลตัวเก่า](#โมดูลตัวเก่า)ในเมนู CHDK ยังไม่ได้ลองบนกล้องที่ใช้เฟิร์มแวร์นี้ |
 
