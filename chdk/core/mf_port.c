@@ -445,6 +445,9 @@ int fos_port_get(int s) {
 #if MF_PALETTE
         case FS_SHARP:
 #endif
+#if MF_FRAME_JPEG
+        case FS_SIZE:           /* a JPEG gives the small print only (fos_jsrc.inc) */
+#endif
             return -1;
         case FS_CAF: return 0;
 #if !MF_PALETTE

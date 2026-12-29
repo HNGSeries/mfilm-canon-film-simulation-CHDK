@@ -5,7 +5,8 @@
 #
 # CORE_DIR is the folder chdk/build_core.sh built the core in: it leaves CHDK and the film OS there, both
 # with this repository's patches. SIM_CAM is the camera (g7x2 without it), as in chdk/core/cameras.py.
-# -> OUT_DIR/core_sim, and OUT_DIR/a.CR2, b.CR2: made-up pictures, laid out as this camera writes them.
+# -> OUT_DIR/core_sim, and OUT_DIR/a.CR2, b.CR2: made-up pictures, laid out as this camera writes them (a.JPG, b.JPG
+# for a camera that keeps no RAW: the IXUS 185).
 # SIM_SAN= (empty) builds without the sanitizers, for the speed.
 set -euo pipefail
 CORE="$(cd "$2" && pwd)"
@@ -29,12 +30,13 @@ case $CAM in
     sx50hs) RAW="SX50 HS" LENS="4.3,3.4 200,6.5" ;;
     g12) RAW=G12 LENS="6.1,2.8 12,4" ;;
     s95) RAW=S95 LENS="6,2 12,4" ;;
+    ixus185_elph185) RAW= LENS= ;;
     *) echo "FAIL: no camera $CAM"; exit 1 ;;
 esac
 CAMERA="-DCAMERA_$CAM -DPLATFORM=\"$CAM\" -isystem $CHDK_SRC/platform/$CAM"
 FREE="$(sed -n 's/^ *#define *CHDK_COLOR_BASE *\(0x[0-9A-F]*\).*/\1/p' "$CHDK_SRC/platform/$CAM"/*.h)"
 # the processors of these do not read a word from an odd address, and do not say so
-case $CAM in g15|s110|g1x|sx50hs|g12|s95) ALIGN= ;; *) ALIGN=-fno-sanitize=alignment; CAMERA="$CAMERA -DCAM_DRAW_RGBA -DTHUMB_FW" ;; esac
+case $CAM in g15|s110|g1x|sx50hs|g12|s95|ixus185_elph185) ALIGN= ;; *) ALIGN=-fno-sanitize=alignment; CAMERA="$CAMERA -DCAM_DRAW_RGBA -DTHUMB_FW" ;; esac
 SAN="-g ${SIM_SAN--O1 -fsanitize=address,undefined $ALIGN}"
 [ -n "${SIM_SAN-x}" ] || SAN="-g -O2"
 FOS="-std=gnu11 -DMF_STAGE=\"$(python3 "$REPO/chdk/core/cameras.py" "$CAM" stage)\" -DFOS_POWERSHOT -DFOS_LOWMEM -DFOS_TEXT_TRACE -I$FOS_SRC -I$REPO/chdk/core"
@@ -73,6 +75,11 @@ nm $CK | awk '$1 == "U" {print $2}' | grep -v '^__\|^_GLOBAL' | sort -u | comm -
     awk '{print $1, "ck_" $1}' > "$OUT/renames"
 for o in $CK; do objcopy --redefine-syms="$OUT/renames" "$o"; done
 gcc -std=gnu11 $SAN $TIMES $TOUCH -Wall -Wextra -Werror $FOS "$REPO/tests/core_sim.c" $OBJS -lpthread -lm -o "$OUT/core_sim"
+if [ -z "$RAW" ]; then                                  # Canon's JPEGs, one standing with restart markers
+    [ -s "$OUT/a.JPG" ] || python3 "$REPO/tests/mkjpeg.py" "$OUT/a.JPG" --portrait --restart
+    [ -s "$OUT/b.JPG" ] || python3 "$REPO/tests/mkjpeg.py" "$OUT/b.JPG"
+    exit 0
+fi
 gcc -O2 -w -o "$OUT/mkcr2" "$FOS_SRC/sim/tools/mkcr2.c" -lm
 [ -s "$OUT/a.CR2" ] || "$OUT/mkcr2" "$OUT/a.CR2" --powershot "$RAW" --wb 2.0,1.6 --lens "${LENS% *}" --portrait --scene street
 [ -s "$OUT/b.CR2" ] || "$OUT/mkcr2" "$OUT/b.CR2" --powershot "$RAW" --wb 2.0,1.6 --lens "${LENS#* }" --scene street

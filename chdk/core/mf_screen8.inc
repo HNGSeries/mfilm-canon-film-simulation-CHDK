@@ -23,6 +23,21 @@ extern char *bitmap_buffer[];           /* two; Canon shows one and may go over 
 extern int active_bitmap_buffer;
 extern int active_palette_buffer;       /* Canon has a palette for shooting, one for its menus ... */
 extern char palette_control;
+
+/* Canon is told to load the palette again. On the IXUS 185 nobody has found where it is told so (CHDK's port has
+ * no palette_control): it is taken to be where the other DIGIC 4+ IXUS have it, 8 before active_palette_buffer
+ * (cameras.py), and written only while it holds 0 or 1, as such a flag does. */
+static void reload_palette(void) {
+#ifdef MF_PALETTE_GUESS
+    static int said;
+    unsigned char was = *(volatile unsigned char *)&palette_control;
+    if (was > 1) {
+        if (!said++) mf_log("screen: palette_control holds %d, not a flag: the palette is not loaded", was);
+        return;
+    }
+#endif
+    palette_control = 1;
+}
 extern void vid_bitmap_refresh(void);
 
 #define ROWS            (FOS_H / 2)
@@ -154,7 +169,7 @@ static void load_palette(void) {
         }
         if (same) return;
     }
-    palette_control = 1;
+    reload_palette();
     vid_bitmap_refresh();
 }
 
@@ -232,7 +247,7 @@ void mf_screen_film_os(int on) {
     fill(PX_CLEAR);
     if (pal_at) memcpy(pal_at, pal_kept, sizeof(pal_kept));
     pal_at = 0;
-    palette_control = 1;
+    reload_palette();
     vid_bitmap_refresh();
 }
 

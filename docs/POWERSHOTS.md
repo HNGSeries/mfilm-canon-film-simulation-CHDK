@@ -92,3 +92,17 @@ Do the steps in order and stop at the first failure. If the camera hangs, take t
 | 10 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera, in Canon's own colours |
 
 Then send `MFILM/MFILM.LOG`, one print, and a photo of any screen that looks wrong: [camera test report](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml). In the log, `memory` lines say how much was left, `developed in` how long a frame took, and `the camera wrote` that Canon uses memory we thought was free: please send that one in any case.
+
+## 7. IXUS 185 (ELPH 185): a test build, not released
+
+The IXUS 185 writes **no RAW**, so M-Film develops its JPEGs (`chdk/core/fos_jsrc.inc`): a quarter of the picture each way, linear again, through the same film as a RAW. Built from CHDK's port `ixus185_elph185`, which is an early alpha (Canon firmware **1.00a** only).
+
+| Firmware | Opens M-Film | Second button | Prints | Looks | Card |
+|---|---|---|---|---|---|
+| 1.00a | **Auto Zoom**, while shooting (it erases a picture while Canon plays them) | **Auto Zoom** ("A.ZOOM") | PLAYBACK | MLite, Classic | FAT32, 32 GB or less |
+
+- Install as for the S110 (section 2): `PS.FI2`, *Firm Update...*, CHDK's `<ALT>` is **PLAYBACK**, *Make Card Bootable...*, then the zip, card locked. Canon's menu: the largest JPEG (L), finest quality; shoot in P.
+- MENU on the first page closes M-Film; the movie button and a half press always leave for the camera.
+- Prints are Small (720 x 480) only: a JPEG is already toned and clipped by the camera, there is nothing for a bigger print to gain.
+- Not known until a real camera: where Canon keeps its palette switch (`palette_control`, guessed from the port's stubs: MFILM.LOG says `screen: palette_control holds ...` when the guess is wrong, and colours stay Canon's), whether Canon's heap is big enough for the core, how long a frame takes.
+- After a first run, send `MFILM/MFILM.LOG` and a photo of the screen.

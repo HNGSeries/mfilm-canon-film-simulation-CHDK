@@ -17,6 +17,8 @@ exmem   the memory M-Film takes at start and keeps, beside Canon's heap: how muc
 keys    KEYS_MASK2, where CHDK's is not right for us: the keys the camera does not see while M-Film has them.
         PLAYBACK has to be one of them, and the power button none
 ram     one past the end of the camera's memory
+jpeg    it writes no RAW: a frame is Canon's JPEG
+palette_control  where Canon is told to load its palette, where CHDK's port does not have it
 """
 import sys
 
@@ -44,6 +46,11 @@ CAMERAS = {
                 ram=0x8000000, exmem=dict(size=4 * MB, skip=D4_SKIP, core_inside=True)),
     "s95": dict(name="S95", fw={"100e": ["100e"], "100h": ["100h"], "100i": ["100i"], "100k": ["100k"]}, screen="palette",
                 ram=0x8000000, exmem=dict(size=4 * MB, skip=D4_SKIP, core_inside=True)),
+    # No RAW at all: its frames are Canon's JPEGs (jpeg=1). CHDK's port is an early alpha, for 1.00a only, and no
+    # port of CHDK's takes EXMEM on a DIGIC 4+ IXUS: where it is and how big Canon's film buffers are at its top is not
+    # known, so the core stays in Canon's heap, and the skip is the SX50 HS's, the largest of the ten.
+    "ixus185_elph185": dict(name="IXUS-185", fw={"100a": ["100a"]}, screen="palette", jpeg=1, palette_control=0x5FEC,
+                            exmem=dict(size=3 * MB, skip=D5_SKIP)),
 }
 
 
