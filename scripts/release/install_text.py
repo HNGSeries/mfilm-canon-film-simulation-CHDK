@@ -72,10 +72,14 @@ def values(cam, version, git):
          "SECONDS": str(c["secs"]), "SOURCE": git if re.fullmatch("[0-9a-f]{7,40}", git) else "main"}      # as it was when this was built
     v["LINE"] = "=" * len(f"M-Film {version} {stage} (build {git}) for the Canon {c['name']}")
 
-    v["BETA"] = "" if stage == "Full" else "\n" + fill(
-        (f"THIS IS A BETA. The version before it has worked for one tester (firmware {written(c['tried'])}). " if "tried" in c else
-         f"THIS IS A BETA. It has run on a computer that plays the part of the {c['name'].replace('PowerShot ', '')}; nobody has said yet that it works on a real one. ") +
-        "Use a spare SD card, copy your pictures off it first, and use it at your own risk. The log file below is how we see what happened.") + "\n"
+    if stage == "Full":
+        v["BETA"] = "" if "tried" not in c or len(all_fw) == 1 else "\n" + fill(
+            f"It has worked on a real {c['name'].replace('PowerShot ', '')} with firmware {written(c['tried'])}. The builds for its other firmwares are the same "
+            "M-Film, tested on a computer only.") + "\n"
+    else:
+        v["BETA"] = "\n" + fill(
+            f"THIS IS A BETA. It has run on a computer that plays the part of the {c['name'].replace('PowerShot ', '')}; nobody has said yet that it works on a real one. "
+            "Use a spare SD card, copy your pictures off it first, and use it at your own risk. The log file below is how we see what happened.") + "\n"
     v["ONLY"] = {"g7x2": " with firmware 1.01 (1.01a or 1.01b)."}.get(cam, " with firmware " + ", ".join(written(f) for f in all_fw[:-1]) + f" or {written(all_fw[-1])}.")
     v["OTHERS"] = " Other PowerShots have\na zip of their own:\n\n    " + RELEASES if cam != "g7x2" else (
         " Other PowerShots have\na zip of their own; for a G7 X Mark II with firmware 1.10 or 1.20 there is only\nM-Film 0.1.2 Beta:\n\n    "

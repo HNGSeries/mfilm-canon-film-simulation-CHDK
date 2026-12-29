@@ -7,7 +7,7 @@ What the code has to know (keys, screen, names) is in mf_camera.h.
     python cameras.py g15 zip              the camera in the zip's name
     python cameras.py g15 stage            Full or Beta
 
-stage   Full once somebody has used it on that camera
+stage   Full once somebody has loaded, shot and developed a roll with it on that camera; Beta if it is not said
 fw      CHDK's ports to build: the firmware each is for, and all others it works on as well
 screen  rgba: a layer of colours of its own (DIGIC 6); palette: 8 bits a pixel, in the camera's palette
 exmem   the memory M-Film takes at start and keeps, beside Canon's heap: how much it asks for first (less if
@@ -26,12 +26,12 @@ D5_SKIP = 0x679800              # platform/sx50hs, sx40hs
 
 CAMERAS = {
     "g7x2": dict(name="G7X-Mark-II", stage="Full", fw={"101a": ["101a", "101b"]}, screen="rgba"),        # all of it in chdk.patch
-    "g7x": dict(name="G7X", fw={"100b": ["100b"], "100c": ["100c"], "100d": ["100d"]}, screen="rgba",
+    "g7x": dict(name="G7X", stage="Full", fw={"100b": ["100b"], "100c": ["100c"], "100d": ["100d"]}, screen="rgba",
                 exmem=dict(size=5 * MB, skip=0)),
     "g5x": dict(name="G5X", fw={"100c": ["100c"], "101a": ["101a"], "101b": ["101b", "101c"], "101d": ["101d", "101e", "110a"]},
                 screen="rgba", exmem=dict(size=5 * MB, skip=0)),
-    "g16": dict(name="G16", fw={"100h": ["100h"], "101a": ["101a"], "101b": ["101b"], "101c": ["101c"]}, screen="rgba",
-                exmem=dict(size=5 * MB, skip=0)),
+    "g16": dict(name="G16", stage="Full", fw={"100h": ["100h"], "101a": ["101a"], "101b": ["101b"], "101c": ["101c"]},
+                screen="rgba", exmem=dict(size=5 * MB, skip=0)),
     "g15": dict(name="G15", fw={"100b": ["100b"], "100e": ["100e"]}, screen="palette",
                 keys=(0x000C8800, 0x000C8000), exmem=dict(size=3 * MB, skip=D5_SKIP)),
     "s110": dict(name="S110", fw={"101b": ["101b"], "102b": ["102b"], "103a": ["103a"]}, screen="palette",
