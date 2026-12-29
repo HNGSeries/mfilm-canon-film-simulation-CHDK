@@ -668,8 +668,8 @@ index fb78993..d201480 100644
 +
 +static void develop_bake()
 +{
-+#if defined FOS_POWERSHOT && MF_PALETTE
-+    ui_bg_give(room_parts);             /* 3 MB in all: the lab, the screens and this do not go in together */
++#if defined FOS_POWERSHOT && (MF_PALETTE || defined FOS_LOWMEM)
++    ui_bg_give(room_parts);             /* the lab, the screens and this do not go in together: not in 3 MB, nor with Canon's 630 KB on a G7 X (CHDK #11) */
 +#else
 +    ui_to_bg(1);
 +    room_parts();
