@@ -208,8 +208,8 @@ static int big_begin(struct fos_dev *d)
     fos_port_free(d->hist); d->hist = 0;
     fos_port_free(d->inv); d->inv = 0;
     fos_port_free(d->err_rows); d->err_rows = 0;
-    d->buf = fos_port_alloc(CHUNK + 16);
-    if (!d->buf) return fail_mem(d, CHUNK + 16), 0;
+    d->buf = read_buf(d);               /* sets d->chunk */
+    if (!d->buf) return fail_mem(d, CHUNK_LEAST + 16), 0;
     d->f = fos_port_open(d->cr2, 0);
     if (!d->f) return fail(d, /* i18n: xs */ N_("can't open the RAW file")), 0;
     d->file_at = -1;
@@ -226,7 +226,7 @@ static int big_begin(struct fos_dev *d)
         /* the reading buffer shared out among the strips */
         const int n = d->slices[0] + 1;
         b->bufs = d->buf;
-        d->chunk = (CHUNK / n - 16) & ~3;
+        d->chunk = (d->chunk / n - 16) & ~3;
         for (int i = 0; i < n; i++)
         {
             struct cursor *c = &d->cursors[i];

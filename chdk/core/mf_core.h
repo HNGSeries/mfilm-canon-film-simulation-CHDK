@@ -64,6 +64,7 @@ void *mf_read_whole(const char *path, int *size);       /* a file in malloc'ed m
 void mf_lab_init(void);                 /* the lab's memory and the sharp screen's, first of all */
 void mf_mem_log(const char *when);
 int mf_mem_hurt(void);                  /* the camera has written into M-Film's own memory */
+int mf_mem_short(void);                 /* the camera gave M-Film too little memory to develop with (logged) */
 void mf_stat_log(void);                 /* how the film OS's animations ran, since the last call */
 extern int mf_last_roll;                /* the highest roll number ever given out, kept with the settings */
 
