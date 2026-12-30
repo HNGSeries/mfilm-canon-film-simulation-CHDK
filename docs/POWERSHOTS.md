@@ -99,10 +99,11 @@ The IXUS 185 writes **no RAW**, so M-Film develops its JPEGs (`chdk/core/fos_jsr
 
 | Firmware | Opens M-Film | Second button | Prints | Looks | Card |
 |---|---|---|---|---|---|
-| 1.00a | **Auto Zoom**, while shooting (it erases a picture while Canon plays them) | **Auto Zoom** ("A.ZOOM") | PLAYBACK | MLite, Classic | FAT32, 32 GB or less |
+| 1.00a | **Auto Zoom** (bottom left) | **Auto Zoom** ("A.ZOOM") | PLAYBACK | MLite, Classic | FAT32, 32 GB or less |
 
 - Install as for the S110 (section 2): `PS.FI2`, *Firm Update...*, CHDK's `<ALT>` is **PLAYBACK**, *Make Card Bootable...*, then the zip, card locked. Canon's menu: the largest JPEG (L), finest quality; shoot in P.
 - MENU on the first page closes M-Film; the movie button and a half press always leave for the camera.
 - Prints are Small (720 x 480) only: a JPEG is already toned and clipped by the camera, there is nothing for a bigger print to gain.
-- Not known until a real camera: where Canon keeps its palette switch (`palette_control`, guessed from the port's stubs: MFILM.LOG says `screen: palette_control holds ...` when the guess is wrong, and colours stay Canon's), whether Canon's heap is big enough for the core, how long a frame takes.
-- After a first run, send `MFILM/MFILM.LOG` and a photo of the screen.
+- First run (2026-12-30, 84bca80): the greeting came up as a black box while Canon played a picture, then the camera hung and switched itself off. Since then nothing of the camera's EXMEM is kept from the start (M-Film borrows 3 MB while it is open), solid colours are marked as Canon's own palette has them, and what may stop the camera is tried once: `MFILM/*.TRY` says what was begun, and a thing that did not come through is left alone the next time. The cause itself is not proven.
+- Not known: where Canon keeps its palette switch (`palette_control`, a guess: where it is wrong, M-Film draws in Canon's own colours), how much of Canon's heap is free, how long a frame takes.
+- After a run, send `MFILM/MFILM.LOG`, `ROMLOG*.LOG` (Canon's own note of why it stopped) and a photo of the screen.

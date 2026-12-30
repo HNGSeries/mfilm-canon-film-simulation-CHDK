@@ -62,6 +62,23 @@ void mf_sharp_restore(void);            /* the sharp screen, if it was kept */
 void mf_card_init(void);                /* the folders of A/MFILM */
 void *mf_read_whole(const char *path, int *size);       /* a file in malloc'ed memory, NULL: none */
 void mf_lab_init(void);                 /* the lab's memory and the sharp screen's, first of all */
+#if MF_BORROW
+void mf_lab_borrow(void);               /* as M-Film opens: the lab's memory, from the camera */
+void mf_lab_return(void);               /* closed: back, if nothing of it is wanted any more */
+void *mf_start_alloc(int size);         /* for good */
+#else
+#define mf_start_alloc malloc
+#endif
+#if MF_TEST_LOG
+int mf_try(const char *name);           /* 0: this build began it before and the camera stopped */
+int mf_try_start(void);                 /* first of all; 0: the last start did not last */
+void mf_try_ok(const char *name);
+void mf_save_romlog(int stopped);
+void mf_exmem_log(void);
+#else
+#define mf_try(name) 1
+#define mf_try_ok(name) ((void)0)
+#endif
 void mf_mem_log(const char *when);
 int mf_mem_hurt(void);                  /* the camera has written into M-Film's own memory */
 int mf_mem_short(void);                 /* the camera gave M-Film too little memory to develop with (logged) */

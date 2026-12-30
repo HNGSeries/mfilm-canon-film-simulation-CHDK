@@ -127,6 +127,10 @@ long ck_sprintf(char *o, const char *f, ...) { *o = 0; puts(f); return 0; }
 #define ARAM 1024                       /* none */
 static int canon_size = 400 * 1024;     /* the S95 had 378 KB with CHDK in it (issue 2) */
 static int exmem_size = (4096 - 440) * 1024;            /* the core is in there, too */
+#elif defined(CAMERA_ixus185_elph185)
+#define ARAM 1024                       /* none; and of EXMEM only what it borrows */
+static int canon_size = 1500 * 1024;    /* not known. 4.0 MB with nothing in it, less the core's 0.45 and Canon's own */
+static int exmem_size = 1024;
 #elif MF_PALETTE
 #define ARAM 1024
 static int canon_size = 900 * 1024;     /* the G15 had 2.4 MB with CHDK in it (issue 5); the others are not known */
@@ -137,6 +141,48 @@ static int canon_size = 1100 * 1024;    /* 1206 KB on the camera with a DISKBOOT
 static int exmem_size = EXMEM_MAX;
 #endif
 #define CANON canon_size
+#if MF_BORROW
+/* EXMEM by its kinds, as CHDK's include/exmem.h has it. Every byte of a block that has gone back is another */
+typedef struct { char *addr; unsigned len; } ck_exmem_t;
+static char borrowed[4 << 20] __attribute__((aligned(16)));
+static ck_exmem_t exmem_of[3];
+static int borrows;
+unsigned ck_exmem_type_count = 3;
+char *ck_get_exmem_type_name(unsigned t) { static char *const n[] = { "EXMEM_COM", "EXMEM_FAMODE", "EXMEM_FIRMUP" }; return t == 2 && getenv("SIM_NOFIRMUP") ? "EXMEM_USB" : n[t]; }
+int ck_get_exmem_type_status(unsigned t, ck_exmem_t *a) { *a = exmem_of[t]; return 1; }
+void *ck_exmem_alloc_uncached(unsigned t, unsigned size, ck_exmem_t *a) {
+    CHECK(t == 2 || (t == 1 && getenv("SIM_NOFIRMUP")), "borrows EXMEM of kind %u", t);
+    CHECK(!exmem_of[t].len, "EXMEM of kind %u asked for twice", t);
+    CHECK(size <= sizeof(borrowed), "%u bytes of EXMEM", size);
+    if (getenv("SIM_NOEXMEM")) return NULL;
+    memset(borrowed, 0x5A, sizeof(borrowed));
+    ++borrows;
+    exmem_of[t] = *a = (ck_exmem_t){ borrowed, size };
+    return borrowed;
+}
+#ifdef __SANITIZE_ADDRESS__
+extern void __asan_unpoison_memory_region(const volatile void *p, unsigned long size);
+#else
+#define __asan_unpoison_memory_region(p, n) ((void)0)
+#endif
+void ck_exmem_free_uncached(unsigned t) {
+    CHECK(exmem_of[t].len, "EXMEM of kind %u given back, not held", t);
+    __asan_unpoison_memory_region(borrowed, sizeof(borrowed));
+    memset(borrowed, 0xEE, sizeof(borrowed));
+    exmem_of[t].addr = NULL;
+    exmem_of[t].len = 0;
+}
+/* gone back, and nobody wrote into it since */
+static int back_whole(void) {
+    __asan_unpoison_memory_region(borrowed, sizeof(borrowed));
+    if (exmem_of[1].len || exmem_of[2].len) return 0;
+    for (unsigned i = 0; borrows && i < sizeof(borrowed); ++i) if ((unsigned char)borrowed[i] != 0xEE) return 0;
+    return 1;
+}
+void ck_dcache_clean_all(void) {}
+unsigned ck__ExecuteEventProcedure(const char *name, ...) { (void)name; return 0; }
+unsigned ck_call_func_ptr(void *f, const unsigned *a, unsigned n) { (void)f; (void)a; return n == 3 ? 0 : (unsigned)-2; }
+#endif
 static int exmem_asked;                 /* what the core asked for: exmem_size, before SIM_EXMEM */
 int ck_mf_exmem_kb(int *asked) { *asked = exmem_asked / 1024; return exmem_size / 1024; }
 static int lab_size;
@@ -344,8 +390,10 @@ static uint32_t live(int x, int y) {
 #if MF_PALETTE
 #if defined(CAMERA_ixus185_elph185)
 #define BSTRIDE 720                     /* CAM_BITMAP_WIDTH: 720 x 360 bytes */
+#define SOLID (getenv("SIM_SOLID") ? (uint32_t)atoi(getenv("SIM_SOLID")) : 0x3Fu)   /* not what CHDK's port says */
 #else
 #define BSTRIDE 960
+#define SOLID MF_PALETTE
 #endif
 /* Canon's screen: two buffers of 8 bits a pixel, 240 rows, of which it shows one, and palettes, of which it uses one.
  * What it uses is a copy: it is made when Canon draws its screen and palette_control is set. Canon draws when it is
@@ -354,17 +402,22 @@ static char buffer[2][960 * 270];
 char *ck_bitmap_buffer[2] = { NULL, NULL };
 int ck_active_bitmap_buffer, ck_active_palette_buffer;
 char ck_palette_control;
+void *ck_vid_get_bitmap_fb(void);
 static uint32_t palette[7][256], palette_canon[7][256], in_use[256];
 static uint8_t canons[240][720];        /* what Canon has on its screen */
 static volatile int asked;
 void *ck_vid_get_bitmap_active_palette(void) { return ck_bitmap_buffer[0] ? palette[ck_active_palette_buffer] : NULL; }
+void *ck_vid_get_bitmap_fb(void) { return buffer[0]; }
 void ck_vid_bitmap_refresh(void) { ++asked; }
 static void canon_draws(void) {
     int b = !ck_active_bitmap_buffer;
     for (int y = 0; y < 240; ++y) memcpy(buffer[b] + y * BSTRIDE, canons[y], 720);
     ck_active_bitmap_buffer = b;
-    if (ck_palette_control) memcpy(in_use, palette[ck_active_palette_buffer], sizeof(in_use));
-    ck_palette_control = 0;
+    if (getenv("SIM_NOFLAG")) memcpy(in_use, palette_canon[ck_active_palette_buffer], sizeof(in_use));     /* it is something else */
+    else {
+        if (ck_palette_control) memcpy(in_use, palette[ck_active_palette_buffer], sizeof(in_use));
+        ck_palette_control = 0;
+    }
     ++refreshes;
 }
 static void *canon_task(void *a) {
@@ -382,7 +435,7 @@ static void canon_on(void) {
     pthread_t t;
     for (int k = 0; k < 7; ++k)
         for (int i = 1; i < 256; ++i)
-            palette[k][i] = palette_canon[k][i] = i == 255 ? (uint32_t)MF_PALETTE << 24 : (uint32_t)(i % 9 ? MF_PALETTE : MF_PALETTE / 3) << 24 |
+            palette[k][i] = palette_canon[k][i] = i == 255 ? SOLID << 24 : (i % 9 ? SOLID : SOLID / 3) << 24 |
                 (uint32_t)(i * 37 % 256) << 16 | (uint32_t)(i * 11 % 64 & 63) << 8 | (uint32_t)(-(i * 7 % 64) & 255);
     memcpy(in_use, palette[0], sizeof(in_use));
     for (int i = 0; i < 14; ++i)
@@ -398,7 +451,7 @@ static void canon_on(void) {
 /* Canon goes to its menu, or back: another palette, all of the screen drawn */
 static void canon_goes(int menu) {
     ck_active_palette_buffer = menu ? 2 : 0;
-    ck_palette_control = 1;
+    if (!getenv("SIM_NOFLAG")) ck_palette_control = 1;
     ck_vid_bitmap_refresh();
 }
 /* the screen as Canon had it: its own signs, in its own colours */
@@ -415,7 +468,7 @@ static uint32_t colour(int i) {         /* as the screen shows a number: how sol
     uint32_t e = in_use[i];
     int y = e >> 16 & 255, u = (signed char)(e >> 8), v = (signed char)e, c[3] = { y + 359 * v / 256, y - (88 * u + 183 * v) / 256, y + 454 * u / 256 };
     for (int k = 0; k < 3; ++k) c[k] = c[k] < 0 ? 0 : c[k] > 255 ? 255 : c[k];
-    return (uint32_t)((e >> 24) * 255 / MF_PALETTE) << 24 | (uint32_t)(c[0] << 16 | c[1] << 8 | c[2]);
+    return (uint32_t)((e >> 24) * 255 / SOLID) << 24 | (uint32_t)(c[0] << 16 | c[1] << 8 | c[2]);
 }
 #else
 static void canon_on(void) { ck_chdk_rgba = (unsigned char *)layer; }
@@ -695,6 +748,9 @@ static void check_screen_gone(const char *when) {
     usleep(700000);
     CHECK(!shutdown_held, "%s: auto power off is still held", when);
     CHECK(canon_sees, "%s: keys not given back", when);
+#if MF_BORROW
+    if (!getenv("SIM_CANON")) CHECK(back_whole(), "%s: the borrowed memory is not back", when);
+#endif
 }
 static char stack[4 << 20] __attribute__((aligned(4096)));
 static int stack_used(void) {

@@ -47,10 +47,10 @@ CAMERAS = {
     "s95": dict(name="S95", fw={"100e": ["100e"], "100h": ["100h"], "100i": ["100i"], "100k": ["100k"]}, screen="palette",
                 ram=0x8000000, exmem=dict(size=4 * MB, skip=D4_SKIP, core_inside=True)),
     # No RAW at all: its frames are Canon's JPEGs (jpeg=1). CHDK's port is an early alpha, for 1.00a only, and no
-    # port of CHDK's takes EXMEM on a DIGIC 4+ IXUS: where it is and how big Canon's film buffers are at its top is not
-    # known, so the core stays in Canon's heap, and the skip is the SX50 HS's, the largest of the ten.
-    "ixus185_elph185": dict(name="IXUS-185", fw={"100a": ["100a"]}, screen="palette", jpeg=1, palette_control=0x5FEC,
-                            exmem=dict(size=3 * MB, skip=D5_SKIP)),
+    # port of CHDK's takes EXMEM on a DIGIC 4+ IXUS, and the first M-Film that did hung the camera (or something else
+    # did, as it played a picture). So the core is in Canon's heap and nothing is taken at start; what a develop needs is
+    # borrowed while M-Film is open (MF_BORROW in mf_camera.h).
+    "ixus185_elph185": dict(name="IXUS-185", fw={"100a": ["100a"]}, screen="palette", jpeg=1, palette_control=0x5FEC),
 }
 
 

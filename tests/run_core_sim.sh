@@ -112,7 +112,11 @@ ixus185_elph185/plain      fast SIM=         plain
 ixus185_elph185/classic    fast SIM=         classic
 ixus185_elph185/looks      fast SIM=         looks
 ixus185_elph185/many       fast SIM=         many
-ixus185_elph185/days       fast SIM=         days"
+ixus185_elph185/days       fast SIM=         days
+ixus185_elph185/near       fast SIM_NOFLAG=1 plain
+ixus185_elph185/near-looks san  SIM_NOFLAG=1 looks
+ixus185_elph185/famode     fast SIM_NOFIRMUP=1 plain
+ixus185_elph185/little     fast SIM_CANON=900 plain"
 
 [ $# = 0 ] || RUNS="$(for r in "$@"; do grep -E "^$r[ /]" <<< "$RUNS"; done)"
 for p in $(awk '{split($1, a, "/"); print a[1] "/" $2}' <<< "$RUNS" | sort -u); do

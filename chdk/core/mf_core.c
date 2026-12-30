@@ -246,6 +246,9 @@ static void run_film_os(void) {
     mode_get();
     open_rec = camera_info.state.mode_rec;
     disable_shutdown();
+#if MF_BORROW
+    mf_lab_borrow();
+#endif
     mf_screen_film_os(1);
     mf_rolls_sync();
     if (screen == FOS_OPEN_HOME && !booted && fos_port_get(FS_BOOTANIM)) screen = FOS_OPEN_BOOT;        /* and then home */
@@ -266,6 +269,10 @@ static void run_film_os(void) {
     mf_screen_film_os(0);
     enable_shutdown();
     mf_settings_save();
+#if MF_BORROW
+    mf_lab_return();
+#endif
+    mf_try_ok(NULL);
     mf_log("film os: closed after %d ms, %s", (int)get_tick_count() - t, by_shutter ? "for the camera" : "by itself");
     mf_stat_log();
     mf_touch_log();
@@ -485,6 +492,13 @@ static int core_init(void) {
     mf_card_init();
     mf_log("START M-Film %s, core %s, %s %s, CHDK %s-%s", fos_port_version(), MF_GIT_HASH, camera_info.platform, camera_info.platformsub,
            camera_info.build_number, camera_info.build_svnrev);
+#if MF_TEST_LOG
+    int lasted = mf_try_start();
+    if (!lasted) mf_log("the last time M-Film did not run for 15 seconds");
+    mf_save_romlog(!lasted);
+    mf_exmem_log();
+    mf_mem_log("before M-Film's");
+#endif
     mem_short = mf_mem_short();
     mf_settings_load();
     if (!mf_screen_init()) {
@@ -537,7 +551,7 @@ void core_spytask(void) {
             end_due = 0;
             run_film_os();
             /* easy to miss, and then a whole roll cannot be developed */
-            if (mf_roll.loaded && !k_open && shooting_get_canon_image_format() == SHOOTING_CANON_FMT_JPG)
+            if (!MF_FRAME_JPEG && mf_roll.loaded && !k_open && shooting_get_canon_image_format() == SHOOTING_CANON_FMT_JPG)
                 say("Set Canon's image quality to RAW", NULL);
             if (mem_short && !k_open) say(LOW_MEMORY, NULL);
             continue;
@@ -547,6 +561,20 @@ void core_spytask(void) {
         if (now - next < 0) continue;
         next = now + 100;
         mode_get();                     /* camera_info.state */
+#if MF_TEST_LOG
+        {
+            static const uint8_t at[] = { 1, 2, 4, 6, 10, 15, 30, 60 };
+            static unsigned nth;
+            static int from;
+            if (!from) from = now | 1;
+            if (nth < sizeof(at) && now - from >= at[nth] * 1000) {
+                mf_log("%d s: %s, screen %s, note %d", at[nth], camera_info.state.mode_rec ? "shooting" : "playing",
+                       mf_screen_ready() ? "up" : "not up", hud_shown);
+                mf_mem_log("now");
+                if (at[nth++] == 15) mf_try_ok("START");
+            }
+        }
+#endif
         if (mf_mem_hurt()) {            /* Canon's program has written where M-Film keeps its things: nothing of it is safe */
             k_dead = 1;
             k_prints = 0;

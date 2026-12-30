@@ -26,6 +26,8 @@
 #define MF_OPEN_REC_ONLY    0
 #define MF_FRAME_JPEG       0           /* 1: a frame is a JPEG, the camera writes no RAW */
 #define FOS_KEY_PLAY        "PLAY"
+#define MF_BORROW           0           /* 1: no EXMEM is kept, a block is borrowed while M-Film is open (mf_port.c) */
+#define MF_TEST_LOG         0           /* 1: more in MFILM.LOG, and what may stop the camera is tried once (mf_try) */
 
 #if defined(CAMERA_g7x)
 #define MF_MODEL            "Canon PowerShot G7 X"
@@ -172,9 +174,8 @@
 
 #elif defined(CAMERA_ixus185_elph185)
 /* The IXUS 185 (ELPH 185) writes no RAW: a frame is its JPEG (MF_FRAME_JPEG, fos_jsrc.inc). It has no DISP
- * button and no S, and the movie button is always Canon's: Auto Zoom opens M-Film while the camera is ready to
- * shoot (it erases a picture while Canon plays them) and is the second button in it, as RING FUNC. is on the
- * S110; MENU leaves it. Canon's screen is 720 x 360 bytes, of which CHDK and M-Film draw
+ * button and no S, and the movie button is always Canon's: Auto Zoom opens M-Film and is the second button in it, as
+ * RING FUNC. is on the S110; MENU leaves it. Canon's screen is 720 x 360 bytes, of which CHDK and M-Film draw
  * on 240 rows, as on the S95. */
 #define MF_MODEL            "Canon IXUS 185"
 #define MF_LENS             "5.0-40.0 mm f/3.2-6.9"
@@ -184,12 +185,14 @@
 #define MF_TOUCH            0
 #define MF_PALETTE          0x03
 #define MF_PALETTES_FREE    0
-#define MF_PALETTE_GUESS    1           /* palette_control is a guess (mf_screen8.inc) */
+#define MF_PALETTE_GUESS    1           /* palette_control and MF_PALETTE are guesses (mf_screen8.inc) */
 #undef  MF_FRAME_JPEG
 #define MF_FRAME_JPEG       1
-#define MF_KEY_OPEN         KEY_ERASE           /* "auto zoom", as CHDK's port says; Canon's erase while it plays */
-#undef  MF_OPEN_REC_ONLY
-#define MF_OPEN_REC_ONLY    1
+#define MF_KEY_OPEN         KEY_ERASE           /* "auto zoom", bottom left. Canon's erase is UP */
+#undef  MF_BORROW
+#define MF_BORROW           1
+#undef  MF_TEST_LOG
+#define MF_TEST_LOG         1
 #define FOS_KEY_TRASH       "A.ZOOM"
 #define MF_KEY_INFO         KEY_ERASE
 #define FOS_KEY_INFO        "A.ZOOM"

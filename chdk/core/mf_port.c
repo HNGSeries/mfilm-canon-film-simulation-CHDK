@@ -8,7 +8,11 @@
 #include "platform.h"
 #include "camera_info.h"
 #include "battery.h"
+#include "cache.h"
+#include "cachebit.h"
+#include "callfunc.h"
 #include "dirent.h"
+#include "exmem.h"
 #include "stdio.h"
 #include "stdlib.h"
 #include "string.h"
@@ -29,6 +33,9 @@
 int fos_port_ms() { return (int)get_tick_count(); }
 int fos_port_dev_cap() { return 0; }
 
+#if MF_TEST_LOG
+static int tries_ok_at;                 /* what has been tried is taken to be all right then (mf_try), 0 = nothing is */
+#endif
 static int save_at;                     /* the settings have changed: they are written then, 0 = as they are */
 
 /* A frame that is late already is not held back by a rest every time: the least msleep has is one of
@@ -43,6 +50,9 @@ void fos_port_sleep(int ms) {
         rested = fos_port_ms();
     }
     mf_rolls_poll();                    /* Wi-Fi right after a picture: it is still being saved */
+#if MF_TEST_LOG
+    if (tries_ok_at && fos_port_ms() - tries_ok_at >= 0) mf_try_ok(NULL);
+#endif
     /* The camera may be switched off from here, and nothing of M-Film runs then */
     if (save_at && !mf_busy && fos_port_ms() - save_at >= 0) mf_settings_save();
 }
@@ -84,13 +94,100 @@ extern void suba_getmeminfo(void *, int *, int *, int *, int *, int *, int *);
 static char *lab_mem;
 static void *lab;
 void *mf_sharp_home;
+static int lab_used(void);
 
 void mf_lab_init(void) {
+#if !MF_BORROW
     cam_meminfo ex;
     lab_mem = malloc(LAB_BYTES);
     if (lab_mem) lab = suba_init(lab_mem, LAB_BYTES, 8, "mf_lab");
     if (!MF_PALETTE && GetExMemInfo(&ex) && ex.free_block_max_size >= MF_SHARP_BYTES + THE_REST) mf_sharp_home = malloc(MF_SHARP_BYTES);
+#endif
 }
+
+#if MF_BORROW
+/* The IXUS 185 (MF_BORROW). Nobody has ever kept a part of its EXMEM, and with 3 MB of the pool that CHDK takes on other
+ * cameras M-Film's first run on one ended with the camera hung as it showed a picture. So nothing is taken at start:
+ * M-Film lives in Canon's own memory, and only while it is open, and Canon does nothing, it borrows a block of a kind
+ * that Canon wants for a firmware update or in one shooting mode, as CHDK's file_shelter does. In it are the lab and
+ * EXTRA for the rest. It goes back when M-Film closes, unless something in it is still wanted. */
+#define EXTRA_BYTES (1024 * 1024)
+#define GUARD 256                       /* bytes at each end that nobody writes */
+#ifndef CACHED                          /* the PC's tests have their own */
+#define CACHED(p) ADR_TO_CACHED(p)
+#endif
+static char *block;
+static int block_len, block_type;
+static void *extra;                     /* a heap in it, before the lab */
+
+static int block_hurt(void) {
+    int n = 0;
+    for (int i = 0; block && i < GUARD; ++i) n += (block[i] != 0x4D) + (block[block_len - 1 - i] != 0x4D);
+    return n;
+}
+
+static int heap_used(void *heap) {
+    int used = 0, peak, count, avail, largest, blocks;
+    if (heap) suba_getmeminfo(heap, &used, &peak, &count, &avail, &largest, &blocks);
+    return used;
+}
+
+void mf_lab_borrow(void) {
+    static const char *const kinds[] = { "EXMEM_FIRMUP", "EXMEM_FAMODE" };
+    int len = 2 * GUARD + EXTRA_BYTES + LAB_BYTES;
+    if (block || !mf_try("EXMEM")) return;
+    for (unsigned k = 0; k < sizeof(kinds) / sizeof(kinds[0]) && !block; ++k)
+        for (unsigned t = 0; t < exmem_type_count && !block; ++t) {
+            exmem_alloc_info is = { 0, 0 };
+            const char *name = get_exmem_type_name(t);
+            if (!name || strcmp(name, kinds[k]) != 0) continue;
+            get_exmem_type_status(t, &is);
+            if (is.len) {               /* asked for twice, the camera stops */
+                mf_log("memory: %s is taken, %d KB", name, is.len / 1024);
+                continue;
+            }
+            char *p = exmem_alloc_uncached(t, len, &is);
+            mf_log("memory: %s, %d KB asked for: %x", name, len / 1024, (unsigned)(unsigned long)p);
+            if (!p) continue;
+            dcache_clean_all();
+            block = CACHED(p);
+            block_len = len;
+            block_type = (int)t;
+        }
+    if (!block) return;
+    memset(block, 0x4D, GUARD);
+    memset(block + len - GUARD, 0x4D, GUARD);
+    extra = suba_init(block + GUARD, EXTRA_BYTES, 8, "mf_extra");
+    lab_mem = block + GUARD + EXTRA_BYTES;
+    lab = suba_init(lab_mem, LAB_BYTES, 8, "mf_lab");
+}
+
+void mf_lab_return(void) {
+    if (!block) return;
+    while (ui_plain_free()) {}
+    int hurt = block_hurt(), used = heap_used(extra) + lab_used();
+    if (hurt) mf_log("memory: %d bytes of the borrowed block's ends were written over", hurt);
+    if (used) {
+        mf_log("memory: %d KB of the borrowed block are still wanted, it stays", (used + 1023) / 1024);
+        return;
+    }
+    extra = lab = NULL;
+    block = lab_mem = NULL;
+    dcache_clean_all();                 /* nothing of ours is written into it once it is Canon's again */
+    exmem_free_uncached(block_type);
+}
+
+/* Memory that is wanted from the start on and for good: Canon's, if that leaves it enough, else the borrowed block's,
+ * which then never goes back */
+static void *get(int size);
+void *mf_start_alloc(int size) {
+    void *p = get(size);
+    if (p) return p;
+    mf_mem_log("at start is little");
+    mf_lab_borrow();
+    return extra ? suba_alloc(extra, size, 0) : NULL;
+}
+#endif
 
 /* core/memmgmt.c (chdk.patch): how many words of the pattern at the ends of the memory it took are gone. That memory
  * is what the camera says is free, but on most of these cameras nobody has asked for so much of it before. */
@@ -100,6 +197,9 @@ int mf_mem_hurt(void) {
     static int hurt;
     if (hurt) return 1;
     hurt = mf_exmem_hurt();
+#if MF_BORROW
+    hurt += block_hurt();
+#endif
     if (hurt) mf_log("memory: the camera wrote %d words into M-Film's. M-Film stops until the camera is switched on again.", hurt);
     return hurt != 0;
 }
@@ -153,6 +253,11 @@ static void *get(int size) {
 }
 
 void *fos_port_alloc(int size) {
+#if MF_BORROW
+    void *b = extra && size < 16 * 1024 ? get(size) : NULL;     /* the small ones may be for good: not in what goes back */
+    if (!b && extra) b = suba_alloc(extra, size, 0);
+    if (b) return b;
+#endif
     void *p = get(size);
     if (!p && ui_plain_free()) p = get(size);
     if (p) return p;
@@ -177,9 +282,18 @@ void *fos_port_spare(int size) {
 void fos_port_free(void *p) {
     if (!p) return;
     if (lab && (char *)p >= lab_mem && (char *)p < lab_mem + LAB_BYTES) suba_free(lab, p);
+#if MF_BORROW
+    else if (extra && (char *)p >= block && (char *)p < lab_mem) suba_free(extra, p);
+#endif
     else free(p);
 }
-void *fos_port_keep(int size) { return fos_port_alloc(size); }
+void *fos_port_keep(int size) {
+#if MF_BORROW
+    void *p = get(size);                /* not in what goes back */
+    if (p) return p;
+#endif
+    return fos_port_alloc(size);
+}
 void fos_port_unkeep(void *p) { fos_port_free(p); }
 
 /* ---- files ---- */
@@ -364,6 +478,108 @@ void mf_card_init(void) {
     for (unsigned i = 0; i < sizeof(dirs) / sizeof(dirs[0]); ++i)
         if (!is_dir(dirs[i])) mkdir(dirs[i]);
 }
+
+#if MF_TEST_LOG
+/* ---- a port that hardly anybody has run (MF_TEST_LOG) ----
+ *
+ * mf_try("NAME"), before the first use of something that is not known to work: a file A/MFILM/NAME.TRY says that this
+ * build has begun it, and mf_try_ok(), some seconds later, that it came through. Where the file says begun when the
+ * camera is switched on again, that is where it stopped, and it is left alone from then on: 0. */
+#define TRIES 4
+static struct { const char *name; int state; } tried[TRIES];        /* 1: begun; 2: came through; 3: it did not, the last time */
+
+static void try_write(const char *name, const char *state) {
+    char path[48], text[32];
+    mf_snprintf(path, sizeof(path), HOME "/%s.TRY", name);
+    int n = mf_snprintf(text, sizeof(text), "%s %s\n", MF_GIT_HASH, state), fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    if (fd < 0) return;
+    write(fd, text, n);
+    close(fd);
+}
+
+int mf_try(const char *name) {
+    int i = 0;
+    while (i < TRIES - 1 && tried[i].name && strcmp(tried[i].name, name) != 0) ++i;
+    if (!tried[i].name) {
+        char path[48], begun[32];
+        int size, n = mf_snprintf(begun, sizeof(begun), "%s begun\n", MF_GIT_HASH);
+        mf_snprintf(path, sizeof(path), HOME "/%s.TRY", name);
+        char *was = mf_read_whole(path, &size);
+        tried[i].name = name;
+        tried[i].state = was && size == n && memcmp(was, begun, n) == 0 ? 3 : 1;
+        if (was) free(was);
+        mf_log("try: %s%s", name, tried[i].state == 3 ? " did not come through the last time" : "");
+        if (tried[i].state == 1) {
+            try_write(name, "begun");
+            tries_ok_at = (fos_port_ms() + 4000) | 1;
+        }
+    }
+    return tried[i].state != 3;
+}
+
+/* the camera has been switched on: 0 where it stopped soon after that the last time */
+int mf_try_start(void) {
+    if (mf_try("START")) return 1;
+    try_write("START", "begun");        /* that is tried every time */
+    tried[0].state = 1;
+    return 0;
+}
+
+/* name NULL: all of them but the start, which has its own time (mf_core.c) */
+void mf_try_ok(const char *name) {
+    if (!name) tries_ok_at = 0;
+    for (int i = 0; i < TRIES && tried[i].name; ++i)
+        if (tried[i].state == 1 && (name ? strcmp(name, tried[i].name) == 0 : i > 0)) {    /* 0 is the start */
+            tried[i].state = 2;
+            try_write(tried[i].name, "ok");
+            mf_log("try: %s is all right", tried[i].name);
+        }
+}
+
+/* What Canon's program noted down the last time it stopped, as CHDK's menu and romlog.lua get it: A/ROMLOGnn.LOG */
+void mf_save_romlog(int stopped) {
+    static char path[20];
+    extern unsigned _ExecuteEventProcedure(const char *name, ...);
+    int i = 1;
+    for (; i < 30; ++i) {
+        struct stat st;
+        mf_snprintf(path, sizeof(path), CARD "ROMLOG%02d.LOG", i);
+        if (stat(path, &st) != 0) break;
+    }
+    if (i == 30 || (i > 1 && !stopped) || !mf_try("ROMLOG")) return;
+    unsigned a[3] = { (unsigned)(unsigned long)"SystemEventInit", 0, 0 };
+    unsigned r = call_func_ptr(_ExecuteEventProcedure, a, 1);
+    if (r == (unsigned)-1) {
+        a[0] = (unsigned)(unsigned long)"System.Create";
+        r = call_func_ptr(_ExecuteEventProcedure, a, 1);
+    }
+    if (r != (unsigned)-1) {
+        a[0] = (unsigned)(unsigned long)"GetLogToFile";
+        a[1] = (unsigned)(unsigned long)path;
+        a[2] = 1;                       /* 0: and switch the camera off */
+        r = call_func_ptr(_ExecuteEventProcedure, a, 3);
+    }
+    mf_log("the camera's own log: %s, %d, %d bytes", path, (int)r, file_size(path));
+    mf_try_ok("ROMLOG");
+}
+
+/* Which kinds of EXMEM the camera has, and which are in use */
+void mf_exmem_log(void) {
+    char line[260];
+    int n = 0;
+    for (unsigned t = 0; t < exmem_type_count; ++t) {
+        exmem_alloc_info is = { 0, 0 };
+        const char *name = get_exmem_type_name(t);
+        get_exmem_type_status(t, &is);
+        n += mf_snprintf(line + n, sizeof(line) - n, " %d %s", (int)t, name ? name : "-");
+        if (is.len) n += mf_snprintf(line + n, sizeof(line) - n, " %x+%x", (unsigned)(unsigned long)is.addr, is.len);
+        if (n > 200 || t + 1 == exmem_type_count) {
+            mf_log("exmem:%s", line);
+            n = 0;
+        }
+    }
+}
+#endif
 
 /* ---- settings ---- */
 
