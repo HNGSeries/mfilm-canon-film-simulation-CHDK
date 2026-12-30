@@ -106,5 +106,6 @@ The IXUS 185 writes **no RAW**, so M-Film develops its JPEGs (`chdk/core/fos_jsr
 - Prints are Small (720 x 480) only: a JPEG is already toned and clipped by the camera, there is nothing for a bigger print to gain.
 - First run (2026-12-30, 22cc1e9 by its log): the greeting came up as a black box while Canon played a picture, then the camera hung and switched itself off. Since 89006cb, which does open, nothing of the camera's EXMEM is kept from the start (M-Film borrows 3 MB while it is open), solid colours are marked as Canon's own palette has them, and what may stop the camera is tried once: `MFILM/*.TRY` says what was begun, and a thing that did not come through is left alone the next time. The cause itself is not proven.
 - It draws in Canon's own colours, so films' and prints' colours on the camera's screen are only near the real ones; the print files are right. Nobody knows yet where Canon loads its palette.
-- Not known: how much of Canon's heap is free, how long a frame takes.
+- 2026-12-30, 9dc9fb6: opens, loads a film, shoots and counts frames. Developing ended with "out of memory": the kinds of EXMEM have spaces after their names on this camera, so the block to borrow was not found, and Canon's heap has 1.9 MB in one piece where 2 MB are needed.
+- Not known: whether the borrowed block is left alone by Canon, how long a frame takes.
 - After a run, send `MFILM/MFILM.LOG`, `ROMLOG*.LOG` (Canon's own note of why it stopped) and a photo of the screen.

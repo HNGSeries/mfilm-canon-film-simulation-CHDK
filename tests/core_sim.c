@@ -148,7 +148,7 @@ static char borrowed[4 << 20] __attribute__((aligned(16)));
 static ck_exmem_t exmem_of[3];
 static int borrows;
 unsigned ck_exmem_type_count = 3;
-char *ck_get_exmem_type_name(unsigned t) { static char *const n[] = { "EXMEM_COM", "EXMEM_FAMODE", "EXMEM_FIRMUP" }; return t == 2 && getenv("SIM_NOFIRMUP") ? "EXMEM_USB" : n[t]; }
+char *ck_get_exmem_type_name(unsigned t) { static char *const n[] = { "EXMEM_FIRMUP_INFLATE ", "EXMEM_FAMODE         ", "EXMEM_FIRMUP         " }; return t == 2 && getenv("SIM_NOFIRMUP") ? "EXMEM_USB" : n[t]; }
 int ck_get_exmem_type_status(unsigned t, ck_exmem_t *a) { *a = exmem_of[t]; return 1; }
 void *ck_exmem_alloc_uncached(unsigned t, unsigned size, ck_exmem_t *a) {
     CHECK(t == 2 || (t == 1 && getenv("SIM_NOFIRMUP")), "borrows EXMEM of kind %u", t);
@@ -2247,7 +2247,7 @@ static int gone_files(int look) {
     else press(LEFT);
     usleep(700000);
     shot("gone-delete");
-    CHECK(heard(look == LOOK_DIAL ? "The only prints" : look == LOOK_LITE ? "RAW files are gone" : "can't be made again"),
+    CHECK(heard(look == LOOK_DIAL ? "The only prints" : look == LOOK_LITE ? MF_FRAME_JPEG ? "photos are gone" : "RAW files are gone" : "can't be made again"),
           "it does not say that these prints are the only ones");
     press(MENU);
     usleep(400000);

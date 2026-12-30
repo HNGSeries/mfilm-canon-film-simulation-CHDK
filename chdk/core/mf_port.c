@@ -132,15 +132,24 @@ static int heap_used(void *heap) {
     return used;
 }
 
+/* The IXUS 185's names have spaces after them, all to one length ("EXMEM_FIRMUP         "): seen in its log, 2026-12-30 */
+static int is_kind(const char *name, const char *kind) {
+    int n = strlen(kind);
+    if (!name || strncmp(name, kind, n) != 0) return 0;
+    while (name[n] == ' ') ++n;
+    return !name[n];
+}
+
 void mf_lab_borrow(void) {
-    static const char *const kinds[] = { "EXMEM_FIRMUP", "EXMEM_FAMODE" };
+    /* the last two: it has neither Wi-Fi nor GPS */
+    static const char *const kinds[] = { "EXMEM_FIRMUP", "EXMEM_FAMODE", "EXMEM_WIFI", "EXMEM_GPS" };
     int len = 2 * GUARD + EXTRA_BYTES + LAB_BYTES;
     if (block || !mf_try("EXMEM")) return;
     for (unsigned k = 0; k < sizeof(kinds) / sizeof(kinds[0]) && !block; ++k)
         for (unsigned t = 0; t < exmem_type_count && !block; ++t) {
             exmem_alloc_info is = { 0, 0 };
             const char *name = get_exmem_type_name(t);
-            if (!name || strcmp(name, kinds[k]) != 0) continue;
+            if (!is_kind(name, kinds[k])) continue;
             get_exmem_type_status(t, &is);
             if (is.len) {               /* asked for twice, the camera stops */
                 mf_log("memory: %s is taken, %d KB", name, is.len / 1024);
@@ -154,7 +163,10 @@ void mf_lab_borrow(void) {
             block_len = len;
             block_type = (int)t;
         }
-    if (!block) return;
+    if (!block) {
+        mf_log("memory: no block to borrow, nothing can be developed");
+        return;
+    }
     memset(block, 0x4D, GUARD);
     memset(block + len - GUARD, 0x4D, GUARD);
     extra = suba_init(block + GUARD, EXTRA_BYTES, 8, "mf_extra");

@@ -196,7 +196,7 @@ static void dark_buttons()
     char t[64], b[96], e[64];
     if (roll_lost(dk_sel))
     {
-        ui_button(x, y, DK_W, h, 12, BTN_PANEL, T("Remove roll"), T("Its RAW files are not on the card"), FK_SET);
+        ui_button(x, y, DK_W, h, 12, BTN_PANEL, T("Remove roll"), T(FILES_NOT_HERE), FK_SET);
         return;
     }
     if (is_waiting(r))
@@ -986,7 +986,7 @@ static void print_bar()
     if (ui_lite())
     {
         const struct lite_key k[] = { { FK_INFO, pv_sure ? T("Yes, delete") : T("Delete"), pv_sure ? 2 : 0 }, { FK_MENU, pv_sure ? T("Keep") : T("Back"), 0 } };
-        if (pv_sure) snprintf(b, sizeof(b), "%s", again_loses(pv_roll) ? T("All prints? RAW files are gone") : T("All prints of this roll?"));
+        if (pv_sure) snprintf(b, sizeof(b), "%s", again_loses(pv_roll) ? T(FILES_GONE_ALL) : T("All prints of this roll?"));
         else snprintf(b, sizeof(b), T("Roll %d, %d of %d"), rolls[pv_roll].number, no, gr_n);
         lite_photo_bar(pv_sure ? b : dk_name(pv_roll), pv_sure ? "" : b, k, 2);
         return;

@@ -190,6 +190,7 @@
 #define MF_FRAME_JPEG       1
 #define MF_KEY_OPEN         KEY_ERASE           /* "auto zoom", bottom left. Canon's erase is UP */
 #define FOS_BIGUI                       /* 320 x 240 points on 2.7 inches, as the EOS 1100D has: larger letters */
+#define FOS_JSRC 1                      /* the film OS develops JPEGs, and its texts say so */
 #undef  MF_BORROW
 #define MF_BORROW           1
 #undef  MF_TEST_LOG

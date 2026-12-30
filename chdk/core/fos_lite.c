@@ -1137,7 +1137,7 @@ static void lite_dark_draw(void)
         }
         const char *note = b;
         fcol c = SOFT;
-        if (armed == FK_SET) { note = T("Its RAW files are not on the card"); c = C_ACCENT; }
+        if (armed == FK_SET) { note = T(FILES_NOT_HERE); c = C_ACCENT; }
         else if (armed) { note = T("New prints replace these"); c = C_ACCENT; }
         else if (n && dk_worry()) { note = dk_worry(); c = C_ACCENT; }
         else if (n)

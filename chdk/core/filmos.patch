@@ -132,7 +132,7 @@ index 8b9da48..ea408d6 100644
 +
  #endif
 diff --git a/filmos/fos_dark.c b/filmos/fos_dark.c
-index fb78993..d201480 100644
+index fb78993..a62227a 100644
 --- a/filmos/fos_dark.c
 +++ b/filmos/fos_dark.c
 @@ -12,14 +12,17 @@
@@ -185,7 +185,7 @@ index fb78993..d201480 100644
  void dark_free()
  {
      fos_port_free(dm);
-@@ -76,25 +93,53 @@ static int roll_index(int number)
+@@ -76,25 +93,62 @@ static int roll_index(int number)
   * waiting: shot, out of the camera, and a print or the sheet missing
   * (developing again skips the prints already made) */
  /* developed: every frame printed, and every print in DCIM as a JPEG */
@@ -222,8 +222,17 @@ index fb78993..d201480 100644
 +    fos_lab_look(&rolls[i], dm->frames);
 +    return rolls[i].fixed || !rolls[i].left;
 +}
++#ifdef FOS_JSRC                         /* the camera writes no RAW: its JPEGs are what is developed */
++#define AGAIN_NOT "Its photos are not all on the card"
++#define ONLY_ONES "Its photos are not all on the card: these prints can't be made again."
++#define PRINTS_ONLY "Prints only keeps the camera's photos and the log."
++#define FILES_STAY "Its photos stay on the card, so it can be developed again."
++#else
 +#define AGAIN_NOT "Its RAW files are not all on the card"
 +#define ONLY_ONES "Its RAW files are not all on the card: these prints can't be made again."
++#define PRINTS_ONLY "Prints only keeps the RAW files and the log."
++#define FILES_STAY "Its RAW files stay on the card, so it can be developed again."
++#endif
 +#endif
 +
  /* about how long a frame takes at each print size: a guess, until one has
@@ -240,7 +249,7 @@ index fb78993..d201480 100644
  
  static int cur_size()
  {
-@@ -157,11 +202,21 @@ static struct spring dk_sheet;
+@@ -157,11 +211,21 @@ static struct spring dk_sheet;
  static int dk_sheet_drawn;
  static int dark_bake_due;
  
@@ -262,7 +271,7 @@ index fb78993..d201480 100644
  
  static int count_waiting(int *frames)
  {
-@@ -179,6 +234,12 @@ static int count_marked()
+@@ -179,6 +243,12 @@ static int count_marked()
      return n;
  }
  
@@ -275,7 +284,7 @@ index fb78993..d201480 100644
  static void dark_bake()
  {
      ui_bg_plain();
-@@ -224,12 +285,13 @@ static void dark_hints()
+@@ -224,12 +294,13 @@ static void dark_hints()
      if (count_waiting(0)) h[n++] = (struct hint) { FOS_KEY_INFO, dev };
      if (r && !r->in_camera) h[n++] = (struct hint) { "<", T("Delete") };
      if (r && can_again(r)) h[n++] = (struct hint) { ">", T("Develop again") };
@@ -290,7 +299,7 @@ index fb78993..d201480 100644
  
  void dark_enter(int arg)
  {
-@@ -249,6 +311,9 @@ void dark_enter(int arg)
+@@ -249,6 +320,9 @@ void dark_enter(int arg)
      dk_hl.x = (float) dk_sel; dk_hl.v = 0;
      dk_scroll.x = (float) fos_clamp(dk_sel - DK_ROWS / 2, 0, nrolls > DK_ROWS ? nrolls - DK_ROWS : 0);
      dk_scroll.v = 0;
@@ -300,7 +309,7 @@ index fb78993..d201480 100644
      dk_hints_for = -1;
      dk_ask = dk_doing = 0;
      dk_sheet.x = dk_sheet.v = 0;
-@@ -316,6 +381,7 @@ void dark_key(int k)
+@@ -316,6 +390,7 @@ void dark_key(int k)
          }
          if (k == FK_SET) { dk_ask = DEL_NONE; dark_develop(); return; }
          if (k == FK_MENU) dk_ask = DEL_NONE;
@@ -308,7 +317,7 @@ index fb78993..d201480 100644
          else if (k == FK_INFO || k == FK_RIGHT || k == FK_WHEEL_R) fos_port_set(FS_SIZE, (cur_size() + 1) % FOS_SIZES);
          else if (k == FK_LEFT || k == FK_WHEEL_L) fos_port_set(FS_SIZE, (cur_size() + FOS_SIZES - 1) % FOS_SIZES);
          ui_damage_all();
-@@ -342,16 +408,33 @@ void dark_key(int k)
+@@ -342,16 +417,33 @@ void dark_key(int k)
          ui_damage_all();
          return;
      }
@@ -342,7 +351,7 @@ index fb78993..d201480 100644
              if (k == FK_RIGHT && can_again(r)) { dk_ask = ASK_AGAIN; break; }
              /* SET on the roll in the camera: rewind it here, sure? (Basic: a finished one waits already,
               * and SET marks it.) Nothing shot on it yet: nothing to develop, the Roll page unloads it */
-@@ -364,6 +447,12 @@ void dark_key(int k)
+@@ -364,6 +456,12 @@ void dark_key(int k)
              else if (r->in_camera && (k == FK_LEFT || !finished_in_camera(r)))
                  ui_toast(ui_realistic() ? T("Still in the camera " T_MDASH " rewind it first (SET)")
                                          : T("Still in the camera " T_MDASH " finish it first (SET)"));
@@ -355,7 +364,7 @@ index fb78993..d201480 100644
              else if (k == FK_LEFT) dk_ask = has_prints(r) || r->jpegs ? DEL_WHICH : DEL_WHOLE;   /* no prints: no choice */
              else if (is_waiting(r) && k == FK_SET) marked[dk_sel] ^= 1;
              else if (has_prints(r)) ui_go(SCR_PRINTS, r->number, GO_FADE);
-@@ -394,6 +483,7 @@ static void dark_delete()
+@@ -394,6 +492,7 @@ static void dark_delete()
      if (again && !left)
      {
          rescan();
@@ -363,7 +372,7 @@ index fb78993..d201480 100644
          dark_queue_clear();
          dark_queue_add(number);
          ui_go(SCR_DEVELOP, 0, GO_FADE);
-@@ -413,15 +503,23 @@ int dark_update(int dt)
+@@ -413,15 +512,23 @@ int dark_update(int dt)
      int moving = 0;
      float top = (float) fos_clamp(dk_sel - DK_ROWS / 2, 0, nrolls > DK_ROWS ? nrolls - DK_ROWS : 0);
      moving |= spring_step(&dk_hl, (float) dk_sel, dt, 3.4f, 0.82f);
@@ -388,7 +397,7 @@ index fb78993..d201480 100644
  /* a round mark: empty, or filled with a tick */
  static void mark_dot(int cx, int cy, int on)
  {
-@@ -439,6 +537,9 @@ static void dark_row(int i, int y)
+@@ -439,6 +546,9 @@ static void dark_row(int i, int y)
      const struct fos_lab_roll *r = &rolls[i];
      int sel = i == dk_sel;
      int x = DK_X + 20;
@@ -398,7 +407,7 @@ index fb78993..d201480 100644
      if (is_waiting(r)) mark_dot(x + 12, y + DK_ROW / 2, marked[i]);
      else ui_icon(r->in_camera ? ICON_FILM : ICON_PRINTS, x + 12, y + DK_ROW / 2, sel ? C_TEXT2 : C_TEXT3, OPAQUE);
      char b[240];
-@@ -455,6 +556,7 @@ static void dark_row(int i, int y)
+@@ -455,6 +565,7 @@ static void dark_row(int i, int y)
      else { snprintf(b, sizeof(b), "%s", T("TO DEVELOP")); c = C_ACCENT; }
      fos_text_r(cv, &fos_font_xs, DK_X + DK_W - 24, y + 36, b, c, OPAQUE, 48);
  }
@@ -406,19 +415,19 @@ index fb78993..d201480 100644
  
  /* Before developing (the Develop and Develop again sheets), a battery at or below this many percent is
   * said in the title: a roll takes minutes, and one the battery runs out on has frames to do again (#266).
-@@ -466,6 +568,11 @@ static void dark_row(int i, int y)
+@@ -466,6 +577,11 @@ static void dark_row(int i, int y)
  static const char *const caf_hint = N_("Continuous AF is on: the lens may hunt. Turn it off or set the lens to MF.");
  
  /* the Delete roll sheet */
 +#ifdef FOS_POWERSHOT
-+#define PRINTS_GO (again_loses(dk_sel) ? T(ONLY_ONES) : T("Prints only keeps the RAW files and the log."))     /* no JPEGs of ours in DCIM there */
++#define PRINTS_GO (again_loses(dk_sel) ? T(ONLY_ONES) : T(PRINTS_ONLY))     /* no JPEGs of ours in DCIM there */
 +#else
 +#define PRINTS_GO T("Its JPEGs in DCIM go too.")
 +#endif
  static void dark_sheet()
  {
      if (dk_ask) dk_said = dk_ask;
-@@ -483,14 +590,23 @@ static void dark_sheet()
+@@ -483,14 +599,23 @@ static void dark_sheet()
          if (fos_port_battery(&exact) <= DEV_LOW_BATTERY) snprintf(t, sizeof(t), "%s", T("The battery is low. Develop?"));
          else snprintf(t, sizeof(t), T("Develop roll %03d again?"), r->number);
          if (fos_port_get(FS_CAF) == 1) snprintf(b, sizeof(b), "%s", T(caf_hint));
@@ -444,7 +453,7 @@ index fb78993..d201480 100644
          return;
      }
      if (dk_said == ASK_REWIND)
-@@ -510,8 +626,12 @@ static void dark_sheet()
+@@ -510,8 +635,12 @@ static void dark_sheet()
          /* i18n: sm md */
          static const char *const names[FOS_SIZES] = { N_("Small"), N_("Medium"), N_("Large") };
          /* i18n: sm */
@@ -459,7 +468,7 @@ index fb78993..d201480 100644
          char eta[96], alt[96];
          int nm = count_marked(), frames = 0, n = 0, size = cur_size(), exact;
          for (int i = 0; i < nrolls; i++)
-@@ -524,22 +644,44 @@ static void dark_sheet()
+@@ -524,22 +653,44 @@ static void dark_sheet()
          if (fos_port_battery(&exact) <= DEV_LOW_BATTERY) snprintf(t, sizeof(t), "%s", T("The battery is low. Develop?"));
          else snprintf(t, sizeof(t), TN(n, N_("Develop %d roll?"), N_("Develop %d rolls?")), n);
          if (fos_port_get(FS_CAF) == 1) snprintf(b, sizeof(b), "%s", T(caf_hint));
@@ -487,7 +496,7 @@ index fb78993..d201480 100644
 +        int all = dk_said == DEL_WHOLE;
 +        snprintf(t, sizeof(t), all ? T("Remove roll %03d?") : T("Delete the prints of roll %03d?"), r->number);
 +        ui_ask(dk_sheet.x, t, all ? T("Its pictures are gone already. This takes it off the list.") :
-+               again_loses(dk_sel) ? T(ONLY_ONES) : T("Its RAW files stay on the card, so it can be developed again."),
++               again_loses(dk_sel) ? T(ONLY_ONES) : T(FILES_STAY),
 +               all ? T("Remove") : T("Delete"), 0, T("Keep"), BTN_RED);
 +        return;
 +    }
@@ -499,7 +508,7 @@ index fb78993..d201480 100644
                                N_("Its %d frames, prints and log. They can't come back.")), r->shot);
      /* which part: SET, INFO; then sure? SET */
 -    ui_sheet3(dk_sheet.x, t, which ? T("Prints only keeps the RAW files and the log.") : prints ? T("Its JPEGs in DCIM go too.") : b,
-+    ui_sheet3(dk_sheet.x, t, which ? T("Prints only keeps the RAW files and the log.") : prints ? PRINTS_GO : b,
++    ui_sheet3(dk_sheet.x, t, which ? T(PRINTS_ONLY) : prints ? PRINTS_GO : b,
                which ? T("Prints only") : T("Delete"), which ? T("Whole roll") : 0, which ? T("Cancel") : T("Keep"));
  }
  
@@ -507,7 +516,7 @@ index fb78993..d201480 100644
  void dark_draw()
  {
      int sheet = dk_sheet.x > 0.002f;
-@@ -581,6 +723,7 @@ void dark_draw()
+@@ -581,6 +732,7 @@ void dark_draw()
      ui_damage(y0, y1 + 8);
      if (dk_sheet_drawn) dark_sheet();
  }
@@ -515,7 +524,7 @@ index fb78993..d201480 100644
  
  /* ================================================================ developing */
  
-@@ -605,6 +748,21 @@ void dark_draw()
+@@ -605,6 +757,21 @@ void dark_draw()
  #define BATH_Y   (TRAY_Y + 12)
  #define BATH_W   (TRAY_W - 24)
  #define BATH_H   (TRAY_H - 24)
@@ -537,7 +546,7 @@ index fb78993..d201480 100644
  #define PAPER_W  348
  #define PAPER_H  240
  #define PAPER_X  (TRAY_X + (TRAY_W - PAPER_W) / 2)
-@@ -613,6 +771,7 @@ void dark_draw()
+@@ -613,6 +780,7 @@ void dark_draw()
  #define IMG_H    216
  #define IMG_X    (PAPER_X + (PAPER_W - IMG_W) / 2)
  #define IMG_Y    (PAPER_Y + (PAPER_H - IMG_H) / 2)
@@ -545,7 +554,7 @@ index fb78993..d201480 100644
  #define GHOST_W  (IMG_W / 2)
  #define GHOST_H  (IMG_H / 2)
  #define PAPER_LV 124                    /* white paper under the safelight */
-@@ -620,11 +779,17 @@ void dark_draw()
+@@ -620,11 +788,17 @@ void dark_draw()
  
  /* the prints made, newest on the left */
  #define DRY_Y    368
@@ -563,7 +572,7 @@ index fb78993..d201480 100644
  
  /* the panel */
  #define PANEL_X  444
-@@ -682,6 +847,7 @@ static int file_exists(const char *path)
+@@ -682,6 +856,7 @@ static int file_exists(const char *path)
  static void load_tray_image(const char *path)
  {
      struct fos_print p;
@@ -571,7 +580,7 @@ index fb78993..d201480 100644
      memset(img, 255, IMG_W * IMG_H);
      if (!fos_print_load(path, &p)) return;
      uint8_t lum[FOS_PRINT_COLOURS + 1];
-@@ -690,10 +856,10 @@ static void load_tray_image(const char *path)
+@@ -690,10 +865,10 @@ static void load_tray_image(const char *path)
          lum[i + 1] = (uint8_t) ((p.pal[i][0] * 77 + p.pal[i][1] * 150 + p.pal[i][2] * 29) >> 8);
      for (int y = 0; y < IMG_H; y++)
      {
@@ -584,7 +593,7 @@ index fb78993..d201480 100644
              /* the borders of a portrait frame stay white paper */
              if (sx < p.x0 || sx >= p.x0 + p.w) continue;
              const uint8_t *s = p.px + sy * FOS_PRINT_W + sx;
-@@ -778,9 +944,9 @@ static void next_job()
+@@ -778,9 +953,9 @@ static void next_job()
              char jpeg[160] = "";
              if (dcim_dir[0])
              {
@@ -597,7 +606,7 @@ index fb78993..d201480 100644
              }
              /* developed before (and, by this version, written to DCIM too). A
               * file the battery ran out on (#266) is there but not whole: the
-@@ -868,7 +1034,7 @@ static void next_job()
+@@ -868,7 +1043,7 @@ static void next_job()
              ghost_t = 100000;
              ghost_final = 0;
              dv_made = -1;
@@ -606,7 +615,7 @@ index fb78993..d201480 100644
              dv_dirty |= DV_PANEL;
              if (dev) return;
              snprintf(last_error, sizeof(last_error), "%s", /* i18n: xs */ T("Not enough memory"));
-@@ -882,8 +1048,21 @@ static void next_job()
+@@ -882,8 +1057,21 @@ static void next_job()
              fos_lab_print_path(dm->paths[i], sizeof(dm->paths[i]), cur_roll, i + 1);
              pp[i] = dm->paths[i];
          }
@@ -629,7 +638,7 @@ index fb78993..d201480 100644
          rolls_done++;
          qi++;
          roll_ready = 0;
-@@ -894,6 +1073,11 @@ static void next_job()
+@@ -894,6 +1082,11 @@ static void next_job()
      fos_dev_release();
      fos_port_action(FA_BUSY, 0, 0);
      if (dv_dimmed) { dv_dimmed = 0; fos_port_action(FA_DIM, 0, 0); }
@@ -641,7 +650,7 @@ index fb78993..d201480 100644
  }
  
  static void frame_finished(int ok)
-@@ -932,6 +1116,7 @@ static void frame_finished(int ok)
+@@ -932,6 +1125,7 @@ static void frame_finished(int ok)
      dv_dirty |= DV_PANEL | DV_BAR;
  }
  
@@ -649,7 +658,7 @@ index fb78993..d201480 100644
  /* the battery in the room's own light: the cell, and the percentage where
   * the camera knows it. A roll takes a good while to develop: looked at
   * again every half minute. */
-@@ -955,9 +1140,8 @@ static void room_battery()
+@@ -955,9 +1149,8 @@ static void room_battery()
      }
  }
  
@@ -660,7 +669,7 @@ index fb78993..d201480 100644
      /* the room: dark, the safelight from above */
      fos_vgrad(cv, 0, 0, FOS_W, FOS_H, RAMP_RED, LV12(30), LV12(7));
      fos_text(cv, &fos_font_xs, 24, 26, T("DARKROOM"), SL_TEXT2, OPAQUE, 64);
-@@ -968,12 +1152,33 @@ static void develop_bake()
+@@ -968,12 +1161,33 @@ static void develop_bake()
      /* where the prints go */
      for (int i = 0; i < DRY_N; i++)
          fos_rrect_line(cv, DRY_X0 + i * DRY_STEP - 3, DRY_Y - 3, DRY_W + 6, DRY_H + 6, 2, 1, SL(30), OPAQUE);
@@ -694,7 +703,7 @@ index fb78993..d201480 100644
      rescan();
      total_frames = done_frames = failed_frames = rolls_done = 0;
      jpeg_frames = 0;
-@@ -988,14 +1193,26 @@ void develop_enter(int arg)
+@@ -988,14 +1202,26 @@ void develop_enter(int arg)
      asking_stop = 0;
      stop_sheet.x = stop_sheet.v = 0;
      cur_frame = 0;
@@ -724,7 +733,7 @@ index fb78993..d201480 100644
      if (ghost) memset(ghost, 255, GHOST_W * GHOST_H);
      dv_dirty = ~0;
      bar_drawn = -1;
-@@ -1005,17 +1222,25 @@ void develop_enter(int arg)
+@@ -1005,17 +1231,25 @@ void develop_enter(int arg)
      char dir[64];
      fos_lab_cache_dir(dir, sizeof(dir));
      fos_dev_cache(dir);
@@ -750,7 +759,7 @@ index fb78993..d201480 100644
      fos_port_free(ghost); ghost = 0;
      fos_port_free(img); img = 0;
      fos_port_free(dry); dry = 0;
-@@ -1055,6 +1280,10 @@ void develop_key(int k)
+@@ -1055,6 +1289,10 @@ void develop_key(int k)
              if (finished) ui_go(SCR_PRINTS, nqueue ? queue[0] : 0, GO_FADE);
              break;
          case FK_HOME:
@@ -761,7 +770,7 @@ index fb78993..d201480 100644
              ui_leave();
              break;
      }
-@@ -1062,13 +1291,28 @@ void develop_key(int k)
+@@ -1062,13 +1300,28 @@ void develop_key(int k)
  
  int develop_update(int dt)
  {
@@ -791,7 +800,7 @@ index fb78993..d201480 100644
      if (moving) ui_clobbered = 1;
      tray_t += dt;
      ghost_t += dt;
-@@ -1078,6 +1322,9 @@ int develop_update(int dt)
+@@ -1078,6 +1331,9 @@ int develop_update(int dt)
      /* the work: only once the screen has settled, and not while asking */
      if (!finished && !asking_stop && ui_settled() && stop_sheet.x < 0.002f)
      {
@@ -801,7 +810,7 @@ index fb78993..d201480 100644
          if (!dev) next_job();
          if (dev)
          {
-@@ -1096,8 +1343,8 @@ int develop_update(int dt)
+@@ -1096,8 +1352,8 @@ int develop_update(int dt)
                  dv_dirty |= DV_PANEL;
              }
              /* the latent image on the paper, once the print before it has been seen */
@@ -812,7 +821,7 @@ index fb78993..d201480 100644
              {
                  /* the whole of it, while it can still be read */
                  ghost_final = 1;
-@@ -1146,6 +1393,14 @@ static void room_image(const uint8_t *src, int sw, int half, int x, int y, int w
+@@ -1146,6 +1402,14 @@ static void room_image(const uint8_t *src, int sw, int half, int x, int y, int w
      }
  }
  
@@ -827,7 +836,7 @@ index fb78993..d201480 100644
  /* the paper in the bath, and what is on it: the latent image, faint, or the print */
  static void draw_tray()
  {
-@@ -1173,6 +1428,7 @@ static void draw_row()
+@@ -1173,6 +1437,7 @@ static void draw_row()
      }
      ui_damage(DRY_Y - 4, DRY_Y + DRY_H + 4);
  }
@@ -835,7 +844,7 @@ index fb78993..d201480 100644
  
  /* i18n-fn: md */
  static const char *stage_name()
-@@ -1188,6 +1444,7 @@ static const char *stage_name()
+@@ -1188,6 +1453,7 @@ static const char *stage_name()
      return "";
  }
  
@@ -843,7 +852,7 @@ index fb78993..d201480 100644
  /* s centred at cx, on two lines if it is wider than w: split at its dash
   * (" - "), or else at the last space that fits */
  static void text_lines_c(const struct fos_font *f, int cx, int y, int dy, int w, const char *s, fcol c)
-@@ -1230,6 +1487,8 @@ static void text_lines_c(const struct fos_font *f, int cx, int y, int dy, int w,
+@@ -1230,6 +1496,8 @@ static void text_lines_c(const struct fos_font *f, int cx, int y, int dy, int w,
      fos_text_cfit(cv, f, cx, y + dy, b, c, OPAQUE, 0, w);
  }
  
@@ -852,7 +861,7 @@ index fb78993..d201480 100644
  /* how long is left, as the panel says it */
  static void develop_eta(char *buf, int size)
  {
-@@ -1251,6 +1510,7 @@ static int bar_now()
+@@ -1251,6 +1519,7 @@ static int bar_now()
      return total_frames > 0 ? (int) (((int64_t) done_frames * 1000 + p) * w / ((int64_t) total_frames * 1000)) : 0;
  }
  
@@ -860,7 +869,7 @@ index fb78993..d201480 100644
  static void draw_bar()
  {
      const int x = PANEL_X + 12, w = PANEL_W - 24;
-@@ -1304,18 +1564,23 @@ static void draw_panel()
+@@ -1304,18 +1573,23 @@ static void draw_panel()
  static void develop_hints()
  {
      ui_bg_restore(0, HINTS_Y - 8, FOS_W, FOS_H - HINTS_Y + 8);
@@ -886,7 +895,7 @@ index fb78993..d201480 100644
          x += ui_keycap(x, base, FOS_KEY_INFO) + 8;
          const char *dim = dv_dimmed ? T("Any button: screen back") : T("Dim the screen"), *keep = T("Keep the camera on");
          const struct fos_font *f = &fos_font_sm;
-@@ -1330,6 +1595,8 @@ static void develop_hints()
+@@ -1330,6 +1604,8 @@ static void develop_hints()
      ui_damage(HINTS_Y - 8, FOS_H);
  }
  
@@ -895,7 +904,7 @@ index fb78993..d201480 100644
  void develop_draw()
  {
      if (ui_clobbered)
-@@ -1352,6 +1619,9 @@ void develop_draw()
+@@ -1352,6 +1628,9 @@ void develop_draw()
      if (bar_now() != bar_drawn) dv_dirty |= DV_BAR;
      int what = dv_dirty;
      dv_dirty = 0;
@@ -905,7 +914,7 @@ index fb78993..d201480 100644
      if (what & DV_TRAY) draw_tray();
      if (what & DV_ROW) draw_row();
      if (what & DV_PANEL) draw_panel();
-@@ -1364,6 +1634,9 @@ void develop_draw()
+@@ -1364,6 +1643,9 @@ void develop_draw()
  
  /* ================================================================ the prints */
  
@@ -915,7 +924,7 @@ index fb78993..d201480 100644
  /* While a print is up the palette is the print's own: entries 1..240 its
   * colours, the overlay drawn with the fixed ones (PX_*). Changing what is
   * shown goes through black, so the screen never shows one picture in
-@@ -1569,6 +1842,9 @@ void prints_key(int k)
+@@ -1569,6 +1851,9 @@ void prints_key(int k)
      if (pv_state == PV_NONE)
      {
          if (k == FK_SET) ui_go(SCR_DARK, 0, GO_FADE);
@@ -925,7 +934,7 @@ index fb78993..d201480 100644
          else if (k == FK_MENU || k == FK_PLAY) { if (pv_alone) ui_leave(); else ui_go(SCR_HOME, HOME_DARK, GO_FADE); }
          return;
      }
-@@ -1620,7 +1896,11 @@ void prints_key(int k)
+@@ -1620,7 +1905,11 @@ void prints_key(int k)
                  }
                  else
                  {
@@ -937,7 +946,7 @@ index fb78993..d201480 100644
                      pv_info = 1;
                      pv_info_t = 0;
                  }
-@@ -1654,6 +1934,9 @@ void prints_key(int k)
+@@ -1654,6 +1943,9 @@ void prints_key(int k)
              pv_go(NEXT_BACK);
              break;
          case FK_HOME:
@@ -947,7 +956,7 @@ index fb78993..d201480 100644
              pv_go(NEXT_BACK);
              break;
      }
-@@ -1850,3 +2133,4 @@ void prints_draw()
+@@ -1850,3 +2142,4 @@ void prints_draw()
      }
      ui_damage_all();
  }
