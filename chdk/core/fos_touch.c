@@ -324,11 +324,13 @@ const char *ui_key_name(int key)
 static int is_arrow(int key) { return key >= FK_LEFT && key <= FK_DOWN; }
 
 #define KEY_H 28
+/* in bold letters of the size they have on every camera: four of them have to fit with their words */
+#define CAP_FONT FOS_BIG(fos_font_md, fos_font_mdb_fine)
 int ui_key_w(int key)
 {
     if (!key) return 0;
     if (is_arrow(key)) return KEY_H + 4;
-    return fos_text_w(&fos_font_md, ui_key_name(key), 0) + 16 + (key == KEY_STAR ? 18 : 0);
+    return fos_text_w(&CAP_FONT, ui_key_name(key), 0) + 16 + (key == KEY_STAR ? 18 : 0);
 }
 
 int ui_key(int x, int cy, int key, fcol c)
@@ -338,7 +340,7 @@ int ui_key(int x, int cy, int key, fcol c)
     fos_rrect_line(cv, x, cy - KEY_H / 2, w, KEY_H, 7, 2, c, 150);
     static const uint8_t dirs[] = { [FK_LEFT] = 2, [FK_RIGHT] = 0, [FK_UP] = 3, [FK_DOWN] = 1 };
     if (is_arrow(key)) fos_tri(cv, x + w / 2, cy, 9, dirs[key], c, OPAQUE);
-    else fos_text(cv, &fos_font_md, x + 8, cy + 7, ui_key_name(key), c, OPAQUE, 0);
+    else fos_text(cv, &CAP_FONT, x + 8, cy + 7, ui_key_name(key), c, OPAQUE, 0);
     if (key == KEY_STAR) fos_tri(cv, x + w - 17, cy, 8, 1, c, OPAQUE);
     return w;
 }

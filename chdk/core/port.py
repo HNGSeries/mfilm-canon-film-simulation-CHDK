@@ -82,14 +82,6 @@ if "exmem" in C:
                 s += f"override OPT_CHDK_IN_EXMEM=1\nMEMISOSTART={C['ram'] - skip - size - 32:#x}\n"
         write(path, s)
 
-# Where Canon is told to load its palette, where CHDK's port does not say (cameras.py, mf_screen8.inc)
-if "palette_control" in C:
-    stubs = read(f"{SUB}/stubs_min.S")
-    if not re.search(r"^DEF\(palette_control\b", stubs, re.M):
-        if not re.search(rf"^DEF\(active_palette_buffer,\s*0x{C['palette_control']:X}\+0x8\)", stubs, re.M | re.I):
-            sys.exit(f"FAIL: {SUB}/stubs_min.S: active_palette_buffer is not palette_control + 8")
-        write(f"{SUB}/stubs_min.S", stubs.rstrip("\n") + f"\n\nDEF(palette_control, 0x{C['palette_control']:X})   // {MARK}: a guess, 8 before active_palette_buffer\n")
-
 # The sharp screen (mf_screen.c): a layer of 720 x 480 of M-Film's own instead of CHDK's of half that
 if C["screen"] == "rgba" and cam != "g7x2":
     edit(f"platform/{cam}/lib.c",

@@ -406,18 +406,24 @@ void *ck_vid_get_bitmap_fb(void);
 static uint32_t palette[7][256], palette_canon[7][256], in_use[256];
 static uint8_t canons[240][720];        /* what Canon has on its screen */
 static volatile int asked;
-void *ck_vid_get_bitmap_active_palette(void) { return ck_bitmap_buffer[0] ? palette[ck_active_palette_buffer] : NULL; }
+#ifdef MF_PALETTE_CANON                 /* one place for all of them, and the screen does not take what is put there */
+#define PAL 0
+#else
+#define PAL ck_active_palette_buffer
+#endif
+void *ck_vid_get_bitmap_active_palette(void) { return ck_bitmap_buffer[0] ? palette[PAL] : NULL; }
 void *ck_vid_get_bitmap_fb(void) { return buffer[0]; }
 void ck_vid_bitmap_refresh(void) { ++asked; }
 static void canon_draws(void) {
     int b = !ck_active_bitmap_buffer;
     for (int y = 0; y < 240; ++y) memcpy(buffer[b] + y * BSTRIDE, canons[y], 720);
     ck_active_bitmap_buffer = b;
-    if (getenv("SIM_NOFLAG")) memcpy(in_use, palette_canon[ck_active_palette_buffer], sizeof(in_use));     /* it is something else */
-    else {
-        if (ck_palette_control) memcpy(in_use, palette[ck_active_palette_buffer], sizeof(in_use));
-        ck_palette_control = 0;
-    }
+#ifdef MF_PALETTE_CANON
+    memcpy(in_use, palette_canon[ck_active_palette_buffer], sizeof(in_use));
+#else
+    if (ck_palette_control) memcpy(in_use, palette[ck_active_palette_buffer], sizeof(in_use));
+#endif
+    ck_palette_control = 0;
     ++refreshes;
 }
 static void *canon_task(void *a) {
@@ -437,6 +443,10 @@ static void canon_on(void) {
         for (int i = 1; i < 256; ++i)
             palette[k][i] = palette_canon[k][i] = i == 255 ? SOLID << 24 : (i % 9 ? SOLID : SOLID / 3) << 24 |
                 (uint32_t)(i * 37 % 256) << 16 | (uint32_t)(i * 11 % 64 & 63) << 8 | (uint32_t)(-(i * 7 % 64) & 255);
+#ifdef MF_PALETTE_CANON                 /* those that the camera's log has (2026-12-30) */
+    static const struct { uint8_t at; uint32_t is; } known[] = { { 1, 0xFF0000 }, { 2, 0xF60000 }, { 15, 0x8B0000 }, { 128, 0x80B84F } };
+    for (int k = 0; k < 7; ++k) for (int i = 0; i < 4; ++i) palette[k][known[i].at] = palette_canon[k][known[i].at] = SOLID << 24 | known[i].is;
+#endif
     memcpy(in_use, palette[0], sizeof(in_use));
     for (int i = 0; i < 14; ++i)
         for (int y = 0; y < 12; ++y) {
@@ -451,18 +461,22 @@ static void canon_on(void) {
 /* Canon goes to its menu, or back: another palette, all of the screen drawn */
 static void canon_goes(int menu) {
     ck_active_palette_buffer = menu ? 2 : 0;
-    if (!getenv("SIM_NOFLAG")) ck_palette_control = 1;
+#ifdef MF_PALETTE_CANON
+    memcpy(palette[0], palette_canon[ck_active_palette_buffer], sizeof(palette[0]));
+#else
+    ck_palette_control = 1;
+#endif
     ck_vid_bitmap_refresh();
 }
 /* the screen as Canon had it: its own signs, in its own colours */
 static int canon_whole(void) {
-    int bad = memcmp(palette[ck_active_palette_buffer], palette_canon[ck_active_palette_buffer], 1024) != 0;
+    int bad = memcmp(palette[PAL], palette_canon[ck_active_palette_buffer], 1024) != 0;
 #ifdef SIM_FREE                         /* those that are free may have ours */
     bad = 0;
-    for (int i = 0; i < 256; ++i) bad += (i < SIM_FREE || i >= SIM_FREE + 14) && palette[ck_active_palette_buffer][i] != palette_canon[ck_active_palette_buffer][i];
+    for (int i = 0; i < 256; ++i) bad += (i < SIM_FREE || i >= SIM_FREE + 14) && palette[PAL][i] != palette_canon[ck_active_palette_buffer][i];
 #endif
     for (int y = 0; y < 240; ++y) bad += memcmp(buffer[ck_active_bitmap_buffer] + y * BSTRIDE, canons[y], 720) != 0;
-    return !bad && !memcmp(in_use, palette[ck_active_palette_buffer], sizeof(in_use));
+    return !bad && !memcmp(in_use, palette[PAL], sizeof(in_use));
 }
 static uint32_t colour(int i) {         /* as the screen shows a number: how solid << 24 | RGB */
     uint32_t e = in_use[i];

@@ -18,7 +18,6 @@ keys    KEYS_MASK2, where CHDK's is not right for us: the keys the camera does n
         PLAYBACK has to be one of them, and the power button none
 ram     one past the end of the camera's memory
 jpeg    it writes no RAW: a frame is Canon's JPEG
-palette_control  where Canon is told to load its palette, where CHDK's port does not have it
 """
 import sys
 
@@ -50,7 +49,7 @@ CAMERAS = {
     # port of CHDK's takes EXMEM on a DIGIC 4+ IXUS, and the first M-Film that did hung the camera (or something else
     # did, as it played a picture). So the core is in Canon's heap and nothing is taken at start; what a develop needs is
     # borrowed while M-Film is open (MF_BORROW in mf_camera.h).
-    "ixus185_elph185": dict(name="IXUS-185", fw={"100a": ["100a"]}, screen="palette", jpeg=1, palette_control=0x5FEC),
+    "ixus185_elph185": dict(name="IXUS-185", fw={"100a": ["100a"]}, screen="palette", jpeg=1),
 }
 
 

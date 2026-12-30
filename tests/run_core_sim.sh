@@ -113,8 +113,8 @@ ixus185_elph185/classic    fast SIM=         classic
 ixus185_elph185/looks      fast SIM=         looks
 ixus185_elph185/many       fast SIM=         many
 ixus185_elph185/days       fast SIM=         days
-ixus185_elph185/near       fast SIM_NOFLAG=1 plain
-ixus185_elph185/near-looks san  SIM_NOFLAG=1 looks
+ixus185_elph185/solid      fast SIM_SOLID=3 plain
+ixus185_elph185/san-looks  san  SIM=         looks
 ixus185_elph185/famode     fast SIM_NOFIRMUP=1 plain
 ixus185_elph185/little     fast SIM_CANON=900 plain"
 

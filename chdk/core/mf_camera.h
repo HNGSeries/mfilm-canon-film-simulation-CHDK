@@ -185,10 +185,11 @@
 #define MF_TOUCH            0
 #define MF_PALETTE          0x03
 #define MF_PALETTES_FREE    0
-#define MF_PALETTE_GUESS    1           /* palette_control and MF_PALETTE are guesses (mf_screen8.inc) */
+#define MF_PALETTE_CANON    1           /* its own colours cannot be loaded; MF_PALETTE is a guess (mf_screen8.inc) */
 #undef  MF_FRAME_JPEG
 #define MF_FRAME_JPEG       1
 #define MF_KEY_OPEN         KEY_ERASE           /* "auto zoom", bottom left. Canon's erase is UP */
+#define FOS_BIGUI                       /* 320 x 240 points on 2.7 inches, as the EOS 1100D has: larger letters */
 #undef  MF_BORROW
 #define MF_BORROW           1
 #undef  MF_TEST_LOG

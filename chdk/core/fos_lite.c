@@ -40,7 +40,8 @@ void lite_keys(const struct lite_key *k, int n)
 {
     const struct fos_font *f = &fos_font_s23;
     int w[6], all;
-    for (;; f = &fos_font_mdb)
+    const struct fos_font *less = &fos_font_mdb_fine;
+    for (;; f = less)
     {
         all = 0;
         for (int i = 0; i < n; i++)
@@ -49,7 +50,7 @@ void lite_keys(const struct lite_key *k, int n)
             if (w[i] < 92) w[i] = 92;
             all += w[i];
         }
-        if (all <= FOS_W - 20 || f == &fos_font_mdb) break;
+        if (all <= FOS_W - 20 || f == less) break;
     }
     int over = all - (FOS_W - 20), red = 0;
     for (int i = 0; i < n; i++) red |= FC_RAMP(k[i].c) == RAMP_RED;     /* the darkroom's lamp is on: nothing grey */
@@ -75,6 +76,7 @@ static void bar_box(int x, int y, int w, int h, uint8_t ix)
     }
 }
 
+#define BAR_FONT FOS_BIG(fos_font_md, fos_font_mdb_fine)
 void lite_photo_bar(const char *name, const char *info, const struct lite_key *k, int n)
 {
     int y = FOS_H - LITE_BAR, x = FOS_W - 10;
@@ -83,18 +85,18 @@ void lite_photo_bar(const char *name, const char *info, const struct lite_key *k
     {
         static const uint8_t inks[] = { PX_WHITE, PX_AMBER, PX_RED };
         const char *cap = ui_key_name(k[n].key);
-        int ink = inks[k[n].c], cw = fos_text_w(&fos_font_md, cap, 0) + 14, lw = fos_text_w(&fos_font_s23, k[n].label, 0);
+        int ink = inks[k[n].c], cw = fos_text_w(&BAR_FONT, cap, 0) + 14, lw = fos_text_w(&fos_font_s23, k[n].label, 0);
         int w = cw + lw + 37;
         x -= w;
         ui_spot(x, FOS_H - LITE_FOOT, w, LITE_FOOT, k[n].key);          /* higher than it looks, for a finger */
         bar_box(x + 14, y + 13, cw, 30, ink);
-        ui_photo_ink(&fos_font_md, x + 14 + cw / 2, y + 35, cap, ink);
+        ui_photo_ink(&BAR_FONT, x + 14 + cw / 2, y + 35, cap, ink);
         ui_photo_ink(&fos_font_s23, x + 23 + cw + lw / 2, y + 36, k[n].label, ink);
     }
     x -= 10;
-    int nw = fos_text_w(&fos_font_s23, name, 0), iw = fos_text_w(&fos_font_md, info, 0);
-    ui_photo_text(24 + nw <= x ? &fos_font_s23 : &fos_font_mdb, 24, y + 36, name, 0, 0);
-    if (24 + nw + 14 + iw <= x) ui_photo_text(&fos_font_md, 24 + nw + 14, y + 36, info, 0, 0);
+    int nw = fos_text_w(&fos_font_s23, name, 0), iw = fos_text_w(&BAR_FONT, info, 0);
+    ui_photo_text(24 + nw <= x ? &fos_font_s23 : &fos_font_mdb_fine, 24, y + 36, name, 0, 0);
+    if (24 + nw + 14 + iw <= x) ui_photo_text(&BAR_FONT, 24 + nw + 14, y + 36, info, 0, 0);
 }
 
 /* The row the keys are on is amber all over, with black letters: a thin line beside it is not seen on a small
@@ -900,8 +902,8 @@ static void lite_home_draw(void)
             case DO_SETTINGS: title = T("Settings"); sub = T("Look, viewfinder, prints"); break;
         }
         row_ground(ROW_X, y + 2, FOS_W - 12 - ROW_X, ROW_H - 4, i == row, id);
-        ui_text_in(f, ROW_X + 24, y + 38, title, on(C_TEXT), OPAQUE, FOS_W - ROW_X - 52);
-        fos_text_fit(cv, &fos_font_md, ROW_X + 24, y + 63, sub, on(SOFT), OPAQUE, 0, FOS_W - ROW_X - 52);
+        ui_text_in(f, ROW_X + 24, y + FOS_BIG(38, 35), title, on(C_TEXT), OPAQUE, FOS_W - ROW_X - 52);
+        fos_text_fit(cv, &fos_font_md, ROW_X + 24, y + FOS_BIG(63, 66), sub, on(SOFT), OPAQUE, 0, FOS_W - ROW_X - 52);
         ui_spot(ROW_X - 14, y, FOS_W - ROW_X + 14, ROW_H, id);
     }
     lit = 0;
@@ -989,7 +991,7 @@ static void lite_roll_draw(void)
     {
         y += i ? 38 : 48;
         snprintf(b, sizeof(b), "%d", ui_roll.recent[i].no);
-        fos_text(cv, &fos_font_s23, INFO_X, y, b, C_TEXT, OPAQUE, 0);
+        fos_text(cv, &FOS_BIG(fos_font_s23, fos_font_lg), INFO_X, y, b, C_TEXT, OPAQUE, 0);
         fos_text(cv, &fos_font_md, INFO_X + 74, y, ui_roll.recent[i].time, C_TEXT, OPAQUE, 0);
         snprintf(b, sizeof(b), "f/%s", ui_roll.recent[i].fstop);
         fos_text(cv, &fos_font_md, INFO_X + 180, y, b, SOFT, OPAQUE, 0);
@@ -1110,11 +1112,11 @@ static void roll_row(int k, int y)
     if (wait && waiting > 1) box(y, 1, marks[i]);
     if (wait) snprintf(b, sizeof(b), T(dk_due(i) == 1 ? "%d frame" : "%d frames"), dk_due(i));
     else snprintf(b, sizeof(b), T(r->developed == 1 ? "%d print" : "%d prints"), r->developed);
-    int w = fos_text_r(cv, &fos_font_s23, FOS_W - 28, y + 47, b, on(wait ? C_TEXT : SOFT), OPAQUE, 0);
-    fos_text_fit(cv, &fos_font_lg, x, y + 35, dk_name(i), on(C_TEXT), OPAQUE, 0, FOS_W - 48 - w - x);
+    int w = fos_text_r(cv, &FOS_BIG(fos_font_s23, fos_font_lg), FOS_W - 28, y + 47, b, on(wait ? C_TEXT : SOFT), OPAQUE, 0);
+    fos_text_fit(cv, &FOS_BIG(fos_font_lg, fos_font_b32), x, y + FOS_BIG(35, 34), dk_name(i), on(C_TEXT), OPAQUE, 0, FOS_W - 48 - w - x);
     if (r->in_camera) snprintf(b, sizeof(b), T("Roll %d, in the camera"), r->number);
     else snprintf(b, sizeof(b), T("Roll %d, %s"), r->number, dk_date(i));
-    fos_text_fit(cv, &fos_font_md, x, y + 62, b, on(SOFT), OPAQUE, 0, FOS_W - 48 - w - x);
+    fos_text_fit(cv, &fos_font_md, x, y + FOS_BIG(62, 65), b, on(SOFT), OPAQUE, 0, FOS_W - 48 - w - x);
 }
 
 static void lite_dark_draw(void)
@@ -1250,13 +1252,13 @@ static void set_row(int i, int y)
 {
     char b[96];
     int n = st_options(i), w = 0;
-    if (n) w = fos_text_r(cv, &fos_font_s23, FOS_W - 28, y + 42, st_option(i, st_at(i), b, sizeof(b)), on(SOFT), OPAQUE, 0);
+    if (n) w = fos_text_r(cv, &FOS_BIG(fos_font_s23, fos_font_lg), FOS_W - 28, y + 42, st_option(i, st_at(i), b, sizeof(b)), on(SOFT), OPAQUE, 0);
     else if (!st_action(i))
     {
         ui_chevron(FOS_W - 36, y + li.h / 2, 0, 9, on(SOFT), OPAQUE);
-        w = 34 + fos_text_r(cv, &fos_font_s23, FOS_W - 62, y + 42, st_value(i, b, sizeof(b)), on(SOFT), OPAQUE, 0);
+        w = 34 + fos_text_r(cv, &FOS_BIG(fos_font_s23, fos_font_lg), FOS_W - 62, y + 42, st_value(i, b, sizeof(b)), on(SOFT), OPAQUE, 0);
     }
-    fos_text_fit(cv, &fos_font_lg, 48, y + 43, st_label(i), on(C_TEXT), OPAQUE, 0, FOS_W - 96 - w);
+    fos_text_fit(cv, &FOS_BIG(fos_font_lg, fos_font_b32), 48, y + 43, st_label(i), on(C_TEXT), OPAQUE, 0, FOS_W - 96 - w);
 }
 
 static void option_row(int i, int y)
