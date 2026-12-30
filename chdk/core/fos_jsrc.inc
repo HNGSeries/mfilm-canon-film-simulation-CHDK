@@ -7,8 +7,8 @@
  * 4 x 4 quarters, straight from its coefficients: a quarter's mean has a share of only those whose frequencies are 0
  * or odd both ways (the even ones are as much above as below the mean there), 25 of the 64, and those are summed as
  * they come out of the Huffman decoder. So a 5152 x 3864 picture becomes 1288 x 966 "cells" of 4 x 4 pixels, which
- * are summed into the 720 x 480 print as the RAW's samples are. A cell's colour is turned from YCbCr into linear sRGB
- * (it is in sRGB's curve, as Canon wrote it) before it is added.
+ * are summed into the 720 x 480 print as the RAW's samples are. A cell's colour is turned from YCbCr into the scene's
+ * linear sRGB, Canon's tone curve taken out (js_scene), before it is added.
  *
  * What the JPEG has is what Canon made of the picture: its white balance, colours, curve and sharpening, in 8 bits,
  * with the highlights cut at white. The film is put on that; it can not be as it is on a RAW.
@@ -46,7 +46,10 @@ struct js
     uint16_t *colmap, *rowmap;          /* a cell's column / row -> the print's line along it, or JS_NONE */
     int sh;                             /* a cell's linear value >> this into the sums, so that they can not wrap */
     int16_t q[3][16];                   /* this MCU's quarters, per component: (2 v) rows of (2 h) */
-    uint16_t lin[1024];                 /* sRGB, 4 x its 8 bits -> linear, 4096 = 1.0 */
+    /* by a JPEG's value, 4 x its 8 bits; 4096 = white: */
+    uint16_t scene[1024];               /* the scene's light (js_scene) */
+    uint16_t srgb[1024];                /* what sRGB says it is */
+    uint16_t gain[1024];                /* the one over the other, 4096 = 1, never more */
 };
 
 static const uint8_t js_zz[64] = {      /* zigzag -> natural (row * 8 + column) */
@@ -138,6 +141,16 @@ static void js_exif(struct fos_dev *d, unsigned at, int len)
 #undef JS16
 #undef JS32
 }
+
+/* What the scene was behind a JPEG's value, 4096 = white, at every eighth of its 255 steps. sRGB alone made linear
+ * is not it: the camera has lifted the middle by a stop and a half and pressed the highlights together, and the film
+ * does that again, for grey whites and hard shadows. This is the way back, from five frames that have both a RAW and
+ * the camera's own JPEG (a5000 _DSC5509-5511 and 5517, EOS 5D Mark II: their curves are the same to a tenth).
+ * A colour goes a quarter by its three values each, which reddens bright skin, and three quarters by its luma, which
+ * keeps the camera's colours: Canon's red to green is then a tenth of a stop from its RAW's, and not a quarter. */
+static const uint16_t js_scene[33] = {
+    0, 11, 24, 42, 59, 77, 94, 114, 135, 159, 183, 207, 232, 260, 290, 321, 357, 396, 437, 482, 532, 586, 646, 714, 794,
+    889, 1008, 1163, 1377, 1690, 2178, 2947, 4096 };
 
 /* the markers up to the scan, read where they are in the file */
 static int js_headers(struct fos_dev *d, struct js *j, unsigned *scan_at)
@@ -285,9 +298,13 @@ static int js_maps(struct fos_dev *d, struct js *j)
     while ((most_r * most_c * 4096) >> j->sh > 65535) j->sh++;
     for (int i = 0; i < 1024; i++)
     {
-        float v = i >= 1020 ? 1 : i / 1020.0f;         /* 4 x 255 is white */
-        v = v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f);
-        j->lin[i] = (uint16_t) (v * 4096 + 0.5f);
+        int at = i >= 1020 ? 1024 : i * 1024 / 1020, k = at >> 5, f = at & 31;      /* 4 x 255 is white */
+        int v = at == 1024 ? 4096 : (js_scene[k] * (32 - f) + js_scene[k + 1] * f + 16) >> 5;
+        float c = i >= 1020 ? 1 : i / 1020.0f;
+        int l = (int) ((c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f)) * 4096 + 0.5f);
+        j->scene[i] = (uint16_t) v;
+        j->srgb[i] = (uint16_t) l;
+        j->gain[i] = (uint16_t) (v >= l ? 4096 : v * 4096 / l);
     }
     return 1;
 }
@@ -470,9 +487,10 @@ static __attribute__((noinline)) void js_row(struct fos_dev *d, struct js *j, in
                 if (d->rows_axis_x) { px = j->rowmap[cy]; py = j->colmap[cx]; }
                 else { px = j->colmap[cx]; py = j->rowmap[cy]; }
                 uint16_t *o = sums + 3 * (py * FOS_PRINT_W + px);
-                o[0] = (uint16_t) (o[0] + (j->lin[r] >> sh));
-                o[1] = (uint16_t) (o[1] + (j->lin[g] >> sh));
-                o[2] = (uint16_t) (o[2] + (j->lin[b] >> sh));
+                const int k = j->gain[yy];
+                o[0] = (uint16_t) (o[0] + ((j->scene[r] + 3 * (j->srgb[r] * k >> 12)) >> 2 >> sh));
+                o[1] = (uint16_t) (o[1] + ((j->scene[g] + 3 * (j->srgb[g] * k >> 12)) >> 2 >> sh));
+                o[2] = (uint16_t) (o[2] + ((j->scene[b] + 3 * (j->srgb[b] * k >> 12)) >> 2 >> sh));
             }
         }
     }
@@ -519,6 +537,23 @@ static int js_open(struct fos_dev *d)
     return 1;
 }
 
+/* A JPEG under 2880 pixels wide (Canon's M2 and S) has fewer cells than the print has lines: those that got none have
+ * their neighbour's */
+static void js_fill(struct fos_dev *d)
+{
+    const uint16_t *nx = d->rows_axis_x ? d->ne_r : d->ne_c, *ny = d->rows_axis_x ? d->ne_c : d->ne_r;
+    const int w = d->ow, h = d->oh;
+    uint16_t *s = (uint16_t *) d->sums + 3 * d->ox0;
+    int fx = 0, fy = 0;                 /* the first that has one */
+    while (fx < w - 1 && !nx[fx]) fx++;
+    while (fy < h - 1 && !ny[fy]) fy++;
+    for (int y = fy; y < h; y++)
+        for (int x = 0; x < w && ny[y]; x++)
+            if (!nx[x]) memcpy(s + 3 * (y * FOS_PRINT_W + x), s + 3 * (y * FOS_PRINT_W + (x < fx ? fx : x - 1)), 6);
+    for (int y = 0; y < h; y++)
+        if (!ny[y]) memcpy(s + 3 * y * FOS_PRINT_W, s + 3 * (y < fy ? fy : y - 1) * FOS_PRINT_W, w * 6);
+}
+
 /* ST_DECODE: a row of MCUs at a time; 1 when the picture is all in */
 static int js_decode(struct fos_dev *d)
 {
@@ -543,6 +578,7 @@ static int js_decode(struct fos_dev *d)
             if (!n) { s[0] = s[1] = s[2] = 0; continue; }
             for (int k = 0; k < 3; k++) s[k] = (uint16_t) ((s[k] * recip[n] + 32768) >> 16);
         }
+    js_fill(d);
     /* MEAN16 is 4 x the mean, black 0, and a mean of 4096 >> sh is white */
     d->black16 = 0;
     d->clip = 4096;
