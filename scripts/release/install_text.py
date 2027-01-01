@@ -25,6 +25,7 @@ RING = "RING FUNC."
 # fi2       CHDK's build of it has a PS.FI2, for Canon's "Firm Update..."
 # tried     the firmware, or more than one, that testers have said M-Film works with on a real one
 # secs      a small print: measured on the G7 X Mark II, G16 and G15, a guess for the others (MF_MS_S in mf_camera.h)
+# jpeg      it writes no RAW: M-Film develops its JPEGs, the small print only (cameras.py, MF_FRAME_JPEG)
 CAMERA = {
     "g7x2": dict(name="PowerShot G7 X Mark II", key=("WI-FI", "Wi-Fi"), alt="Wi-Fi", second="the button beside the lens ring (\"RING\" on the screen)", secs=15),
     "g7x": dict(name="PowerShot G7 X", key=("WI-FI", "the Wi-Fi button"), second=f"{RING} (\"RING\" on the screen)", secs=15, fi2=False, tried="100d"),
@@ -36,6 +37,8 @@ CAMERA = {
     "sx50hs": dict(name="PowerShot SX50 HS", key=("S", S_KEY), alt=S_KEY, second="DISP.", secs=11),
     "g12": dict(name="PowerShot G12", key=("S", S_KEY), alt=S_KEY, second="DISP.", prints="*", secs=13, fat16=True),
     "s95": dict(name="PowerShot S95", key=("S", S_KEY), alt=S_KEY, second="DISP.", secs=13, fat16=True),
+    "ixus185_elph185": dict(name="IXUS 185", key=("A.ZOOM", "the Auto Zoom button"), alt="the PLAYBACK button",
+                            second="the Auto Zoom button (\"A.ZOOM\" on the screen)", secs=20, jpeg=True),
 }
 
 
@@ -69,7 +72,7 @@ def values(cam, version, git):
     lite_first, touch = h["MF_KIND"] == "CAMERA_LOW_RAM", h["MF_TOUCH"] == "1"
     v = {"VERSION": version, "STAGE": stage, "GIT": git, "NAME": c["name"],
          "START": item(f'Turn the camera on. "M-FILM {c["key"][0]}" shows for 3 seconds. Press {c["key"][1].rstrip(".")}.', "e) "),
-         "SECONDS": str(c["secs"]), "SOURCE": git if re.fullmatch("[0-9a-f]{7,40}", git) else "main"}      # as it was when this was built
+         "SOURCE": git if re.fullmatch("[0-9a-f]{7,40}", git) else "main"}      # as it was when this was built
     v["LINE"] = "=" * len(f"M-Film {version} {stage} (build {git}) for the Canon {c['name']}")
 
     if stage == "Full":
@@ -80,7 +83,8 @@ def values(cam, version, git):
         v["BETA"] = "\n" + fill(
             f"THIS IS A BETA. It has run on a computer that plays the part of the {c['name'].replace('PowerShot ', '')}; nobody has said yet that it works on a real one. "
             "Use a spare SD card, copy your pictures off it first, and use it at your own risk. The log file below is how we see what happened.") + "\n"
-    v["ONLY"] = {"g7x2": " with firmware 1.01 (1.01a or 1.01b)."}.get(cam, " with firmware " + ", ".join(written(f) for f in all_fw[:-1]) + f" or {written(all_fw[-1])}.")
+    v["ONLY"] = {"g7x2": " with firmware 1.01 (1.01a or 1.01b)."}.get(cam, " with firmware " + (
+        ", ".join(written(f) for f in all_fw[:-1]) + " or " if len(all_fw) > 1 else "") + f"{written(all_fw[-1])}.")
     v["OTHERS"] = " Other PowerShots have\na zip of their own:\n\n    " + RELEASES if cam != "g7x2" else (
         " Other PowerShots have\na zip of their own; for a G7 X Mark II with firmware 1.10 or 1.20 there is only\nM-Film 0.1.2 Beta:\n\n    "
         + RELEASES + "\n    " + RELEASES + "/tag/v0.1.2-beta")
@@ -127,11 +131,25 @@ def values(cam, version, git):
             item("Copy everything in this zip to the top level of the card. Afterwards DISKBOOT.BIN and the MFILM folder lie there, not in a folder of their own.", "a) "),
             item("To update: the same; replace the files. Rolls and prints stay.", "b) ")])
         v["BLINKS"] = ""
-    v["CANON"] = ", Touch Operation on" if touch else ""
+    canon = ", Touch Operation on" if touch else ""
+    if c.get("jpeg"):
+        v["MENU"] = item(f"Canon's menu: the largest JPEG (L) at the finest quality, File Numbering Continuous{canon}. This camera writes "
+                         "no RAW: M-Film develops its JPEGs. Shoot in P.", "d) ")
+        v["DEVELOP"] = item("Load a film, shoot, then Darkroom > develop. Prints are JPEG files in MFILM/PRINTS/<day>/ on the card. Your own "
+                            "pictures are only read.")
+        v["SIZES"] = item(f"Prints are Small (720 x 480), about {c['secs']} s a frame. A JPEG gives less to work with than a RAW: "
+                          "no Medium or Large here, and bright skies stay as the camera clipped them.")
+    else:
+        v["MENU"] = item(f"Canon's menu: image quality RAW or RAW + JPEG, File Numbering Continuous{canon}. Shoot in P, Tv, Av or M.", "d) ")
+        v["DEVELOP"] = item("Load a film, shoot, then Darkroom > develop. Prints are JPEG files in MFILM/PRINTS/<day>/ on the card. Your RAW "
+                            "files are only read.")
+        v["SIZES"] = item(f"Settings > Print size: Small (about {c['secs']} s a frame), Medium, Large.")
     v["FINGER"] = "; a finger does the same" if touch else ""
     keys = f"SET does what is amber, MENU goes back, {c['second']} is the second button, {c.get('prints', 'PLAYBACK')} shows the prints."
     if cam == "s110":
         keys += f" {RING} opens M-Film only while the camera is ready to shoot; MENU on the first page closes it."
+    if cam == "ixus185_elph185":            # one button opens M-Film and is the second button in it, as on the S110
+        keys += " MENU on the first page closes M-Film."
     else:
         keys += f" {c['key'][0].replace('WI-FI', 'Wi-Fi')} opens and closes M-Film."
     v["KEYS"] = item(keys)

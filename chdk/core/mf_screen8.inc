@@ -22,8 +22,74 @@
 extern char *bitmap_buffer[];           /* two; Canon shows one and may go over to the other */
 extern int active_bitmap_buffer;
 extern int active_palette_buffer;       /* Canon has a palette for shooting, one for its menus ... */
+#ifndef MF_PALETTE_CANON
 extern char palette_control;
+#endif
+
 extern void vid_bitmap_refresh(void);
+
+/* Canon is told to load the palette again. Nobody has found where the IXUS 185 is told so (CHDK's port has no
+ * palette_control). Where the other DIGIC 4+ IXUS have it, 8 before active_palette_buffer, a 1 is put back to 0 at
+ * once, but the screen keeps Canon's colours (seen on the camera, 2026-12-30). So there M-Film leaves the palette
+ * alone and draws in Canon's own colours: MF_PALETTE_CANON. */
+#ifdef MF_PALETTE_CANON
+#define our_own 0
+#define reload_palette() ((void)0)
+#else
+#define our_own 1
+static void reload_palette(void) { palette_control = 1; }
+#endif
+
+/* How a solid colour is marked in Canon's palette: MF_PALETTE, or where that is a guess, too, what most of the
+ * colours have. The palette goes to MFILM/PALETTEn.BIN, for the tests on a PC */
+#ifdef MF_PALETTE_CANON
+static uint32_t solid = MF_PALETTE;
+static void find_solid(const uint32_t *p) {
+    static uint32_t said[4];
+    int most = 0, n;
+    for (int i = 1; i < 256; ++i) {
+        if (!(p[i] >> 24)) continue;
+        n = 0;
+        for (int k = 1; k < 256; ++k) n += p[k] >> 24 == p[i] >> 24;
+        if (n > most) {
+            most = n;
+            solid = p[i] >> 24;
+        }
+    }
+    n = active_palette_buffer & 3;
+    if (said[n] == solid + 1) return;
+    said[n] = solid + 1;
+    static char path[24];
+    mf_snprintf(path, sizeof(path), "A/MFILM/PALETTE%d.BIN", n);
+    int f = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    if (f >= 0) {
+        write(f, p, 1024);
+        close(f);
+    }
+    mf_log("screen: palette %d at %x, %d of 255 solid with %x; 1 %x, 2 %x, 15 %x, 128 %x, 255 %x", active_palette_buffer, (unsigned)(unsigned long)p,
+           most, solid, p[1], p[2], p[15], p[128], p[255]);
+}
+#else
+#define solid MF_PALETTE
+#define find_solid(p) ((void)0)
+#endif
+
+/* Canon's two buffers. Where CHDK's port says that only the one that shows is drawn on, the other is looked at
+ * before anything is written there */
+static char *buffer_at(int b) {
+    char *p = bitmap_buffer[b];
+#ifdef MF_PALETTE_CANON
+    static char *said[2];
+    long off = (long)p - (long)vid_get_bitmap_fb();
+    int ok = off > -(4 << 20) && off < 4 << 20 && !((long)p & 3);
+    if (said[b] != p) {
+        said[b] = p;
+        mf_log("screen: buffer %d at %x%s", b, (unsigned)(unsigned long)p, ok ? "" : ", not used");
+    }
+    if (!ok) return NULL;
+#endif
+    return p;
+}
 
 #define ROWS            (FOS_H / 2)
 #define STRIDE          CAM_BITMAP_WIDTH
@@ -40,6 +106,7 @@ extern void vid_bitmap_refresh(void);
 static int nfree(void) { return MF_PALETTES_FREE >> active_palette_buffer & 1 ? FREE_N : 0; }
 
 static int film_os;                     /* it is open: the palette is ours */
+#define OURS    (film_os && our_own)    /* or never is: MF_PALETTE_CANON */
 static enum { SHOWN, BLACK, BLACK_YET } blank;  /* the screen is black, whatever is in mf_shadow; or until something is */
 static uint32_t *pal_at;                /* the palette of Canon's that has our colours now */
 static uint32_t *pal_near;              /* the one that the viewfinder's colours are made for */
@@ -61,22 +128,30 @@ static uint8_t *pairs;                  /* 64 K: of two rows' indices, above << 
 static uint8_t *cells;                  /* 32 K: of a colour of a picture, 5 bits each; 0: the same */
 static uint32_t *drawn;                 /* a bit for each pixel the viewfinder or the note is on */
 
+#ifdef FOS_BIGUI
+#define HALVES 2039
+static struct { uint16_t key; uint8_t to; } halves[HALVES];     /* of two numbers side by side, what is between them */
+#endif
+#define MIXED (film_os && !our_own && photo_pal)
+
 #define PAIRS   (256 * 256)
 #define CELLS   (32 * 32 * 32)
 #define DRAWN   (ROWS * ((FOS_W + 31) / 32))
 
 int mf_screen_init(void) {
-    mf_shadow = malloc(FOS_W * FOS_H);
-    pairs = malloc(PAIRS);
-    cells = malloc(CELLS);
-    drawn = malloc(DRAWN * 4);
+    mf_shadow = mf_start_alloc(FOS_W * FOS_H);
+    pairs = mf_start_alloc(PAIRS);
+    cells = mf_start_alloc(CELLS);
+    drawn = mf_start_alloc(DRAWN * 4);
     if (!mf_shadow || !pairs || !cells || !drawn) return 0;
     memset(mf_shadow, IX_CLEAR, FOS_W * FOS_H);
     memset(drawn, 0, DRAWN * 4);
     return 1;
 }
 
-int mf_screen_ready(void) { return bitmap_buffer[0] && bitmap_buffer[1] && vid_get_bitmap_active_palette(); }
+int mf_screen_ready(void) {
+    return bitmap_buffer[0] && bitmap_buffer[1] && buffer_at(active_bitmap_buffer & 1) && vid_get_bitmap_active_palette();
+}
 
 /* ---- colours ---- */
 
@@ -88,7 +163,7 @@ static uint32_t entry(uint32_t c) {
     int u = (-43 * r - 85 * g + 128 * b + 128) >> 8, v = (128 * r - 107 * g - 21 * b + 128) >> 8;
     if (u > 127) u = 127;
     if (v > 127) v = 127;
-    return (uint32_t)MF_PALETTE << 24 | (uint32_t)y << 16 | ((uint32_t)u & 0xFF) << 8 | ((uint32_t)v & 0xFF);
+    return (uint32_t)solid << 24 | (uint32_t)y << 16 | ((uint32_t)u & 0xFF) << 8 | ((uint32_t)v & 0xFF);
 }
 
 static uint32_t from_entry(uint32_t e) {
@@ -132,18 +207,21 @@ static void sort_colours(const uint8_t *which, int n) {
     nhave = n;
     memset(pairs, 0, PAIRS);
     memset(cells, 0, CELLS);
+#ifdef FOS_BIGUI
+    memset(halves, 0, sizeof(halves));
+#endif
 }
 
 /* Our colours into the palette of Canon's screen: all of them, or the free numbers only */
 static void load_palette(void) {
     uint32_t *p = vid_get_bitmap_active_palette();
     if (!p) return;
-    if (film_os && p != pal_at) {
+    if (OURS && p != pal_at) {
         if (pal_at) memcpy(pal_at, pal_kept, sizeof(pal_kept));
         memcpy(pal_kept, p, sizeof(pal_kept));
         pal_at = p;
     }
-    if (film_os)
+    if (OURS)
         for (int i = 1; i < 256; ++i) p[i] = entry(have[i]);
     else {
         int same = 1;
@@ -154,17 +232,59 @@ static void load_palette(void) {
         }
         if (same) return;
     }
-    palette_control = 1;
+    reload_palette();
     vid_bitmap_refresh();
 }
 
 static void fill(int c) {
     uint32_t w = (uint32_t)c * 0x01010101u;
-    for (int b = 0; b < 2; ++b)
-        for (int y = 0; y < ROWS; ++y) {
-            volatile uint32_t *d = (volatile uint32_t *)(void *)(bitmap_buffer[b] + y * STRIDE);
+    for (int b = 0; b < 2; ++b) {
+        char *at = buffer_at(b);
+        for (int y = 0; at && y < ROWS; ++y) {
+            volatile uint32_t *d = (volatile uint32_t *)(void *)(at + y * STRIDE);
             for (int x = 0; x < FOS_W / 4; ++x) d[x] = w;
         }
+    }
+}
+
+/* Canon's palette, or what is in it, is another than the viewfinder's colours were made for */
+static uint32_t near_sum;
+static uint32_t sum_of(const uint32_t *p) {
+    uint32_t s = 0;
+#ifdef MF_PALETTE_CANON                 /* one place for all its palettes */
+    for (int i = 1; i < 256; ++i) s = (s << 5 | s >> 27) ^ p[i];
+#else
+    (void)p;
+#endif
+    return s;
+}
+static int near_is_old(void) { return pal_near != vid_get_bitmap_active_palette() || near_sum != sum_of(pal_near); }
+
+/* The nearest there are among Canon's */
+static void near_colours(void) {
+    static uint8_t which[256];
+    int n = 0;
+    pal_near = vid_get_bitmap_active_palette();
+    near_sum = sum_of(pal_near);
+    find_solid(pal_near);
+    have[PX_BLACK] = 0;
+    which[n++] = PX_BLACK;
+    for (int i = 0; i < nfree(); ++i) {
+        have[FREE_BASE + i] = free_rgb[i];
+        which[n++] = (uint8_t)(FREE_BASE + i);
+    }
+    for (int i = 1; i < 255 && !nfree(); ++i)
+        if (pal_near[i] >> 24 == solid) {
+            have[i] = from_entry(pal_near[i]);
+            which[n++] = (uint8_t)i;
+        }
+    sort_colours(which, n);
+    for (int i = 1; i < 256; ++i) {
+        int by = dimmed && film_os ? 5 : 1;
+        as[i] = (uint8_t)nearest((int)(rgb[i] >> 16) / by, (int)(rgb[i] >> 8 & 0xFF) / by, (int)(rgb[i] & 0xFF) / by);
+    }
+    load_palette();
+    mf_screen_dirty(0, FOS_H);
 }
 
 static void colours(int k) {
@@ -172,28 +292,17 @@ static void colours(int k) {
     static int dim_was;
     if (!mf_screen_ready()) return;
     if (!film_os) {
-        int n = 0;
-        pal_near = vid_get_bitmap_active_palette();
-        have[PX_BLACK] = 0;
-        which[n++] = PX_BLACK;
-        for (int i = 0; i < nfree(); ++i) {
-            have[FREE_BASE + i] = free_rgb[i];
-            which[n++] = (uint8_t)(FREE_BASE + i);
-        }
-        for (int i = 1; i < 255 && !nfree(); ++i)
-            if (pal_near[i] >> 24 == MF_PALETTE) {
-                have[i] = from_entry(pal_near[i]);
-                which[n++] = (uint8_t)i;
-            }
-        sort_colours(which, n);
-        for (int i = 1; i < 256; ++i) as[i] = (uint8_t)nearest(rgb[i] >> 16, rgb[i] >> 8 & 0xFF, rgb[i] & 0xFF);
-        load_palette();
-        mf_screen_dirty(0, FOS_H);
+        near_colours();
         return;
     }
     if (k < 128) {
         if (!blank) fill(PX_BLACK);
         blank = BLACK;
+        return;
+    }
+    if (!our_own) {
+        near_colours();
+        if (blank != BLACK_YET) blank = SHOWN;
         return;
     }
     rgb[PX_BLACK] = 0;
@@ -219,6 +328,7 @@ void mf_screen_film_os(int on) {
     dimmed = 0;
     pal_near = 0;
     if (on) {
+        find_solid(vid_get_bitmap_active_palette());
         film_os = 1;
         blank = BLACK_YET;
         memset(have, 0xFF, sizeof(have));       /* no colour is this: colours() has to load its own */
@@ -232,7 +342,7 @@ void mf_screen_film_os(int on) {
     fill(PX_CLEAR);
     if (pal_at) memcpy(pal_at, pal_kept, sizeof(pal_kept));
     pal_at = 0;
-    palette_control = 1;
+    reload_palette();
     vid_bitmap_refresh();
 }
 
@@ -274,26 +384,71 @@ static void tile_row(int row, uint8_t *d) {
     }
 }
 
+/* The IXUS 185's screen has fewer than half these points across (320), and leaves out what is between: thin strokes
+ * come and go. So there two and two are one, of the colour between them. */
+#ifdef FOS_BIGUI
+#define HALVED film_os
+static int halved(int a, int b) {       /* two numbers of the screen's */
+    if (a == b || !a || !b) return a;
+    unsigned key = (unsigned)(a << 8 | b), at = (key ^ key >> 5) % HALVES;
+    if (halves[at].key != key) {
+        uint32_t s = (have[a] & 0xFEFEFEu) / 2 + (have[b] & 0xFEFEFEu) / 2 + (have[a] & have[b] & 0x010101u);
+        halves[at].to = (uint8_t)nearest(s >> 16, s >> 8 & 0xFF, s & 0xFF);
+        halves[at].key = (uint16_t)key;
+    }
+    return halves[at].to;
+}
+#else
+#define HALVED 0
+#define halved(a, b) (a)
+#endif
+
+/* A photograph in Canon's colours: they are few, so it is mixed from them */
+static void photo_row(int row, uint8_t *d) {
+    static const int8_t mix[4][4] = { { -30, 2, -22, 10 }, { 18, -14, 26, -6 }, { -18, 14, -26, 6 }, { 30, -2, 22, -10 } };
+    const uint8_t *a = mf_shadow + row * 2 * FOS_W, *b = a + FOS_W;
+    for (int x = 0; x < FOS_W; ++x) {
+        uint32_t p = rgb[a[x]], q = rgb[b[x]];
+        int m = mix[row & 3][x >> 1 & 3], by = dimmed ? 10 : 2;
+        int r = (int)((p >> 16) + (q >> 16)) / by + m, g = (int)((p >> 8 & 0xFF) + (q >> 8 & 0xFF)) / by + m, l = (int)((p & 0xFF) + (q & 0xFF)) / by + m;
+        r = r < 0 ? 0 : r > 255 ? 31 : r >> 3;
+        g = g < 0 ? 0 : g > 255 ? 31 : g >> 3;
+        l = l < 0 ? 0 : l > 255 ? 31 : l >> 3;
+        uint8_t *c = &cells[r << 10 | g << 5 | l];
+        if (!*c) *c = (uint8_t)nearest(r << 3 | r >> 2, g << 3 | g >> 2, l << 3 | l >> 2);
+        d[x] = *c;
+    }
+}
+
 /* row (of the screen) as it has to be */
 static void compose(int row, uint32_t *line) {
+    if (MIXED) {
+        photo_row(row, (uint8_t *)line);
+        return;
+    }
     const uint32_t *a = (const uint32_t *)(const void *)(mf_shadow + row * 2 * FOS_W), *b = a + FOS_W / 4;
     for (int x = 0; x < FOS_W / 4; ++x) {
         uint32_t p = a[x], q = b[x];
-        if (p == q && (film_os || !p)) line[x] = p;
+        if (p == q && (OURS || !p)) line[x] = p;
         else line[x] = (uint32_t)pair(p & 0xFF, q & 0xFF) | (uint32_t)pair(p >> 8 & 0xFF, q >> 8 & 0xFF) << 8 |
                        (uint32_t)pair(p >> 16 & 0xFF, q >> 16 & 0xFF) << 16 | (uint32_t)pair(p >> 24, q >> 24) << 24;
     }
     if (ntiles) tile_row(row, (uint8_t *)line);
+    if (!HALVED) return;
+    uint8_t *l = (uint8_t *)line;
+    for (int x = 0; x < FOS_W; x += 2) l[x] = l[x + 1] = (uint8_t)halved(l[x], l[x + 1]);
 }
 
 static void put_row(int row) {
     uint32_t line[FOS_W / 4];
-    volatile uint32_t *d[2] = { (volatile uint32_t *)(void *)(bitmap_buffer[0] + row * STRIDE),
-                                (volatile uint32_t *)(void *)(bitmap_buffer[1] + row * STRIDE) };
+    volatile uint32_t *d[2];
+    int nd = 0;
+    for (int b = 0; b < 2; ++b)
+        if (buffer_at(b)) d[nd++] = (volatile uint32_t *)(void *)(buffer_at(b) + row * STRIDE);
     compose(row, line);
     if (film_os) {
-        for (int x = 0; x < FOS_W / 4; ++x) d[0][x] = line[x];
-        for (int x = 0; x < FOS_W / 4; ++x) d[1][x] = line[x];
+        for (int b = 0; b < nd; ++b)
+            for (int x = 0; x < FOS_W / 4; ++x) d[b][x] = line[x];
         return;
     }
     /* among Canon's: only where something of ours is, or was */
@@ -303,7 +458,7 @@ static void put_row(int row) {
         if (!w && !(*s & bit * 15)) continue;
         for (int i = 0; i < 4; ++i, w >>= 8, bit <<= 1) {
             if (!(w & 0xFF) && !(*s & bit)) continue;
-            for (int b = 0; b < 2; ++b) ((volatile uint8_t *)&d[b][x])[i] = (uint8_t)w;
+            for (int b = 0; b < nd; ++b) ((volatile uint8_t *)&d[b][x])[i] = (uint8_t)w;
             if (w & 0xFF) *s |= bit;
             else *s &= ~bit;
         }
@@ -319,12 +474,24 @@ static void look(void) {
     next = now + 20;
     turn = (turn + 7) & 15;
     const volatile uint8_t *at = (const volatile uint8_t *)bitmap_buffer[active_bitmap_buffer & 1];
-    if (!film_os || vid_get_bitmap_active_palette() != pal_at) load_palette();     /* Canon has gone over to another, or
+    if (!OURS || vid_get_bitmap_active_palette() != pal_at) load_palette();     /* Canon has gone over to another, or
                                                                                      * has loaded its own again */
     for (int row = turn; row < ROWS; row += 16) {
         const uint8_t *a = mf_shadow + row * 2 * FOS_W, *b = a + FOS_W;
+        if (MIXED && !blank) {
+            uint32_t line[FOS_W / 4];
+            int x = 4;
+            photo_row(row, (uint8_t *)line);
+            while (x < FOS_W && at[row * STRIDE + x] == ((const uint8_t *)line)[x]) x += 8;
+            if (x < FOS_W) mf_screen_dirty(row * 2 - 24, row * 2 + 26);
+            continue;
+        }
         for (int x = 4; x < FOS_W; x += 8) {
             int want = blank ? PX_BLACK : pair(a[x], b[x]);
+            if (HALVED && !blank) {
+                if (a[x + 1] == IX_TILE && b[x + 1] == IX_TILE) continue;
+                want = halved(want, pair(a[x + 1], b[x + 1]));
+            }
             if ((!want && !film_os) || (a[x] == IX_TILE && b[x] == IX_TILE && !blank)) continue;
             if (at[row * STRIDE + x] == want) continue;
             if (blank) {
@@ -339,7 +506,10 @@ static void look(void) {
 
 void mf_screen_flush(void) {
     if (!mf_shadow || !mf_screen_ready() || suspended()) return;
-    if (!film_os && pal_near != vid_get_bitmap_active_palette()) fos_port_palette();
+    if (!OURS && near_is_old()) {
+        if (photo_pal) fos_port_photo(photo_pal, photo_n, photo_k);
+        else fos_port_palette();
+    }
     if (blank == BLACK_YET && dirty1 > dirty0) blank = SHOWN;
     if (dirty1 <= dirty0 || blank) look();
     if (dirty1 <= dirty0 || blank) return;

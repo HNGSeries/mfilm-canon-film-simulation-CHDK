@@ -3,6 +3,13 @@
 
 #include "mfilm_config.h"
 
+/* The file a frame is: its RAW; on a camera that writes none (the IXUS 185, in the PowerShots' core), its JPEG */
+#if defined(CAMERA_ixus185_elph185)
+#define MF_FRAME_EXT ".JPG"
+#else
+#define MF_FRAME_EXT ".CR2"
+#endif
+
 /* Roll metadata written to ROLL_nnn.TXT (the roll log format Darkrooms reads) */
 typedef struct {
     int roll_number;        /* 1..999 -> ROLL_001.TXT */

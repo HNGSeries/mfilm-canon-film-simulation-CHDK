@@ -109,7 +109,18 @@ g12/lite          fast SIM=             lite
 g12/size-classic  fast SIM=             size-classic
 s95/plain         fast SIM=             plain
 s95/classic       fast SIM=             classic
-s95/size-lite     fast SIM=             size-lite"
+s95/size-lite     fast SIM=             size-lite
+ixus185_elph185/san-plain  san  SIM_HEAP=pc  plain
+ixus185_elph185/heap-lite  san  SIM=         lite
+ixus185_elph185/plain      fast SIM=         plain
+ixus185_elph185/classic    fast SIM=         classic
+ixus185_elph185/looks      fast SIM=         looks
+ixus185_elph185/many       fast SIM=         many
+ixus185_elph185/days       fast SIM=         days
+ixus185_elph185/solid      fast SIM_SOLID=3 plain
+ixus185_elph185/san-looks  san  SIM=         looks
+ixus185_elph185/famode     fast SIM_NOFIRMUP=1 plain
+ixus185_elph185/little     fast SIM_CANON=900 plain"
 
 [ $# = 0 ] || RUNS="$(for r in "$@"; do grep -E "^$r[ /]" <<< "$RUNS"; done)"
 for p in $(awk '{split($1, a, "/"); print a[1] "/" $2}' <<< "$RUNS" | sort -u); do
@@ -125,7 +136,8 @@ one() {
     rm -rf "$d"
     mkdir -p "$d/shots"
     cp -r "$CORE/cards/${name%/*}" "$d/card"
-    go() { env ${more//,/ } "$p/core_sim" "$d/card" "$d/shots" "$p/a.CR2" "$p/b.CR2" "$@"; }
+    x=CR2; [ ! -s "$p/a.JPG" ] || x=JPG                             # the IXUS 185 keeps JPEGs only
+    go() { env ${more//,/ } "$p/core_sim" "$d/card" "$d/shots" "$p/a.$x" "$p/b.$x" "$@"; }
     if [ "$mode" != main ]; then go "$mode"
     elif [ "$program" = san ]; then go
     else go && go again; fi > "$d/out.txt" 2>&1 && ok=0 || ok=$?         # again: the camera turned on once more

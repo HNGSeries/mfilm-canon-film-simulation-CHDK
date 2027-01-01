@@ -300,7 +300,7 @@ int mf_roll_sync_folder_ok(const mf_roll_sync_t *s, const char *folder) {
 int mf_roll_sync_offer(mf_roll_sync_t *s, const char *folder, const char *file) {
     if (!s || s->room <= 0 || file_num(file) < 0) return 0;     /* also keeps file + 8 in bounds */
     int key = mf_dcim_key(folder, file);
-    if (key < 0 || key <= s->start_key || !ci_eq(file + 8, ".CR2")) return 0;
+    if (key < 0 || key <= s->start_key || !ci_eq(file + 8, MF_FRAME_EXT)) return 0;
     for (int i = 0; i < s->known_n; ++i)
         if (ci_eq(file, s->known[i]) && (s->known_dir[i] < 0 || s->known_dir[i] == key / 10000)) return 0;
     int at = s->n;                      /* insertion point, oldest first */

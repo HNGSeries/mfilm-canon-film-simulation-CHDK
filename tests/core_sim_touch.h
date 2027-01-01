@@ -1,5 +1,6 @@
 /* Canon's touch driver for chdk/core/mf_touch.c, as tests/core_sim.c plays it: sim_tp (tests/build_core_sim.sh
  * renames it to ck_sim_tp). */
+#define CACHED(p) (p)                  /* mf_port.c: a PC has no second view of its memory */
 #ifndef CORE_SIM_TOUCH_H
 #define CORE_SIM_TOUCH_H
 struct sim_tp { volatile unsigned char fingers; volatile int runs, canon, events; volatile unsigned short id; volatile short x, y; unsigned rom[4]; };

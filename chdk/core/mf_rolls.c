@@ -4,7 +4,7 @@
  *
  * A frame is a CR2 newer than the picture that was the newest when the film was loaded. Canon's file
  * counter says when to look; the picture itself, on the card, says that there is one. A movie or a JPEG
- * takes a number but no frame. */
+ * takes a number but no frame. On a camera that writes no RAW (MF_FRAME_EXT) a frame is a JPEG. */
 
 #include "platform.h"
 #include "dirent.h"
@@ -206,7 +206,7 @@ static int look(void) {
         static const char *const prefix[2] = { "IMG_", "_MG_" };        /* sRGB, Adobe RGB */
         for (int p = 0; p < 2; ++p) {
             char file[16], path[48];
-            mf_snprintf(file, sizeof(file), "%s%04d.CR2", prefix[p], newest + k);
+            mf_snprintf(file, sizeof(file), "%s%04d" MF_FRAME_EXT, prefix[p], newest + k);
             mf_snprintf(path, sizeof(path), DCIM "/%s/%s", top, file);
             if (!there(path)) continue;
             newest += k;
@@ -289,7 +289,7 @@ void mf_rolls_load(int film, int exposures) {
     mf_time_text(h.loaded_at, sizeof(h.loaded_at), 0);
     if (!top[0]) mf_snprintf(h.start_after, sizeof(h.start_after), "none");
     else if (!newest) mf_snprintf(h.start_after, sizeof(h.start_after), "%s/-", top);
-    else mf_snprintf(h.start_after, sizeof(h.start_after), "%s/IMG_%04d.CR2", top, newest);
+    else mf_snprintf(h.start_after, sizeof(h.start_after), "%s/IMG_%04d" MF_FRAME_EXT, top, newest);
     if (mf_roll_write_header(log_file, &h) != MF_ERR_NONE || !read_log(NULL, NULL)) {
         mf_log("rolls: cannot write %s", log_file);
         mf_roll.loaded = 0;

@@ -180,6 +180,14 @@ uint8_t *fos_port_screen(void);
  *
  * The film OS draws in 254 colours. A tile is a picture in 65,536 of them that shows wherever the canvas
  * under it has IX_TILE; what is drawn over it stays over it. */
+/* what a frame is, for the texts: the IXUS 185 writes no RAW */
+#ifdef FOS_JSRC
+#define FILES_NOT_HERE "Its photos are not on the card"
+#define FILES_GONE_ALL "All prints? The photos are gone"
+#else
+#define FILES_NOT_HERE "Its RAW files are not on the card"
+#define FILES_GONE_ALL "All prints? RAW files are gone"
+#endif
 #define IX_TILE   255
 #define FOS_TILES 16
 struct fos_tile { int16_t x, y, w, h; const uint16_t *px; };

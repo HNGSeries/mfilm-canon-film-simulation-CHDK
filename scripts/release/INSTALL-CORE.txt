@@ -27,20 +27,18 @@ Nothing is written into the camera. Everything is on the SD card.
 @COPY@
 c) Slide the card's lock switch to LOCK. That makes the camera start from
    it. M-Film and Canon still save to it.
-d) Canon's menu: image quality RAW or RAW + JPEG, File Numbering
-   Continuous@CANON@. Shoot in P, Tv, Av or M.
+@MENU@
 @START@
 @BLINKS@
 
 4. Use it
 ---------
 
-- Load a film, shoot, then Darkroom > develop. Prints are JPEG files in
-  MFILM/PRINTS/<day>/ on the card. Your RAW files are only read.
+@DEVELOP@
 - Every button on the screen names its key@FINGER@.
 @KEYS@
 - Settings > Look: @LOOKS@.
-- Settings > Print size: Small (about @SECONDS@ s a frame), Medium, Large.
+@SIZES@
 - If the camera hangs, take the battery out.
 
 @GUIDE@

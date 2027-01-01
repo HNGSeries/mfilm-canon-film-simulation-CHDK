@@ -38,6 +38,12 @@
 static const char *card, *shots, *sample[2];
 static int failed;
 
+/* what a frame is on the card: its RAW, or, on a camera that writes none, its JPEG (MF_FRAME_EXT) */
+#if defined(CAMERA_ixus185_elph185)
+#define FX "JPG"
+#else
+#define FX "CR2"
+#endif
 #define CHECK(c, ...) do { if (!(c)) { ++failed; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); putchar('\n'); fflush(stdout); } } while (0)
 
 /* ---- CHDK, pretended ---- */
@@ -122,6 +128,10 @@ long ck_sprintf(char *o, const char *f, ...) { *o = 0; puts(f); return 0; }
 #define ARAM 1024                       /* none */
 static int canon_size = 400 * 1024;     /* the S95 had 378 KB with CHDK in it (issue 2) */
 static int exmem_size = (4096 - 440) * 1024;            /* the core is in there, too */
+#elif defined(CAMERA_ixus185_elph185)
+#define ARAM 1024                       /* none; and of EXMEM only what it borrows */
+static int canon_size = 1500 * 1024;    /* not known. 4.0 MB with nothing in it, less the core's 0.45 and Canon's own */
+static int exmem_size = 1024;
 #elif MF_PALETTE
 #define ARAM 1024
 static int canon_size = 900 * 1024;     /* the G15 had 2.4 MB with CHDK in it (issue 5); the others are not known */
@@ -132,6 +142,48 @@ static int canon_size = 1100 * 1024;    /* 1206 KB on the camera with a DISKBOOT
 static int exmem_size = EXMEM_MAX;
 #endif
 #define CANON canon_size
+#if MF_BORROW
+/* EXMEM by its kinds, as CHDK's include/exmem.h has it. Every byte of a block that has gone back is another */
+typedef struct { char *addr; unsigned len; } ck_exmem_t;
+static char borrowed[4 << 20] __attribute__((aligned(16)));
+static ck_exmem_t exmem_of[3];
+static int borrows;
+unsigned ck_exmem_type_count = 3;
+char *ck_get_exmem_type_name(unsigned t) { static char *const n[] = { "EXMEM_FIRMUP_INFLATE ", "EXMEM_FAMODE         ", "EXMEM_FIRMUP         " }; return t == 2 && getenv("SIM_NOFIRMUP") ? "EXMEM_USB" : n[t]; }
+int ck_get_exmem_type_status(unsigned t, ck_exmem_t *a) { *a = exmem_of[t]; return 1; }
+void *ck_exmem_alloc_uncached(unsigned t, unsigned size, ck_exmem_t *a) {
+    CHECK(t == 2 || (t == 1 && getenv("SIM_NOFIRMUP")), "borrows EXMEM of kind %u", t);
+    CHECK(!exmem_of[t].len, "EXMEM of kind %u asked for twice", t);
+    CHECK(size <= sizeof(borrowed), "%u bytes of EXMEM", size);
+    if (getenv("SIM_NOEXMEM")) return NULL;
+    memset(borrowed, 0x5A, sizeof(borrowed));
+    ++borrows;
+    exmem_of[t] = *a = (ck_exmem_t){ borrowed, size };
+    return borrowed;
+}
+#ifdef __SANITIZE_ADDRESS__
+extern void __asan_unpoison_memory_region(const volatile void *p, unsigned long size);
+#else
+#define __asan_unpoison_memory_region(p, n) ((void)0)
+#endif
+void ck_exmem_free_uncached(unsigned t) {
+    CHECK(exmem_of[t].len, "EXMEM of kind %u given back, not held", t);
+    __asan_unpoison_memory_region(borrowed, sizeof(borrowed));
+    memset(borrowed, 0xEE, sizeof(borrowed));
+    exmem_of[t].addr = NULL;
+    exmem_of[t].len = 0;
+}
+/* gone back, and nobody wrote into it since */
+static int back_whole(void) {
+    __asan_unpoison_memory_region(borrowed, sizeof(borrowed));
+    if (exmem_of[1].len || exmem_of[2].len) return 0;
+    for (unsigned i = 0; borrows && i < sizeof(borrowed); ++i) if ((unsigned char)borrowed[i] != 0xEE) return 0;
+    return 1;
+}
+void ck_dcache_clean_all(void) {}
+unsigned ck__ExecuteEventProcedure(const char *name, ...) { (void)name; return 0; }
+unsigned ck_call_func_ptr(void *f, const unsigned *a, unsigned n) { (void)f; (void)a; return n == 3 ? 0 : (unsigned)-2; }
+#endif
 static int exmem_asked;                 /* what the core asked for: exmem_size, before SIM_EXMEM */
 int ck_mf_exmem_kb(int *asked) { *asked = exmem_asked / 1024; return exmem_size / 1024; }
 static int lab_size;
@@ -337,6 +389,13 @@ static uint32_t live(int x, int y) {
 }
 
 #if MF_PALETTE
+#if defined(CAMERA_ixus185_elph185)
+#define BSTRIDE 720                     /* CAM_BITMAP_WIDTH: 720 x 360 bytes */
+#define SOLID (getenv("SIM_SOLID") ? (uint32_t)atoi(getenv("SIM_SOLID")) : 0x3Fu)   /* not what CHDK's port says */
+#else
+#define BSTRIDE 960
+#define SOLID MF_PALETTE
+#endif
 /* Canon's screen: two buffers of 8 bits a pixel, 240 rows, of which it shows one, and palettes, of which it uses one.
  * What it uses is a copy: it is made when Canon draws its screen and palette_control is set. Canon draws when it is
  * told to, a moment later, into the buffer that does not show, and then shows that; and a sign now and then. */
@@ -344,16 +403,27 @@ static char buffer[2][960 * 270];
 char *ck_bitmap_buffer[2] = { NULL, NULL };
 int ck_active_bitmap_buffer, ck_active_palette_buffer;
 char ck_palette_control;
+void *ck_vid_get_bitmap_fb(void);
 static uint32_t palette[7][256], palette_canon[7][256], in_use[256];
 static uint8_t canons[240][720];        /* what Canon has on its screen */
 static volatile int asked;
-void *ck_vid_get_bitmap_active_palette(void) { return ck_bitmap_buffer[0] ? palette[ck_active_palette_buffer] : NULL; }
+#ifdef MF_PALETTE_CANON                 /* one place for all of them, and the screen does not take what is put there */
+#define PAL 0
+#else
+#define PAL ck_active_palette_buffer
+#endif
+void *ck_vid_get_bitmap_active_palette(void) { return ck_bitmap_buffer[0] ? palette[PAL] : NULL; }
+void *ck_vid_get_bitmap_fb(void) { return buffer[0]; }
 void ck_vid_bitmap_refresh(void) { ++asked; }
 static void canon_draws(void) {
     int b = !ck_active_bitmap_buffer;
-    for (int y = 0; y < 240; ++y) memcpy(buffer[b] + y * 960, canons[y], 720);
+    for (int y = 0; y < 240; ++y) memcpy(buffer[b] + y * BSTRIDE, canons[y], 720);
     ck_active_bitmap_buffer = b;
+#ifdef MF_PALETTE_CANON
+    memcpy(in_use, palette_canon[ck_active_palette_buffer], sizeof(in_use));
+#else
     if (ck_palette_control) memcpy(in_use, palette[ck_active_palette_buffer], sizeof(in_use));
+#endif
     ck_palette_control = 0;
     ++refreshes;
 }
@@ -363,7 +433,7 @@ static void *canon_task(void *a) {
         usleep(5000);
         if (asked) { asked = 0; usleep(15000); canon_draws(); }
         if (n % 400 == 0)               /* the battery's sign blinks */
-            for (int y = 10; y < 22; ++y) memset(buffer[ck_active_bitmap_buffer] + y * 960 + 660, canons[y][660], 40);
+            for (int y = 10; y < 22; ++y) memset(buffer[ck_active_bitmap_buffer] + y * BSTRIDE + 660, canons[y][660], 40);
     }
     return NULL;
 }
@@ -372,15 +442,19 @@ static void canon_on(void) {
     pthread_t t;
     for (int k = 0; k < 7; ++k)
         for (int i = 1; i < 256; ++i)
-            palette[k][i] = palette_canon[k][i] = i == 255 ? (uint32_t)MF_PALETTE << 24 : (uint32_t)(i % 9 ? MF_PALETTE : MF_PALETTE / 3) << 24 |
+            palette[k][i] = palette_canon[k][i] = i == 255 ? SOLID << 24 : (i % 9 ? SOLID : SOLID / 3) << 24 |
                 (uint32_t)(i * 37 % 256) << 16 | (uint32_t)(i * 11 % 64 & 63) << 8 | (uint32_t)(-(i * 7 % 64) & 255);
+#ifdef MF_PALETTE_CANON                 /* those that the camera's log has (2026-12-30) */
+    static const struct { uint8_t at; uint32_t is; } known[] = { { 1, 0xFF0000 }, { 2, 0xF60000 }, { 15, 0x8B0000 }, { 128, 0x80B84F } };
+    for (int k = 0; k < 7; ++k) for (int i = 0; i < 4; ++i) palette[k][known[i].at] = palette_canon[k][known[i].at] = SOLID << 24 | known[i].is;
+#endif
     memcpy(in_use, palette[0], sizeof(in_use));
     for (int i = 0; i < 14; ++i)
         for (int y = 0; y < 12; ++y) {
             memset(&canons[10 + y][30 + 45 * i], 1 + i * 12, 40);
             memset(&canons[216 + y][30 + 45 * i], y < 2 ? 255 : 5 + i * 11, 40);
         }
-    for (int b = 0; b < 2; ++b) for (int y = 0; y < 240; ++y) memcpy(buffer[b] + y * 960, canons[y], 720);
+    for (int b = 0; b < 2; ++b) for (int y = 0; y < 240; ++y) memcpy(buffer[b] + y * BSTRIDE, canons[y], 720);
     pthread_create(&t, NULL, canon_task, NULL);
     ck_bitmap_buffer[1] = buffer[1];
     ck_bitmap_buffer[0] = buffer[0];
@@ -388,24 +462,28 @@ static void canon_on(void) {
 /* Canon goes to its menu, or back: another palette, all of the screen drawn */
 static void canon_goes(int menu) {
     ck_active_palette_buffer = menu ? 2 : 0;
+#ifdef MF_PALETTE_CANON
+    memcpy(palette[0], palette_canon[ck_active_palette_buffer], sizeof(palette[0]));
+#else
     ck_palette_control = 1;
+#endif
     ck_vid_bitmap_refresh();
 }
 /* the screen as Canon had it: its own signs, in its own colours */
 static int canon_whole(void) {
-    int bad = memcmp(palette[ck_active_palette_buffer], palette_canon[ck_active_palette_buffer], 1024) != 0;
+    int bad = memcmp(palette[PAL], palette_canon[ck_active_palette_buffer], 1024) != 0;
 #ifdef SIM_FREE                         /* those that are free may have ours */
     bad = 0;
-    for (int i = 0; i < 256; ++i) bad += (i < SIM_FREE || i >= SIM_FREE + 14) && palette[ck_active_palette_buffer][i] != palette_canon[ck_active_palette_buffer][i];
+    for (int i = 0; i < 256; ++i) bad += (i < SIM_FREE || i >= SIM_FREE + 14) && palette[PAL][i] != palette_canon[ck_active_palette_buffer][i];
 #endif
-    for (int y = 0; y < 240; ++y) bad += memcmp(buffer[ck_active_bitmap_buffer] + y * 960, canons[y], 720) != 0;
-    return !bad && !memcmp(in_use, palette[ck_active_palette_buffer], sizeof(in_use));
+    for (int y = 0; y < 240; ++y) bad += memcmp(buffer[ck_active_bitmap_buffer] + y * BSTRIDE, canons[y], 720) != 0;
+    return !bad && !memcmp(in_use, palette[PAL], sizeof(in_use));
 }
 static uint32_t colour(int i) {         /* as the screen shows a number: how solid << 24 | RGB */
     uint32_t e = in_use[i];
     int y = e >> 16 & 255, u = (signed char)(e >> 8), v = (signed char)e, c[3] = { y + 359 * v / 256, y - (88 * u + 183 * v) / 256, y + 454 * u / 256 };
     for (int k = 0; k < 3; ++k) c[k] = c[k] < 0 ? 0 : c[k] > 255 ? 255 : c[k];
-    return (uint32_t)((e >> 24) * 255 / MF_PALETTE) << 24 | (uint32_t)(c[0] << 16 | c[1] << 8 | c[2]);
+    return (uint32_t)((e >> 24) * 255 / SOLID) << 24 | (uint32_t)(c[0] << 16 | c[1] << 8 | c[2]);
 }
 #else
 static void canon_on(void) { ck_chdk_rgba = (unsigned char *)layer; }
@@ -419,7 +497,7 @@ static void shown(uint8_t *rgb) {       /* 720 x 480 */
         for (int x = 0; x < 720; ++x, rgb += 3) {
 #if MF_PALETTE
             (void)left; (void)top;
-            uint32_t v = colour((uint8_t)buffer[ck_active_bitmap_buffer][y / 2 * 960 + x]), l = live(x, y);
+            uint32_t v = colour((uint8_t)buffer[ck_active_bitmap_buffer][y / 2 * BSTRIDE + x]), l = live(x, y);
 #else
             uint32_t v = ck_mf_sharp_layer && sharp_px && ck_bm_w == 360 ? sharp_px[y * 720 + x] : layer[(top + y / 2) * 480 + left + x / 2], l = live(x, y);
 #endif
@@ -477,7 +555,7 @@ static int on_sharp(void) { return ck_mf_sharp_layer && sharp_px && ck_bm_w == 3
 static int layer_used(void) {
     int n = 0;
 #if MF_PALETTE
-    for (int i = 0; i < 720 * 240; ++i) n += (uint8_t)buffer[ck_active_bitmap_buffer][i / 720 * 960 + i % 720] != canons[i / 720][i % 720];
+    for (int i = 0; i < 720 * 240; ++i) n += (uint8_t)buffer[ck_active_bitmap_buffer][i / 720 * BSTRIDE + i % 720] != canons[i / 720][i % 720];
     return (n + 1) / 2;
 #endif
     if (on_sharp()) {
@@ -692,13 +770,16 @@ static void shoot(int n) {
     counter = n;
     key_down[HALF] = 0;
     usleep(400000);
-    put_picture(n, "CR2");
+    put_picture(n, FX);
     usleep(700000);
 }
 static void check_screen_gone(const char *when) {
     usleep(700000);
     CHECK(!shutdown_held, "%s: auto power off is still held", when);
     CHECK(canon_sees, "%s: keys not given back", when);
+#if MF_BORROW
+    if (!getenv("SIM_CANON")) CHECK(back_whole(), "%s: the borrowed memory is not back", when);
+#endif
 }
 static char stack[4 << 20] __attribute__((aligned(4096)));
 static int stack_used(void) {
@@ -895,7 +976,7 @@ static int again(void) {
     shot("again-developed");
     memory("developed again");
     CHECK(file_has("MFILM/DARKROOM/R002/F02.BMP", NULL), "no print");
-    press(WIFI);
+    leave();
     check_screen_gone("developed");
     hush();
     press(WIFI);
@@ -903,7 +984,7 @@ static int again(void) {
     press(RING);
     CHECK(wait_for("Date stamp", 3000), "settings");
     shot("again-settings");
-    press(WIFI);
+    leave();
     check_screen_gone("again");
     return done();
 }
@@ -1023,7 +1104,7 @@ static int sharp_after_shelf(void) {
         snprintf(p, sizeof(p), "MFILM/DARKROOM/R001/F%02d.BMP", i);
         CHECK(file_has(p, NULL), "no print %d", i);
     }
-    press(WIFI);
+    leave();
     check_screen_gone("sharp");
     return done();
 }
@@ -1045,7 +1126,7 @@ static int film_now(int x, int y) {
 /* a finger does it all, from the first film to the prints, in the look with the dial; Canon's screens hear
  * nothing of it, and hear every finger there is while M-Film is closed */
 static int touch_dial(void) {
-    put_picture(100, "CR2");
+    put_picture(100, FX);
     set_look(LOOK_DIAL);
     power_on();
     tp(1, 300, 200);
@@ -1188,7 +1269,7 @@ static int touch_dial(void) {
 
     /* closed by a key with a finger down: Canon's screens hear of the next one only */
     tp(1, 300, 340);
-    press(WIFI);
+    leave();
     check_screen_gone("Wi-Fi with a finger down");
     tp(1, 301, 340);
     CHECK(ck_sim_tp.canon == 0 && !canon_felt, "Canon's screens see half a touch");
@@ -1212,7 +1293,7 @@ static int touch_dial(void) {
 
 /* the same in the Touchable look, the one a camera with a touch screen starts in */
 static int touch_buttons(void) {
-    put_picture(100, "CR2");
+    put_picture(100, FX);
     power_on();
     press_ours(WIFI);
     CHECK(wait_for(HOME, 6000), "home after the boot animation");
@@ -1341,7 +1422,7 @@ static int touch_buttons(void) {
     CHECK(!heard("Load film"), "a finger with the driver off");
     press(MENU);
     CHECK(wait_for(HOME, 3000), "MENU");
-    press(WIFI);
+    leave();
     check_screen_gone("Wi-Fi");
     CHECK(file_has("MFILM/MFILM.LOG", "Touch Operation"), "the log does not say so");
     return done();
@@ -1403,7 +1484,7 @@ static int keys_from(const char *s) {
 
 /* the look with the dial, from the first film to its prints, with a roll of 12 shot to its end */
 static int dial_look(void) {
-    put_picture(100, "CR2");
+    put_picture(100, FX);
     open_look(LOOK_DIAL, DIAL);
     CHECK(heard("Load") && heard("36 frames"), "nothing to load");
     shot("dial-films");
@@ -1549,7 +1630,7 @@ static int dial_look(void) {
     press(RING);
     CHECK(wait_for("Prints deleted", 5000), "not deleted");
     CHECK(!file_has("MFILM/DARKROOM/R001/F01.BMP", NULL), "a print is left");
-    CHECK(file_has("DCIM/762___01/IMG_0101.CR2", NULL), "a RAW file was touched");
+    CHECK(file_has("DCIM/762___01/IMG_0101." FX, NULL), "a RAW file was touched");
     usleep(500000);
     CHECK(heard("2 rolls to develop"), "the roll does not wait again");
     hush();
@@ -1590,7 +1671,7 @@ static int dial_look(void) {
     hush();
     press(WIFI);
     CHECK(wait_for(DIAL, 3000), "Wi-Fi");
-    press(WIFI);
+    leave();
     check_screen_gone("Wi-Fi");
     CHECK(file_has("MFILM/SET_A.BIN", NULL) || file_has("MFILM/SET_B.BIN", NULL), "settings not saved");
     memory("at the end");
@@ -1608,7 +1689,7 @@ static void hold_down(void) {
 
 /* MLite: with the keys, from the first film to its prints */
 static int lite_look(void) {
-    put_picture(100, "CR2");
+    put_picture(100, FX);
     open_look(LOOK_LITE, HOME);
     CHECK(heard("Load film") && heard("Choose a film"), "no film to choose");
     shot("lite-home-empty");
@@ -1675,7 +1756,7 @@ static int lite_look(void) {
     check_screen_gone("loaded");
     CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "exposures = 24"), "not a roll of 24");
     shoot(101);
-    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "1  IMG_0101.CR2"), "frame 1 not logged");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "1  IMG_0101." FX), "frame 1 not logged");
     for (int i = 102; i <= 105; ++i) { press_ours(SET); shoot(i); }
 
     /* another film over it: asked twice, and no */
@@ -1770,9 +1851,9 @@ static int lite_look(void) {
     press(RING);
     CHECK(wait_for("Develop", 4000), "not back to the darkroom");
     CHECK(prints_of(1) == 0, "not deleted");
-    CHECK(file_has("DCIM/762___01/IMG_0101.CR2", NULL), "a RAW file was touched");
+    CHECK(file_has("DCIM/762___01/IMG_0101." FX, NULL), "a RAW file was touched");
     shot("lite-deleted");
-    press(WIFI);
+    leave();
     check_screen_gone("the darkroom");
     memory("at the end");
     return done();
@@ -1780,7 +1861,7 @@ static int lite_look(void) {
 
 /* and with a finger: a film flung on, loaded, two rolls developed together; the settings */
 static int touch_lite(void) {
-    put_picture(100, "CR2");
+    put_picture(100, FX);
     open_look(LOOK_LITE, HOME);
     canon_felt = 0;
     hush();
@@ -1838,7 +1919,7 @@ static int touch_lite(void) {
     press(MENU);
     CHECK(wait_for(HOME, 2000), "MENU twice is not Home");
     fos_port_action(FA_REWIND, 0, 0);
-    press(WIFI);
+    leave();
     check_screen_gone("Wi-Fi");
     hush();
     press_ours(WIFI);
@@ -1887,7 +1968,7 @@ static int touch_lite(void) {
     press(SET);
     CHECK(wait_for(FOS_NAME " " MF_VERSION_CORE, 2000), "the version is not in About");
     shot("lite-about");
-    press(WIFI);
+    leave();
     check_screen_gone("the settings");
     CHECK(file_has("MFILM/SET_A.BIN", NULL) && file_has("MFILM/SET_B.BIN", NULL), "settings not saved");
     CHECK(!canon_felt, "Canon's screens felt a finger that was M-Film's");
@@ -1897,7 +1978,7 @@ static int touch_lite(void) {
 
 /* Classic: the pages of the EOS cameras, with the keys, and a finger on their lines */
 static int classic_look(void) {
-    put_picture(100, "CR2");
+    put_picture(100, FX);
     open_look(LOOK_CLASSIC, "Load film");
     usleep(500000);
     shot("classic-home-empty");
@@ -1990,7 +2071,7 @@ static int classic_look(void) {
     shot("classic-settings");
     int stamp = fos_port_get(FS_STAMP);
     if (MF_TOUCH) touch_at(200, 279);
-    else { for (int i = 0; i < 3; ++i) press(DOWN); press(RIGHT); }
+    else { for (int i = 0; i < 3 - MF_FRAME_JPEG; ++i) press(DOWN); press(RIGHT); }
     usleep(400000);
     CHECK(fos_port_get(FS_STAMP) == !stamp, "the date stamp does not change");
     shot("classic-stamp");
@@ -2029,7 +2110,7 @@ static void next_look(void) {
     usleep(500000);
 }
 static int all_looks(void) {
-    put_picture(100, "CR2");
+    put_picture(100, FX);
     power_on();
     press_ours(WIFI);
     int looks = 0;
@@ -2079,7 +2160,7 @@ static int all_looks(void) {
     CHECK(developed(0), "not developed");
     usleep(900000);
     CHECK(prints_of(1) == 1, "no print");
-    press(WIFI);
+    leave();
     check_screen_gone("Wi-Fi");
     CHECK(file_has("MFILM/SET_A.BIN", NULL) || file_has("MFILM/SET_B.BIN", NULL), "settings not saved");
     memory("at the end");
@@ -2122,10 +2203,10 @@ static void old_roll(int no, int first, int shot, unsigned raws, unsigned prints
     snprintf(day, sizeof(day), "2026-%02d-%02d", m + 1, d);
     snprintf(jpegs, sizeof(jpegs), "MFILM/PRINTS/%s%02d%02d", months[m], m + 1, d);
     n += snprintf(log + n, sizeof(log) - (size_t)n, "# M-Film CHDK roll log\nroll = %03d\nfilm = portra400\nexposures = 36\n"
-                  "loaded = %s 09:00:00\n# shots after 762___01/IMG_%04d.CR2\n\n", no, day, first - 1);
+                  "loaded = %s 09:00:00\n# shots after 762___01/IMG_%04d." FX "\n\n", no, day, first - 1);
     for (int i = 0; i < shot; ++i) {
-        n += snprintf(log + n, sizeof(log) - (size_t)n, "%d  IMG_%04d.CR2  %s 10:%02d:00  f/2.8\n", i + 1, first + i, day, i);
-        if (raws >> i & 1) put_picture(first + i, "CR2");
+        n += snprintf(log + n, sizeof(log) - (size_t)n, "%d  IMG_%04d." FX "  %s 10:%02d:00  f/2.8\n", i + 1, first + i, day, i);
+        if (raws >> i & 1) put_picture(first + i, FX);
         if (!(prints >> i & 1)) continue;
         snprintf(p, sizeof(p), "MFILM/DARKROOM/R%03d/F%02d.BMP", no, i + 1);
         put_file(p, print, print_n);
@@ -2198,7 +2279,7 @@ static int gone_files(int look) {
     else press(LEFT);
     usleep(700000);
     shot("gone-delete");
-    CHECK(heard(look == LOOK_DIAL ? "The only prints" : look == LOOK_LITE ? "RAW files are gone" : "can't be made again"),
+    CHECK(heard(look == LOOK_DIAL ? "The only prints" : look == LOOK_LITE ? MF_FRAME_JPEG ? "photos are gone" : "RAW files are gone" : "can't be made again"),
           "it does not say that these prints are the only ones");
     press(MENU);
     usleep(400000);
@@ -2255,7 +2336,7 @@ static int many_rolls(void) {
     press(SET);
     CHECK(wait_for("Roll 69, ", 4000), "the newest roll is not in the darkroom");
     shot("many-darkroom");
-    press_ours(WIFI);
+    leave();
     check_screen_gone("many");
     return done();
 }
@@ -2314,7 +2395,7 @@ static int two_days(void) {
     press(SET);
     usleep(900000);
     CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# shots after 801_1223/-"), "roll log");
-    if (shutdown_held) press_ours(WIFI);
+    if (shutdown_held) leave();
     check_screen_gone("loaded");
     shoot(1);
     press_ours(SET);
@@ -2324,7 +2405,7 @@ static int two_days(void) {
     shoot(1);
     usleep(1500000);
     press_ours(SET);
-    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# in 802_1224\n3  IMG_0001.CR2"), "the first picture of the second day is not on the roll");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# in 802_1224\n3  IMG_0001." FX), "the first picture of the second day is not on the roll");
 
     fos_port_action(FA_REWIND, 0, 0);
     no_last_bytes = 1;
@@ -2351,7 +2432,7 @@ static int two_days(void) {
     shot("days-developed");
     CHECK(prints_of(1) == 3, "%d prints, not 3", prints_of(1));
     CHECK(list_jpegs(jpeg) == 3 && is_jpeg(jpeg[0]) && is_jpeg(jpeg[1]) && is_jpeg(jpeg[2]), "JPEGs: %s %s %s", jpeg[0], jpeg[1], jpeg[2]);
-    press_ours(WIFI);
+    leave();
     check_screen_gone("the days");
     return done();
 }
@@ -2362,7 +2443,7 @@ static int plain_camera(void) {
     int classic = MF_KIND != CAMERA_LOW_RAM;
     /* with SIM_CANON, so little of Canon's that the RAW's buffer is had only smaller: it is asked for at its full size first */
     allowed_oom = getenv("SIM_CANON") != NULL;
-    put_picture(100, "CR2");
+    put_picture(100, FX);
 #ifdef MF_TP_CODE
     tp_program();
 #endif
@@ -2402,7 +2483,7 @@ static int plain_camera(void) {
     press_ours(SET);
     for (int i = 0; i < 800 && shutdown_held; ++i) usleep(10000);
     check_screen_gone("loaded");
-    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# shots after 762___01/IMG_0100.CR2"), "roll log");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# shots after 762___01/IMG_0100." FX), "roll log");
     usleep(300000);
     CHECK(layer_used() > 4000, "no viewfinder");
     shot("finder");
@@ -2414,7 +2495,7 @@ static int plain_camera(void) {
 
     /* two frames, with the wind between them; Canon's menu, without anything of ours */
     shoot(101);
-    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "1  IMG_0101.CR2"), "frame 1 not logged");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "1  IMG_0101." FX), "frame 1 not logged");
     shot("finder-wind");
     press_ours(SET);
     usleep(300000);
@@ -2506,10 +2587,10 @@ static int plain_camera(void) {
     press(RING);
     CHECK(wait_for("Date stamp", 3000), "settings");
     CHECK(!heard("Sharp screen") && !heard("Flash") && !heard("Exposure simulation"), "a setting this camera has not");
-    CHECK(heard("Print size"), "the size of the prints");
+    CHECK(heard("Print size") == !MF_FRAME_JPEG, "the size of the prints");     /* a JPEG has the small one only */
     shot("settings");
     int stamp = fos_port_get(FS_STAMP);
-    for (int i = 0; i < 3; ++i) press(DOWN);
+    for (int i = 0; i < 3 - MF_FRAME_JPEG; ++i) press(DOWN);
     press(classic ? RIGHT : SET);
     usleep(300000);
     CHECK(fos_port_get(FS_STAMP) == !stamp, "the date stamp does not change");
@@ -2542,7 +2623,7 @@ static int plain_camera(void) {
 #define LOW_MEMORY_NOTE "Low memory: turn camera off/on"
 static int short_memory(void) {
     allowed_oom = expect_short = 1;
-    put_picture(100, "CR2");
+    put_picture(100, FX);
     start();
     core_spytask_can_start();
     for (int i = 0; i < 400 && !file_has("MFILM/MFILM.LOG", "READY"); ++i) usleep(10000);
@@ -2558,7 +2639,7 @@ static int short_memory(void) {
     hush();
     press(WIFI);
     usleep(IDLE_CLOSE_MS * 1000 + 1500000);
-    if (shutdown_held) press_ours(WIFI);
+    if (shutdown_held) leave();
     CHECK(soon(LOW_MEMORY_NOTE, 3000), "not said again after M-Film was opened");
     return done();
 }
@@ -2743,7 +2824,7 @@ int main(int argc, char **argv) {
     if (argc > 5) return !strcmp(argv[5], "sharp") ? sharp_after_shelf() : again();
     libc_parts();
 
-    put_picture(100, "CR2");                        /* older than the first roll */
+    put_picture(100, FX);                        /* older than the first roll */
     start();
     usleep(100000);
     CHECK(led == 1 && !file_has("MFILM/MFILM.LOG", NULL), "the core started before the card was ready");
@@ -2801,14 +2882,14 @@ int main(int argc, char **argv) {
     }
     filming = 0;
     check_screen_gone("loaded");
-    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# shots after 762___01/IMG_0100.CR2"), "roll log");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "# shots after 762___01/IMG_0100." FX), "roll log");
     usleep(300000);
     CHECK(layer_used() > 4000, "no viewfinder");
     shot("finder");
 
     /* two frames, with the wind between them */
     shoot(101);
-    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "1  IMG_0101.CR2"), "frame 1 not logged");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "1  IMG_0101." FX), "frame 1 not logged");
     CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "f/2.5"), "aperture not logged");
     shot("finder-wind");
     press_ours(SET);
@@ -2822,7 +2903,7 @@ int main(int argc, char **argv) {
     shot("finder-lit");
     key_down[HALF] = 0;
     shoot(103);                                     /* 102 was a movie */
-    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "2  IMG_0103.CR2"), "frame 2 not logged");
+    CHECK(file_has("MFILM/ROLLS/ROLL_001.TXT", "2  IMG_0103." FX), "frame 2 not logged");
     sim_canon_menu(1);
     usleep(300000);
     CHECK(!layer_used(), "the viewfinder is over Canon's menu");
@@ -2915,7 +2996,7 @@ int main(int argc, char **argv) {
     hush();
     press(LEFT);
     CHECK(wait_for("Canon's playback", 2000), "the RAW files are offered to be deleted");
-    CHECK(file_has("DCIM/762___01/IMG_0101.CR2", NULL), "a RAW file was touched");
+    CHECK(file_has("DCIM/762___01/IMG_0101." FX, NULL), "a RAW file was touched");
     shot("darkroom-raws");
 
     /* settings: a new roll first, then the date stamp */
@@ -2930,12 +3011,12 @@ int main(int argc, char **argv) {
     press(SET);
     for (int i = 0; i < 800 && shutdown_held; ++i) usleep(10000);
     check_screen_gone("loaded 2");
-    CHECK(file_has("MFILM/ROLLS/ROLL_002.TXT", "# shots after 762___01/IMG_0103.CR2"), "roll 2 log");
+    CHECK(file_has("MFILM/ROLLS/ROLL_002.TXT", "# shots after 762___01/IMG_0103." FX), "roll 2 log");
     shoot(104);
     folder = "763___02";                            /* a new month */
     shoot(105);
     usleep(800000);
-    CHECK(file_has("MFILM/ROLLS/ROLL_002.TXT", "# in 763___02") && file_has("MFILM/ROLLS/ROLL_002.TXT", "2  IMG_0105.CR2"), "a picture in a new folder");
+    CHECK(file_has("MFILM/ROLLS/ROLL_002.TXT", "# in 763___02") && file_has("MFILM/ROLLS/ROLL_002.TXT", "2  IMG_0105." FX), "a picture in a new folder");
     press(WIFI);
     usleep(700000);
     press(RING);

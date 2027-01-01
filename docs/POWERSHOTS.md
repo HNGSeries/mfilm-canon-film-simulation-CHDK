@@ -92,3 +92,20 @@ Do the steps in order and stop at the first failure. If the camera hangs, take t
 | 10 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera, in Canon's own colours |
 
 Then send `MFILM/MFILM.LOG`, one print, and a photo of any screen that looks wrong: [camera test report](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml). In the log, `memory` lines say how much was left, `developed in` how long a frame took, `camera at developing` whether the camera was ready to shoot or playing pictures meanwhile, and the battery's voltage, and `the camera wrote` that Canon uses memory we thought was free: please send that one in any case.
+
+## 7. IXUS 185 (ELPH 185): a test build, not released
+
+The IXUS 185 writes **no RAW**, so M-Film develops its JPEGs (`chdk/core/fos_jsrc.inc`): a quarter of the picture each way, linear again, through the same film as a RAW. Built from CHDK's port `ixus185_elph185`, which is an early alpha (Canon firmware **1.00a** only).
+
+| Firmware | Opens M-Film | Second button | Prints | Looks | Card |
+|---|---|---|---|---|---|
+| 1.00a | **Auto Zoom** (bottom left) | **Auto Zoom** ("A.ZOOM") | PLAYBACK | MLite, Classic | FAT32, 32 GB or less |
+
+- Install as for the S110 (section 2): `PS.FI2`, *Firm Update...*, CHDK's `<ALT>` is **PLAYBACK**, *Make Card Bootable...*, then the zip, card locked. Canon's menu: the largest JPEG (L), finest quality; shoot in P.
+- MENU on the first page closes M-Film; the movie button and a half press always leave for the camera.
+- Prints are Small (720 x 480) only: a JPEG is already toned and clipped by the camera, there is nothing for a bigger print to gain.
+- First run (2026-12-30, 22cc1e9 by its log): the greeting came up as a black box while Canon played a picture, then the camera hung and switched itself off. Since 89006cb, which does open, nothing of the camera's EXMEM is kept from the start (M-Film borrows 3 MB while it is open), solid colours are marked as Canon's own palette has them, and what may stop the camera is tried once: `MFILM/*.TRY` says what was begun, and a thing that did not come through is left alone the next time. The cause itself is not proven.
+- It draws in Canon's own colours, so films' and prints' colours on the camera's screen are only near the real ones; the print files are right. Nobody knows yet where Canon loads its palette.
+- 2026-12-30, 9dc9fb6: opens, loads a film, shoots and counts frames. Developing ended with "out of memory": the kinds of EXMEM have spaces after their names on this camera, so the block to borrow was not found, and Canon's heap has 1.9 MB in one piece where 2 MB are needed.
+- Not known: whether the borrowed block is left alone by Canon, how long a frame takes.
+- After a run, send `MFILM/MFILM.LOG`, `ROMLOG*.LOG` (Canon's own note of why it stopped) and a photo of the screen.
