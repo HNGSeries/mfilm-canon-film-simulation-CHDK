@@ -19,7 +19,7 @@ OUT="$(cd "$OUT" && pwd)"
 CORE="$(cd "$CORE" && pwd)"
 export OUT CORE
 
-# run, program, what its environment has more, mode
+# run, program, what its environment has more (two of it with a comma between), mode
 RUNS="\
 g7x2/san-main     san  SIM_HEAP=pc      main
 g7x2/san-dial     san  SIM_HEAP=pc      dial
@@ -62,6 +62,9 @@ g7x2/quick-4mb    fast SIM_EXMEM=4096   quick
 g7x2/heap-quick   san  SIM_EXMEM=5120   quick
 g7x/plain         fast SIM=             plain
 g7x/plain-4mb     fast SIM_EXMEM=4096   plain
+g7x/classic-626   fast SIM_CANON=626,SIM_EAT=22  size-classic
+g7x/classic-592   fast SIM_CANON=592,SIM_EAT=22  size-classic
+g7x/classic-cjk   fast SIM_CANON=633,SIM_EAT=224 size-classic
 g5x/plain         fast SIM=             plain
 g5x/size-classic  fast SIM_EXMEM=4096   size-classic
 g16/san-plain     san  SIM_HEAP=pc      plain
@@ -121,7 +124,7 @@ one() {
     rm -rf "$d"
     mkdir -p "$d/shots"
     cp -r "$CORE/cards/${name%/*}" "$d/card"
-    go() { env "$more" "$p/core_sim" "$d/card" "$d/shots" "$p/a.CR2" "$p/b.CR2" "$@"; }
+    go() { env ${more//,/ } "$p/core_sim" "$d/card" "$d/shots" "$p/a.CR2" "$p/b.CR2" "$@"; }
     if [ "$mode" != main ]; then go "$mode"
     elif [ "$program" = san ]; then go
     else go && go again; fi > "$d/out.txt" 2>&1 && ok=0 || ok=$?         # again: the camera turned on once more

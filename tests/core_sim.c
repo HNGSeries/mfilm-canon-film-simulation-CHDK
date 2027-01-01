@@ -115,7 +115,8 @@ long ck_sprintf(char *o, const char *f, ...) { *o = 0; puts(f); return 0; }
 /* Memory: ARAM, then EXMEM, then Canon's. SIM_HEAP=pc: a malloc of the PC's for each piece, so that a
  * sanitizer sees a write past the end of one; else CHDK's allocator in two blocks of the camera's size.
  * SIM_EXMEM=4096: the camera gives only 4 MB of the 5 that are asked for. SIM_CANON=600: Canon's own has 600 KB
- * free, not what it has below (CHDK #10: the S110 had too little to develop with). */
+ * free, not what it has below (CHDK #10: the S110 had too little to develop with). SIM_EAT=22: 22 KB of M-Film's
+ * own taken at the start and kept, as a bigger language file does (Spanish's is 22 KB more than English's, CHDK #11). */
 #define EXMEM_MAX (5120 * 1024)
 #if defined(CAMERA_g12) || defined(CAMERA_s95)
 #define ARAM 1024                       /* none */
@@ -698,6 +699,11 @@ static void start(void) {
     fos_text_trace = traced;
     sim_heap(0, aram, ARAM);
     sim_heap(1, exmem, exmem_size);
+    static void *eaten;
+    if (getenv("SIM_EAT") && atoi(getenv("SIM_EAT")) > 0 && !on_pc) {
+        eaten = sim_heap_alloc(atoi(getenv("SIM_EAT")) * 1024);
+        CHECK(eaten, "no %s KB to take at the start", getenv("SIM_EAT"));
+    }
     sim_canon_menu(0);
     pthread_create(&t, NULL, kbd_task, NULL);
     pthread_attr_t a;
