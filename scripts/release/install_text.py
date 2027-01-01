@@ -23,14 +23,14 @@ RING = "RING FUNC."
 # second    the button that does the second thing of every page; prints: the one for the prints, if not PLAYBACK
 # fat16     it is from before 2011, and starts from FAT16 cards only
 # fi2       CHDK's build of it has a PS.FI2, for Canon's "Firm Update..."
-# tried     the firmware a tester has said M-Film works with on a real one
-# secs      a small print: measured on the G7 X Mark II, a guess for the others (MF_MS_S in mf_camera.h)
+# tried     the firmware, or more than one, that testers have said M-Film works with on a real one
+# secs      a small print: measured on the G7 X Mark II, G16 and G15, a guess for the others (MF_MS_S in mf_camera.h)
 CAMERA = {
     "g7x2": dict(name="PowerShot G7 X Mark II", key=("WI-FI", "Wi-Fi"), alt="Wi-Fi", second="the button beside the lens ring (\"RING\" on the screen)", secs=15),
     "g7x": dict(name="PowerShot G7 X", key=("WI-FI", "the Wi-Fi button"), second=f"{RING} (\"RING\" on the screen)", secs=15, fi2=False, tried="100d"),
     "g5x": dict(name="PowerShot G5 X", key=("WI-FI", "the Wi-Fi button, on the side below HDMI"), alt="the Wi-Fi button", second="DISP.", secs=15),
-    "g16": dict(name="PowerShot G16", key=("S", S_KEY), second="*", secs=11, fi2=False, tried="101c"),
-    "g15": dict(name="PowerShot G15", key=("S", S_KEY), alt=S_KEY, second="*", secs=11),
+    "g16": dict(name="PowerShot G16", key=("S", S_KEY), second="*", secs=21, fi2=False, tried="101a 101c"),
+    "g15": dict(name="PowerShot G15", key=("S", S_KEY), alt=S_KEY, second="*", secs=18, tried="100b"),
     "s110": dict(name="PowerShot S110", key=("RING", RING), alt="the PLAYBACK button", second=f"{RING} (\"RING\" on the screen)", secs=11),
     "g1x": dict(name="PowerShot G1 X", key=("S", S_KEY), alt=S_KEY, second="*", secs=12),
     "sx50hs": dict(name="PowerShot SX50 HS", key=("S", S_KEY), alt=S_KEY, second="DISP.", secs=11),
@@ -74,7 +74,7 @@ def values(cam, version, git):
 
     if stage == "Full":
         v["BETA"] = "" if "tried" not in c or len(all_fw) == 1 else "\n" + fill(
-            f"It has worked on a real {c['name'].replace('PowerShot ', '')} with firmware {written(c['tried'])}. The builds for its other firmwares are the same "
+            f"It has worked on a real {c['name'].replace('PowerShot ', '')} with firmware {' and '.join(written(f) for f in c['tried'].split())}. Every other build for it is the same "
             "M-Film, tested on a computer only.") + "\n"
     else:
         v["BETA"] = "\n" + fill(

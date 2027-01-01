@@ -1,10 +1,10 @@
 # Testing the old module, M-Film CHDK 0.1.2 Beta
 
-> **There is a newer M-Film.** For the G7 X and G16 take [0.1.4 Full](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4), for the G5 X, G15, S110, G1 X, SX50 HS, G12 and S95 [0.1.4 Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4-beta): the whole M-Film, started with one button, without CHDK's menus. Its guide is [POWERSHOTS.md](POWERSHOTS.md). This page is about the module in CHDK's menu that came before it. A G7 X Mark II with firmware 1.10 or 1.20 still has only this one.
+> **There is a newer M-Film.** For the G7 X, G16 and G15 take [0.1.5 Full](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.5), for the G5 X, S110, G1 X, SX50 HS, G12 and S95 [0.1.5 Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.5-beta): the whole M-Film, started with one button, without CHDK's menus. Its guide is [POWERSHOTS.md](POWERSHOTS.md). This page is about the module in CHDK's menu that came before it. A G7 X Mark II with firmware 1.10 or 1.20 still has only this one.
 
 Thank you for testing. **No camera has finished a develop with this module yet.** Testers of the version before it could open M-Film, load a film and count frames; then the develop stopped, on the S95 for lack of memory ([#2](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/2)) and on the G15 while saving ([#5](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/5)). This version has a fix for each, checked on a PC only. The log files and your notes are how we find out what happened, so please follow the steps in order and write down what you see.
 
-> **PowerShot G7 X Mark II with firmware 1.01:** this guide is not for you. That camera has its own version, [0.1.4 Full](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4), without CHDK's menus: [G7XMARKII-TEST.md](G7XMARKII-TEST.md).
+> **PowerShot G7 X Mark II with firmware 1.01:** this guide is not for you. That camera has its own version, [0.1.5 Full](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.5), without CHDK's menus: [G7XMARKII-TEST.md](G7XMARKII-TEST.md).
 
 ## Contents
 
@@ -42,7 +42,7 @@ M-Film needs **CHDK 1.7.0** ("trunk" / development build, "full" package) made f
 | Camera | Firmware versions with a CHDK 1.7.0-6358 build | M-Film folder in the zip |
 |---|---|---|
 | G7 X | 100b, 100c, 100d | `DIGIC6_G7X_G5X_G16` |
-| G7 X Mark II | 110b, 120a (CHDK marks 110b BETA and 120a ALPHA). **With 101a or 101b use [0.1.4 Full](G7XMARKII-TEST.md) instead** | `DIGIC7_G7XMARKII_FW110B_120A` |
+| G7 X Mark II | 110b, 120a (CHDK marks 110b BETA and 120a ALPHA). **With 101a or 101b use [0.1.5 Full](G7XMARKII-TEST.md) instead** | `DIGIC7_G7XMARKII_FW110B_120A` |
 | G5 X | 100c, 101a, 101b, 101c, 101d, 101e, 110a | `DIGIC6_G7X_G5X_G16` |
 | G16 | 100h, 101a, 101b, 101c | `DIGIC6_G7X_G5X_G16` |
 | G15 | 100b, 100e | `DIGIC4-5_G12_S95_G15_S110_G1X_SX50HS` |
