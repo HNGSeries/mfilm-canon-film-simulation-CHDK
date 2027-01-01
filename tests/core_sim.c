@@ -2444,6 +2444,8 @@ static int plain_camera(void) {
     usleep(1500000);
     shot("developed");
     memory("developed");
+    CHECK(file_has("MFILM/MFILM.LOG", "camera at developing: ready to shoot, battery 3800 mV (2980 empty, 4000 full)"),
+          "the log does not say what the camera was at, and its battery");
     CHECK(prints_of(1) == 2, "%d prints, not 2", prints_of(1));
     char jpeg[3][200];
     CHECK(list_jpegs(jpeg) == 2 && is_jpeg(jpeg[0]) && is_jpeg(jpeg[1]), "JPEGs: %s %s", jpeg[0], jpeg[1]);
@@ -2567,6 +2569,7 @@ static int bigger_prints(int look) {
     char jpeg[3][200];
     size_t n = 0;
     old_roll(1, 101, 2, 3, 0, 0);
+    if (look == LOOK_DIAL) sim_set_mode(0, 0, 0);       /* one of them is developed while Canon plays pictures */
     open_look(look, first[look]);
     usleep(700000);
     if (look == LOOK_DIAL) { for (int i = 0; i < 3; ++i) press(RIGHT); usleep(700000); turn(101); turn(101); }
@@ -2601,6 +2604,8 @@ static int bigger_prints(int look) {
     usleep(1500000);
     shot("size-developed");
     memory("bigger prints");
+    CHECK(file_has("MFILM/MFILM.LOG", look == LOOK_DIAL ? "camera at developing: playing pictures, battery" :
+                   "camera at developing: ready to shoot, battery"), "the log does not say what the camera was at");
     CHECK(prints_of(1) == 2, "%d prints, not 2", prints_of(1));
     two_jpegs(w, h);
     CHECK(file_has("MFILM/MFILM.LOG", "put right"), "the lens is not put right");
