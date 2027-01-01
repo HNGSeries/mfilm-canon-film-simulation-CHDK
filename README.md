@@ -8,8 +8,8 @@
 
 M-Film on **Canon PowerShot** cameras: pick a film stock, shoot the roll, develop the prints on the camera, and keep every `.CR2` RAW untouched.
 
-[![Download for G7 X Mark II, G7 X and G16: 0.1.4 Full](https://img.shields.io/badge/G7%20X%20Mark%20II%20%C2%B7%20G7%20X%20%C2%B7%20G16-Download%200.1.4%20Full-eca834?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4)
-[![Download for other PowerShots: 0.1.4 Beta](https://img.shields.io/badge/Other%20PowerShots-0.1.4%20Beta-181614?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4-beta)
+[![Download for G7 X Mark II, G7 X, G16 and G15: 0.1.5 Full](https://img.shields.io/badge/G7%20X%20Mark%20II%20%C2%B7%20G7%20X%20%C2%B7%20G16%20%C2%B7%20G15-Download%200.1.5%20Full-eca834?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.5)
+[![Download for other PowerShots: 0.1.5 Beta](https://img.shields.io/badge/Other%20PowerShots-0.1.5%20Beta-181614?style=for-the-badge&labelColor=181614)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.5-beta)
 
 [![Send a test report](https://img.shields.io/badge/send-test%20report-3b352f?logo=github&logoColor=eca834)](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml)
 [![CHDK 1.7.0](https://img.shields.io/badge/CHDK-1.7.0%20required-3b352f)](https://mighty-hoernsche.de/trunk/)
@@ -17,7 +17,7 @@ M-Film on **Canon PowerShot** cameras: pick a film stock, shoot the roll, develo
 [![Films: 79](https://img.shields.io/badge/films-79-3b352f)](https://github.com/HNGSeries/mfilm-canon-film-simulation/blob/main/FILMS.md)
 [![License: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-3b352f)](LICENSE)
 
-**English** · [ภาษาไทย](README.th.md) · [Which one?](#which-one-is-for-my-camera) · [Full](#g7-x-mark-ii-g7-x-and-g16-014-full) · [Other PowerShots](#other-powershots-014-beta) · [Cameras](#cameras) · [The old module](#the-old-module) · [For Developers](#for-developers)
+**English** · [ภาษาไทย](README.th.md) · [Which one?](#which-one-is-for-my-camera) · [Full](#g7-x-mark-ii-g7-x-g16-and-g15-015-full) · [Other PowerShots](#other-powershots-015-beta) · [Cameras](#cameras) · [The old module](#the-old-module) · [For Developers](#for-developers)
 
 <br>
 
@@ -29,16 +29,16 @@ M-Film on **Canon PowerShot** cameras: pick a film stock, shoot the roll, develo
 
 | Camera | Version | What you get |
 |---|---|---|
-| **G7 X Mark II**, firmware 1.01 | [**0.1.4 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4) | Turn on, press Wi-Fi, M-Film is there. 79 films, touch, four looks, prints up to 2736 x 1824. Tried on a camera (0.1.2 Full) |
-| **G7 X** and **G16** | [**0.1.4 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4) | The same M-Film, with the buttons: 79 films, two looks, three print sizes. Tried on a camera (0.1.3 Beta) |
-| **G5 X, G15, S110, G1 X, SX50 HS, G12, S95** | [**0.1.4 Beta**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4-beta) | The same M-Film: turn on, press one button. 79 films, two looks, three print sizes. For testers: these seven wait for a camera it works on |
+| **G7 X Mark II**, firmware 1.01 | [**0.1.5 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.5) | Turn on, press Wi-Fi, M-Film is there. 79 films, touch, four looks, prints up to 2736 x 1824. Tried on a camera (0.1.2 Full) |
+| **G7 X**, **G16** and **G15** | [**0.1.5 Full**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.5) | The same M-Film, with the buttons: 79 films, two looks, three print sizes. Tried on a camera (0.1.3 and 0.1.4) |
+| **G5 X, S110, G1 X, SX50 HS, G12, S95** | [**0.1.5 Beta**](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.5-beta) | The same M-Film: turn on, press one button. 79 films, two looks, three print sizes. For testers: these six wait for a camera it works on |
 | G7 X Mark II, firmware 1.10 or 1.20 | [0.1.2 Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.2-beta) | [The old module](#the-old-module) in CHDK's menu, not tried on a camera with this firmware |
 
 Each camera has a zip of its own, and it starts on that camera only. Whichever you use, copy your pictures off the card first.
 
 ---
 
-## G7 X Mark II, G7 X and G16: 0.1.4 Full
+## G7 X Mark II, G7 X, G16 and G15: 0.1.5 Full
 
 The [M-Film core](chdk/core/README.md) turns a card into M-Film alone. It is the M-Film of [Canon's EOS cameras](https://github.com/HNGSeries/mfilm-canon-film-simulation) (0.3.0): its darkroom, prints, animations, 79 films and 25 languages.
 
@@ -50,22 +50,22 @@ The [M-Film core](chdk/core/README.md) turns a card into M-Film alone. It is the
 
 **Install:** a card of 32 GB or less, made bootable once with CHDK's `PS.FI2`, the zip copied onto it, its lock switch on LOCK. Every step, all keys and gestures: [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md). Nothing is written into the camera: with the card unlocked it is a plain Canon again.
 
-### G7 X and G16
+### G7 X, G16 and G15
 
-Tried by one owner each: the G7 X with firmware 1.00d ([#11](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/11)), the G16 with 1.01c ([#9](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/9)). They loaded films, shot, developed in the camera up to *Large*, and found the roll as it was after turning the camera off and on.
+Tried by their owners: the G7 X with firmware 1.00d ([#11](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/11)), the G16 with 1.01c ([#9](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/9)) and 1.01a ([#17](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/17)), the G15 with 1.00b ([#16](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/16)). They loaded films, shot, developed in the camera up to *Large*, and found the roll as it was after turning the camera off and on.
 
 - **The same** darkroom, prints, animations, 79 films and 25 languages as on the G7 X Mark II, and the lens put right in every print.
-- **Two looks:** *Classic*, which they start with, and *MLite*. Change it in Settings > Look.
+- **Two looks:** *Classic*, which the G7 X and G16 start with, and *MLite*, the G15's first. Change it in Settings > Look.
 - **G7 X: buttons only.** M-Film can not feel its touch screen yet. [One log from such a camera](docs/POWERSHOTS.md#5-what-is-not-there) is enough to add it.
 
-**Install:** a card of 32 GB or less, made bootable once with CHIMP on Windows, the zip with your camera's name copied onto it, its lock switch on LOCK. Every step and all keys: [docs/POWERSHOTS.md](docs/POWERSHOTS.md).
+**Install:** a card of 32 GB or less, made bootable once with CHIMP on Windows (G15: with CHDK's `PS.FI2`), the zip with your camera's name copied onto it, its lock switch on LOCK. Every step and all keys: [docs/POWERSHOTS.md](docs/POWERSHOTS.md).
 
 ---
 
-## Other PowerShots: 0.1.4 Beta
+## Other PowerShots: 0.1.5 Beta
 
 > [!WARNING]
-> **For testers: G5 X, G15, S110, G1 X, SX50 HS, G12 and S95.** On an S110 the develop of 0.1.3 Beta stopped with "Not enough memory" ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)); 0.1.4 has a fix that no real S110 has confirmed yet. The others have only been tested on a computer that plays the part of the camera. Use a spare SD card and copy your pictures off it first. M-Film only reads your `.CR2` files.
+> **For testers: G5 X, S110, G1 X, SX50 HS, G12 and S95.** On an S110 the develop of 0.1.3 Beta stopped with "Not enough memory" ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)); since 0.1.4 M-Film gets by with less memory, which no real S110 has confirmed yet. The others have only been tested on a computer that plays the part of the camera. Use a spare SD card and copy your pictures off it first. M-Film only reads your `.CR2` files.
 
 <img src="docs/images/core-nine.png" width="100%" alt="M-Film on the nine other PowerShots, drawn on a PC: home, the films, the darkroom and the settings. Above in the look Classic, below in MLite">
 
@@ -93,9 +93,9 @@ Look up your **exact model and firmware**; each `DISKBOOT.BIN` is for the firmwa
 | **G7 X Mark II** | 1.01a, 1.01b | Wi-Fi | Touchable, Classic, Dial, MLite | 2736 x 1824 | **Full** | ✅ **Yes** (1.01b) |
 | **G7 X** | 1.00b, 1.00c, 1.00d | Wi-Fi | Classic, MLite | 2736 x 1824 | **Full** | ✅ **Yes** (1.00d, [#11](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/11)); no touch yet |
 | **G5 X** | 1.00c, 1.01a - 1.01e, 1.10a | Wi-Fi | Classic, MLite | 2736 x 1824 | Beta | 🧪 Needs a tester |
-| **G16** | 1.00h, 1.01a, 1.01b, 1.01c | S | Classic, MLite | 2000 x 1333 | **Full** | ✅ **Yes** (1.01c, [#9](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/9)) |
-| **G15** | 1.00b, 1.00e | S | MLite, Classic | 2000 x 1333 | Beta | 🧪 Old module only: saving failed ([#5](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/5)) |
-| **S110** | 1.01b, 1.02b, 1.03a | RING FUNC. | MLite, Classic | 2000 x 1333 | Beta | 🧪 "Not enough memory" to develop in 0.1.3; fix in 0.1.4, not confirmed ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)) |
+| **G16** | 1.00h, 1.01a, 1.01b, 1.01c | S | Classic, MLite | 2000 x 1333 | **Full** | ✅ **Yes** (1.01c, [#9](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/9); 1.01a, [#17](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/17)) |
+| **G15** | 1.00b, 1.00e | S | MLite, Classic | 2000 x 1333 | **Full** | ✅ **Yes** (1.00b, [#16](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/16)) |
+| **S110** | 1.01b, 1.02b, 1.03a | RING FUNC. | MLite, Classic | 2000 x 1333 | Beta | 🧪 "Not enough memory" to develop in 0.1.3; needs less since 0.1.4, not confirmed ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)) |
 | **G1 X** | 1.00e, 1.00f, 1.00g, 1.01a | S | MLite, Classic | 2176 x 1450 | Beta | 🧪 Needs a tester |
 | **SX50 HS** | 1.00b, 1.00c | S | MLite, Classic | 2000 x 1333 | Beta | 🧪 Needs a tester |
 | **G12** | 1.00c, 1.00e, 1.00f, 1.00g | S | MLite, Classic | 1824 x 1216 | Beta | 🧪 Needs a tester |
@@ -123,7 +123,7 @@ No camera has finished a develop with it: with `v0.1.0-alpha.1`, testers on the 
 | The M-Film core: what is in it, how it is built | [chdk/core/README.md](chdk/core/README.md) |
 | G7 X Mark II: install the M-Film core and test it | [docs/G7XMARKII-TEST.md](docs/G7XMARKII-TEST.md) |
 | The same core on the other nine: install and test | [docs/POWERSHOTS.md](docs/POWERSHOTS.md) |
-| Release notes | [0.1.4 Full](docs/release-notes/v0.1.4.md), [0.1.4 Beta](docs/release-notes/v0.1.4-beta.md), [0.1.3 Beta](docs/release-notes/v0.1.3-beta.md), [0.1.2 Full](docs/release-notes/v0.1.2.md), [0.1.2 Beta](docs/release-notes/v0.1.2-beta.md), [0.1.0-alpha.1](docs/release-notes/v0.1.0-alpha.1.md) |
+| Release notes | [0.1.5 Full](docs/release-notes/v0.1.5.md), [0.1.5 Beta](docs/release-notes/v0.1.5-beta.md), [0.1.4 Full](docs/release-notes/v0.1.4.md), [0.1.4 Beta](docs/release-notes/v0.1.4-beta.md), [0.1.3 Beta](docs/release-notes/v0.1.3-beta.md), [0.1.2 Full](docs/release-notes/v0.1.2.md), [0.1.2 Beta](docs/release-notes/v0.1.2-beta.md), [0.1.0-alpha.1](docs/release-notes/v0.1.0-alpha.1.md) |
 | Making a release | [.github/workflows/release.yml](.github/workflows/release.yml) |
 | Install instructions in the zips | [The core](scripts/release/INSTALL-CORE.txt), [the module](scripts/release/INSTALL.txt) |
 
