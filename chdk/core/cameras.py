@@ -33,7 +33,7 @@ CAMERAS = {
                 screen="rgba", exmem=dict(size=5 * MB, skip=0)),
     "g16": dict(name="G16", stage="Full", fw={"100h": ["100h"], "101a": ["101a"], "101b": ["101b"], "101c": ["101c"]},
                 screen="rgba", exmem=dict(size=5 * MB, skip=0)),
-    "g15": dict(name="G15", fw={"100b": ["100b"], "100e": ["100e"]}, screen="palette",
+    "g15": dict(name="G15", stage="Full", fw={"100b": ["100b"], "100e": ["100e"]}, screen="palette",
                 keys=(0x000C8800, 0x000C8000), exmem=dict(size=3 * MB, skip=D5_SKIP)),
     "s110": dict(name="S110", fw={"101b": ["101b"], "102b": ["102b"], "103a": ["103a"]}, screen="palette",
                  exmem=dict(size=3 * MB, skip=D5_SKIP)),

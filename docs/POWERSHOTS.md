@@ -1,10 +1,10 @@
 # M-Film core on the G7 X, G5 X, G16, G15, S110, G1 X, SX50 HS, G12 and S95
 
-**M-Film 0.1.4**, [Full](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4) for the **G7 X** and the **G16**, [Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4-beta) for the other seven: the [M-Film core](../chdk/core/README.md) that the [G7 X Mark II](G7XMARKII-TEST.md) has, for nine more PowerShots: turn the camera on, press one button, and M-Film is there. There is no CHDK menu and no module. Nothing is written into the camera itself; everything is on the SD card.
+**M-Film 0.1.5**, [Full](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.5) for the **G7 X**, the **G16** and the **G15**, [Beta](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.5-beta) for the other six: the [M-Film core](../chdk/core/README.md) that the [G7 X Mark II](G7XMARKII-TEST.md) has, for nine more PowerShots: turn the camera on, press one button, and M-Film is there. There is no CHDK menu and no module. Nothing is written into the camera itself; everything is on the SD card.
 
-> **G7 X and G16: Full.** 0.1.3 Beta has worked for one owner each, on a G7 X with firmware 1.00d ([#11](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/11)) and on a G16 with 1.01c ([#9](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/9)).
+> **G7 X, G16 and G15: Full.** Earlier versions have worked for their owners: on a G7 X with firmware 1.00d ([#11](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/11)), on two G16, with 1.01c ([#9](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/9)) and 1.01a ([#17](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/17)), and on a G15 with 1.00b ([#16](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/16)). 0.1.5 itself has not run on a camera yet.
 >
-> **The other seven: Beta.** On an S110 the develop stopped with "Not enough memory" ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)); 0.1.4 has a fix that no real S110 has confirmed yet. The others have only run on a computer that plays the part of the camera. Use a spare SD card and copy your pictures off it first.
+> **The other six: Beta.** On an S110 the develop stopped with "Not enough memory" ([#10](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/10)); since 0.1.4 M-Film gets by with less, which no real S110 has confirmed yet. The others have only run on a computer that plays the part of the camera. Use a spare SD card and copy your pictures off it first.
 
 ## 1. Your camera
 
@@ -24,7 +24,7 @@ Firmware version: take one **JPEG**, copy it to a computer unedited and read the
 
 ## 2. Install
 
-Each camera has a zip of its own, `MFilm-G7X-0.1.4-Full.zip` and `MFilm-G16-0.1.4-Full.zip` on [the page of the Full version](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4), `MFilm-<camera>-0.1.4-Beta.zip` for the others on [the Beta's](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.4-beta), and `INSTALL-MFILM.txt` in it has these steps in the camera's own words.
+Each camera has a zip of its own, `MFilm-G7X-0.1.5-Full.zip`, `MFilm-G16-0.1.5-Full.zip` and `MFilm-G15-0.1.5-Full.zip` on [the page of the Full version](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.5), `MFilm-<camera>-0.1.5-Beta.zip` for the others on [the Beta's](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/releases/tag/v0.1.5-beta), and `INSTALL-MFILM.txt` in it has these steps in the camera's own words.
 
 1. **Let the card start the camera** (once per card, and again after a format). Copy your pictures off the card and format it in the camera.
    - **G5 X, G15, S110, G1 X, SX50 HS, G12, S95**, as on the G7 X Mark II: copy `PS.FI2` from the CHDK 1.7.0 "full" package for your camera and firmware (<https://mighty-hoernsche.de/trunk/>) to the card. Card unlocked, turn the camera on with **PLAYBACK**, **MENU**, last item, *Firm Update...*, confirm. CHDK starts. Press its `<ALT>` button (**S**; G5 X: **Wi-Fi**; S110: **PLAYBACK**), **MENU**, *Miscellaneous Stuff* → *SD Card* → *Make Card Bootable...* → "Finished". Turn the camera off.
@@ -66,7 +66,7 @@ Two looks: Settings > **Look**. *Classic* is M-Film as on Canon EOS, *MLite* the
 | **Medium** | 1824 x 1216 | 1450 x 967 | 1333 x 888 | 1216 x 810 |
 | **Large** | 2736 x 1824 | 2176 x 1450 | 2000 x 1333 | 1824 x 1216 |
 
-How long a frame takes is a guess until the first one is done (10 to 15 s for a small one). Prints are 3:2 like film: a 4:3 camera's are the middle of its picture.
+How long a frame takes: a G15 took 18 s for a small one, 61 s for a medium and 109 s for a large one, a G16 20 to 23 s for a small one. For the others it is a guess until the first one is done. Canon's histogram and electronic level, if they are on, stay on the screen over the darkroom: put them away with **DISP.** before you open M-Film. On the G15 that probably makes the develop faster, too ([#16](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/16)). Prints are 3:2 like film: a 4:3 camera's are the middle of its picture.
 
 ## 5. What is not there
 
