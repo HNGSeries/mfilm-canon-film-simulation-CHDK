@@ -252,7 +252,7 @@ int ck_memcmp(const void *a, const void *b, long n) { return memcmp(a, b, (size_
 long ck_strlen(const char *s) { return (long)strlen(s); }
 int ck_strcmp(const char *a, const char *b) { return strcmp(a, b); }
 int ck_strncmp(const char *a, const char *b, long n) { return strncmp(a, b, (size_t)n); }
-char *ck_strchr(const char *s, int c) { return strchr(s, c); }
+char *ck_strchr(const char *s, int c) { return (char *)strchr(s, c); }      /* strchr of a const is const in newer C libraries */
 long ck_strtol(const char *s, char **e, int b) { return strtol(s, e, b); }
 struct tm *ck_localtime(const unsigned long *t) { time_t v = (time_t)*t; return localtime(&v); }
 struct tm *ck_get_localtime(void) { time_t v = time(NULL); return localtime(&v); }
@@ -438,6 +438,20 @@ static void shot(const char *name) {
     fprintf(f, "P6\n720 480\n255\n");
     fwrite(rgb, 1, sizeof(rgb), f);
     fclose(f);
+}
+/* The last print lies in the tray, in Touchable and Classic: not white paper, which is one colour all over. The place
+ * is the middle of the paper, as a portrait picture has it, too. */
+static void tray_has_a_print(void) {
+    static uint8_t rgb[720 * 480 * 3];
+    int low = 255, high = 0;
+    shown(rgb);
+    for (int y = 130; y < 270; ++y)
+        for (int x = 190; x < 260; ++x) {
+            int r = rgb[3 * (y * 720 + x)];
+            if (r < low) low = r;
+            if (r > high) high = r;
+        }
+    CHECK(high - low > 60, "white paper in the tray, not the print: red from %d to %d", low, high);
 }
 static volatile int filming;
 #if !MF_PALETTE
@@ -717,6 +731,16 @@ static void memory(const char *what) {
     }
     printf(" Canon's %d KB, %d at most\n", canon_used / 1024, canon_peak / 1024);
 }
+/* "out of memory (128 KB)" in the log: a piece that the log says could not be had, not a sum of several (CHDK #11) */
+static void oom_sizes(const char *log) {
+    for (const char *p = log; (p = strstr(p, "out of memory (")) != NULL; ++p) {
+        char least[40], most[40];
+        int kb = atoi(p + 15);
+        snprintf(most, sizeof(most), "memory: no %d KB", kb);
+        snprintf(least, sizeof(least), "memory: no %d KB", kb - 1);         /* that line rounds down, this one up */
+        CHECK(strstr(log, most) || strstr(log, least), "it says %d KB could not be had, and nothing of that size was asked for", kb);
+    }
+}
 static int allowed_oom;                 /* the sharp screen leaves less: the shelf then keeps fewer canisters */
 static int expect_short;                /* the run is one with too little memory to develop */
 static int done(void) {
@@ -725,6 +749,7 @@ static int done(void) {
     char *log = file_text("MFILM/MFILM.LOG", &n);
     CHECK(log, "no log");
     if (!allowed_oom) CHECK(!strstr(log, "memory: no "), "memory ran out");
+    oom_sizes(log);
     /* the same answer puts "Low memory" on Canon's screen: 4 MB of 5, or all a small camera asks for, is enough */
     if (!expect_short) CHECK(!strstr(log, "too little to develop"), "it says the memory is too little, and it is not");
     free(log);
@@ -1911,6 +1936,7 @@ static int classic_look(void) {
     CHECK(developed(0), "not developed");
     usleep(1500000);
     shot("classic-developed");
+    tray_has_a_print();
     CHECK(prints_of(1) == 2, "%d prints, not 2", prints_of(1));
     memory("Classic developed");
     press(SET);
@@ -2529,6 +2555,26 @@ static int short_memory(void) {
     return done();
 }
 
+/* So little of Canon's memory (SIM_CANON=590 on the S110) that Classic develops nothing: the log says how big the piece
+ * was that could not be had. It used to say 498 KB, the sum of all that is asked for at that step (CHDK #11) */
+static int too_little_to_develop(void) {
+    old_roll(1, 101, 2, 3, 0, 0);
+    open_look(LOOK_CLASSIC, "Load film");
+    usleep(700000);
+    press(DOWN);
+    press(SET);
+    usleep(1500000);
+    press(RING);
+    usleep(700000);
+    press(SET);
+    CHECK(developed(0), "not ended");
+    usleep(900000);
+    shot("oom");
+    CHECK(prints_of(1) == 0, "%d prints: this run is to have too little memory for any", prints_of(1));
+    CHECK(file_has("MFILM/MFILM.LOG", "out of memory ("), "the log does not say why");
+    return done();
+}
+
 /* a JPEG's size and which way is up in it (EXIF, 1: as it lies); 0 if it is not whole */
 static int jpeg_shape(const char *rel, int *w, int *h, int *turn) {
     size_t n = 0;
@@ -2600,6 +2646,7 @@ static int bigger_prints(int look) {
     CHECK(developed(0), "not developed");
     usleep(1500000);
     shot("size-developed");
+    if (look == LOOK_CLASSIC || look == LOOK_TOUCHABLE) tray_has_a_print();
     memory("bigger prints");
     CHECK(prints_of(1) == 2, "%d prints, not 2", prints_of(1));
     two_jpegs(w, h);
@@ -2660,6 +2707,7 @@ int main(int argc, char **argv) {
     if (getenv("SIM_CANON")) canon_size = atoi(getenv("SIM_CANON")) * 1024;
     if (argc > 5 && !strcmp(argv[5], "short")) return short_memory();
     on_pc = getenv("SIM_HEAP") && !strcmp(getenv("SIM_HEAP"), "pc");
+    if (argc > 5 && !strcmp(argv[5], "oom")) return too_little_to_develop();
     if (argc > 5 && !strcmp(argv[5], "touch")) return touch_dial();
     if (argc > 5 && !strcmp(argv[5], "touch2")) return touch_buttons();
     if (argc > 5 && !strcmp(argv[5], "other")) return other_firmware();
