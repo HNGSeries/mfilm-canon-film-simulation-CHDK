@@ -19,7 +19,7 @@ OUT="$(cd "$OUT" && pwd)"
 CORE="$(cd "$CORE" && pwd)"
 export OUT CORE
 
-# run, program, what its environment has more, mode
+# run, program, what its environment has more (two of it with a comma between), mode
 RUNS="\
 g7x2/san-main     san  SIM_HEAP=pc      main
 g7x2/san-dial     san  SIM_HEAP=pc      dial
@@ -62,6 +62,9 @@ g7x2/quick-4mb    fast SIM_EXMEM=4096   quick
 g7x2/heap-quick   san  SIM_EXMEM=5120   quick
 g7x/plain         fast SIM=             plain
 g7x/plain-4mb     fast SIM_EXMEM=4096   plain
+g7x/classic-626   fast SIM_CANON=626,SIM_EAT=22  size-classic
+g7x/classic-592   fast SIM_CANON=592,SIM_EAT=22  size-classic
+g7x/classic-cjk   fast SIM_CANON=633,SIM_EAT=224 size-classic
 g5x/plain         fast SIM=             plain
 g5x/size-classic  fast SIM_EXMEM=4096   size-classic
 g16/san-plain     san  SIM_HEAP=pc      plain
@@ -96,6 +99,7 @@ s110/size-lite    fast SIM=             size-lite
 s110/canon-600    fast SIM_CANON=600    plain
 s110/san-canon    san  SIM_CANON=560    plain
 s110/short        fast SIM_EXMEM=2048   short
+s110/oom          fast SIM_CANON=590    oom
 g1x/plain         fast SIM=             plain
 g1x/size-classic  fast SIM=             size-classic
 sx50hs/plain      fast SIM=             plain
@@ -133,7 +137,7 @@ one() {
     mkdir -p "$d/shots"
     cp -r "$CORE/cards/${name%/*}" "$d/card"
     x=CR2; [ ! -s "$p/a.JPG" ] || x=JPG                             # the IXUS 185 keeps JPEGs only
-    go() { env "$more" "$p/core_sim" "$d/card" "$d/shots" "$p/a.$x" "$p/b.$x" "$@"; }
+    go() { env ${more//,/ } "$p/core_sim" "$d/card" "$d/shots" "$p/a.$x" "$p/b.$x" "$@"; }
     if [ "$mode" != main ]; then go "$mode"
     elif [ "$program" = san ]; then go
     else go && go again; fi > "$d/out.txt" 2>&1 && ok=0 || ok=$?         # again: the camera turned on once more

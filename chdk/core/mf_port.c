@@ -13,6 +13,7 @@
 #include "callfunc.h"
 #include "dirent.h"
 #include "exmem.h"
+#include "modes.h"
 #include "stdio.h"
 #include "stdlib.h"
 #include "string.h"
@@ -718,6 +719,14 @@ void fos_port_roll(struct fos_roll *r) { mf_rolls_get(r); }
 
 int fos_port_abort() { return mf_must_leave(); }
 
+/* When a roll starts to develop: what the camera is at meanwhile (ready to shoot, it goes on with its live picture and
+ * histogram), and the battery's voltage, for its icon (CHDK #16). get_vbatt_min and _max: what CHDK calls empty and full */
+static void camera_log(void) {
+    mode_get();
+    mf_log("camera at developing: %s, battery %d mV (%d empty, %d full)", camera_info.state.mode_rec ? "ready to shoot" : "playing pictures",
+           (int)stat_get_vbatt(), (int)get_vbatt_min(), (int)get_vbatt_max());
+}
+
 void fos_port_action(int action, int a, int b) {
     switch (action) {
         case FA_LOAD:
@@ -743,6 +752,7 @@ void fos_port_action(int action, int a, int b) {
                 sharp_on();
             }
             mf_mem_log(a ? "at developing" : "after developing");
+            if (a) camera_log();
             break;
         }
     }

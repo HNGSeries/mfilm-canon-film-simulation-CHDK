@@ -91,7 +91,7 @@ Do the steps in order and stop at the first failure. If the camera hangs, take t
 | 9 | Settings > *Print size*: *Medium*, then *Large*, a frame of each | JPEGs of the sizes in section 4; note how long a frame takes |
 | 10 | Shoot a video, zoom, Canon's menu, playback | All as on a plain Canon camera, in Canon's own colours |
 
-Then send `MFILM/MFILM.LOG`, one print, and a photo of any screen that looks wrong: [camera test report](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml). In the log, `memory` lines say how much was left, `developed in` how long a frame took, and `the camera wrote` that Canon uses memory we thought was free: please send that one in any case.
+Then send `MFILM/MFILM.LOG`, one print, and a photo of any screen that looks wrong: [camera test report](https://github.com/HNGSeries/mfilm-canon-film-simulation-CHDK/issues/new?template=camera-test-report.yml). In the log, `memory` lines say how much was left, `developed in` how long a frame took, `camera at developing` whether the camera was ready to shoot or playing pictures meanwhile, and the battery's voltage, and `the camera wrote` that Canon uses memory we thought was free: please send that one in any case.
 
 ## 7. IXUS 185 (ELPH 185): a test build, not released
 
