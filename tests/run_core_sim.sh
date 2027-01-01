@@ -99,6 +99,7 @@ s110/size-lite    fast SIM=             size-lite
 s110/canon-600    fast SIM_CANON=600    plain
 s110/san-canon    san  SIM_CANON=560    plain
 s110/short        fast SIM_EXMEM=2048   short
+s110/oom          fast SIM_CANON=590    oom
 g1x/plain         fast SIM=             plain
 g1x/size-classic  fast SIM=             size-classic
 sx50hs/plain      fast SIM=             plain
